@@ -1,0 +1,73 @@
+<idea-plugin>
+    <id>ai-agent-dashboard</id>
+    <name>AI Agent Dashboard</name>
+    <vendor url="https://www.linkedin.com/in/nick-maximenko/">Mykola Maksymenko</vendor>
+    <description><![CDATA[
+    <p>Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.</p>
+    <ul>
+    <li>Terminal tabs of all projects in one panel</li>
+    <li>Focus Mode hides busy agents</li>
+    <li>A notification when an agent asks or finishes</li>
+    <li>Restore Agents after an IDE restart</li>
+    <li>One click to the right terminal</li>
+    </ul>
+    ]]></description>
+    <change-notes><![CDATA[
+    <p>First public release.</p>
+    <ul>
+    <li>Projects and terminal tabs in one panel</li>
+    <li>States, notifications, Focus Mode</li>
+    <li>Restore Agents after an IDE restart</li>
+    </ul>
+    ]]></change-notes>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.plugins.terminal</depends>
+
+    <resource-bundle>messages.AiAgentDashboardBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService serviceInterface="tools.automatis.aiagentdashboard.window.ProjectWindows"
+                            serviceImplementation="tools.automatis.aiagentdashboard.window.IdeProjectWindows"/>
+        <toolWindow id="AI Agent Dashboard" anchor="left" secondary="true"
+                    icon="tools.automatis.aiagentdashboard.AiAgentDashboardIcons.ToolWindow"
+                    factoryClass="tools.automatis.aiagentdashboard.AiAgentDashboardToolWindowFactory"/>
+        <postStartupActivity
+                implementation="tools.automatis.aiagentdashboard.model.AiAgentDashboardProjectActivity"/>
+        <notificationGroup id="AiAgentDashboard.AgentWaits" displayType="BALLOON" isLogByDefault="true"
+                           bundle="messages.AiAgentDashboardBundle" key="notification.group.agentWaits"/>
+        <notificationGroup id="AiAgentDashboard.RestoreAgents" displayType="BALLOON" isLogByDefault="true"
+                           bundle="messages.AiAgentDashboardBundle" key="notification.group.restoreAgents"/>
+    </extensions>
+
+    <actions>
+        <action id="AiAgentDashboard.HideProject"
+                class="tools.automatis.aiagentdashboard.actions.HideProjectAction"/>
+        <action id="AiAgentDashboard.ShowProject"
+                class="tools.automatis.aiagentdashboard.actions.ShowProjectAction"/>
+        <action id="AiAgentDashboard.SwitchToTerminal"
+                class="tools.automatis.aiagentdashboard.actions.SwitchToTerminalAction"/>
+        <action id="AiAgentDashboard.RenameTerminal"
+                class="tools.automatis.aiagentdashboard.actions.RenameTerminalAction"/>
+        <action id="AiAgentDashboard.RestoreAgents"
+                class="tools.automatis.aiagentdashboard.actions.RestoreAgentsAction"/>
+        <action id="AiAgentDashboard.RestoreAgent"
+                class="tools.automatis.aiagentdashboard.actions.RestoreAgentAction"/>
+        <action id="AiAgentDashboard.FocusMode"
+                class="tools.automatis.aiagentdashboard.actions.FocusModeAction"
+                icon="tools.automatis.aiagentdashboard.AiAgentDashboardIcons.FocusMode"/>
+        <group id="AiAgentDashboard.TreePopup">
+            <reference ref="AiAgentDashboard.SwitchToTerminal"/>
+            <reference ref="AiAgentDashboard.RenameTerminal"/>
+            <reference ref="AiAgentDashboard.RestoreAgent"/>
+            <reference ref="AiAgentDashboard.RestoreAgents"/>
+            <reference ref="AiAgentDashboard.HideProject"/>
+            <reference ref="AiAgentDashboard.ShowProject"/>
+        </group>
+    </actions>
+
+    <applicationListeners>
+        <listener class="tools.automatis.aiagentdashboard.model.AiAgentDashboardProjectCloseListener"
+                  topic="com.intellij.openapi.project.ProjectCloseListener"/>
+    </applicationListeners>
+</idea-plugin>

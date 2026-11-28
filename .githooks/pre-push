@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs lint and unit tests before every push, then every executable file of .githooks/pre-push.d, if that directory
+# exists. Those files get the arguments and the standard input of this hook (the lines "local-ref local-sha
+# remote-ref remote-sha" that git writes). Install once per clone:
+#   git config core.hooksPath .githooks
+set -e
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+if [ -t 0 ]; then refs=; else refs=$(cat); fi
+./gradlew ktlintCheck test < /dev/null
+for extra in "$root"/.githooks/pre-push.d/*; do
+  if [ -f "$extra" ] && [ -x "$extra" ]; then
+    printf '%s\n' "$refs" | "$extra" "$@"
+  fi
+done

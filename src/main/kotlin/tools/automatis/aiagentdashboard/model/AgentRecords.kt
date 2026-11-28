@@ -1,0 +1,212 @@
+package tools.automatis.aiagentdashboard.model
+
+import tools.automatis.aiagentdashboard.agent.AgentTitle
+
+/** The most records of agents that are stored for one project: the stored list cannot grow without limit, and a bad file cannot make the model slow. */
+internal const val MAX_STORED_AGENTS = 100
+
+/**
+ * What the plugin remembers of an agent that runs in a terminal, to offer its restore after an IDE restart: where it ran, which harness it
+ * is, and for Claude Code the session. The place is the one that [TerminalOrder] uses for a terminal, the stored form of the name of the tab
+ * ([storedNameOf]) and the number of the tab among the tabs of that name, counted from 0 in the order of the IDE, because a terminal has no
+ * identity that survives a restart. The place counts the tabs of the Terminal tool window only: the IDE restores no other terminal. It
+ * holds no working directory, no command line and no text of a conversation.
+ *
+ * @property sessionId the session id of Claude Code, a canonical lower-case UUID, or null: for the other harnesses, and for a Claude Code
+ * whose session file had none
+ */
+internal data class AgentRecord(
+    val name: String,
+    val ordinal: Int,
+    val harnessId: String,
+    val sessionId: String?,
+) {
+    /** The place of the record: records of one project are told apart by it, and a terminal has the same one. */
+    val place: Pair<String, Int> get() = name to ordinal
+}
+
+/**
+ * The records of the agents of one project, and the offer to restore them. It follows the snapshots of the terminals of the project, and it
+ * is the one owner of its records for the session: they are read from the state once, when the model first needs them, and the state is only
+ * a copy for the next start of the IDE. Not thread safe: the model calls it under its lock. It looks at the terminals of the Terminal tool
+ * window only, see [TerminalEntry.inToolWindow]; the agents of the terminals in the editor area are not recorded.
+ *
+ * **What the records are.** The agents that run now: each terminal that runs a harness has a record at its place, with the session id that
+ * the tracker read last, made again from every snapshot, so a record goes when its agent ends while the IDE runs: the user quit the agent or
+ * closed the tab. Besides them, the records that the run before stored.
+ *
+ * **When a record meets its tab: once.** The tabs of the Terminal tool window are restored when the tool window is first shown. Until
+ * [tabsListed] says that they are listed, the records of the run before are *pending*: nothing settles them, whatever the snapshots show
+ * (a tab that runs a shell and no harness, or no tab at all, is a state of a start that is not over), and nothing is offered. At that
+ * moment each pending record is matched with the tab that has its place, **one time**, and from then on it is *bound* to the id of that
+ * terminal. A later snapshot never matches by name or by number again: a tab that closes moves the numbers of the tabs of its name, and a
+ * record must not follow the number to another tab. A record that has no tab at the listing is dropped. A bound record is dropped when its
+ * terminal goes (the tab was closed), when the tab was started by the user (not the one that the IDE started itself, and not one that the restore
+ * started, see [hold]), and when a harness runs in it (the record of that agent takes its place). The name and the number are made again
+ * from the terminal only when the record is written for the next start.
+ *
+ * **What it offers.** After the listing, the bound records of the terminals that are not started, and of the terminal that the IDE started itself
+ * while nothing runs in it, as [steps], see [planRestore], in the order of the IDE.
+ *
+ * **When it is frozen.** [freeze] stops every change: the processes end because the project or the IDE closes, and that must not remove
+ * the records of the agents that ran. Nothing is offered from then on.
+ */
+internal class ProjectAgents(
+    stored: List<AgentRecord>,
+) {
+    /** The records to store: the bound or pending ones and those of the agents that run. It is replaced, never changed. */
+    var records: List<AgentRecord> = stored.distinctBy(AgentRecord::place).take(MAX_STORED_AGENTS)
+        private set
+
+    /** The terminals that can be restored now, with what the restore does with each. It is replaced, never changed. */
+    var steps: List<RestoreStep> = emptyList()
+        private set
+
+    // The records of the run before until the tabs are listed, and none after.
+    private var pending: List<AgentRecord> = records
+
+    // After the listing: the record of each terminal that it was matched with, by the id of the terminal, in the order of the listing.
+    private var bound: Map<String, AgentRecord> = emptyMap()
+    private var latest: List<TerminalEntry> = emptyList()
+    private var listed = false
+    private var startedByIde: String? = null
+    private var held: Set<String> = emptySet()
+    private var frozen = false
+
+    /**
+     * Takes the terminals of the project in the order of the IDE, and settles the records. Returns whether [records] or [steps] changed.
+     * Does nothing after [freeze].
+     */
+    fun update(terminals: List<TerminalEntry>): Boolean {
+        if (frozen) return false
+        latest = terminals
+        return settle(tabs())
+    }
+
+    /**
+     * The tabs of the Terminal tool window are listed: the pending records are matched with their tabs, once, and bound. [startedByIde] is the
+     * id of the terminal that the IDE started itself when it restored the tabs, the first tab, which it selects and starts without the user,
+     * or null. Its record stays while no agent runs in it. Returns whether something changed.
+     */
+    fun tabsListed(startedByIde: String?): Boolean {
+        if (frozen || listed) return false
+        listed = true
+        this.startedByIde = startedByIde
+        val placed = tabs()
+        bound =
+            placed
+                .mapNotNull { (terminal, place) ->
+                    pending.firstOrNull { it.place == place }?.takeIf { isWaiting(terminal) }?.let { terminal.id to it }
+                }.toMap()
+        pending = emptyList()
+        return settle(placed)
+    }
+
+    /**
+     * The restore starts the tab of this terminal: its record stays while the shell starts, runs the command and the agent is found, which is
+     * a few seconds after the command was sent. It is the record of one turn, and [release] ends it, on every skip and when the agent has been
+     * waited for. A held terminal is also let go when a harness runs in it, when its shell exits and when it closes. Returns whether something
+     * changed.
+     */
+    fun hold(terminalId: String): Boolean {
+        if (frozen) return false
+        held = held + terminalId
+        return settle(tabs())
+    }
+
+    /** The turn of this terminal is over: its record is no longer kept for the restore. Returns whether something changed. */
+    fun release(terminalId: String): Boolean {
+        if (frozen || terminalId !in held) return false
+        held = held - terminalId
+        return settle(tabs())
+    }
+
+    /** Whether the record of the terminal is bound to it still: it is on offer, or the restore holds it. */
+    fun isBound(terminalId: String): Boolean = terminalId in bound
+
+    /** Stops every change of the records and withdraws the offer. Returns whether the offer changed. */
+    fun freeze(): Boolean {
+        frozen = true
+        val changed = steps.isNotEmpty()
+        steps = emptyList()
+        return changed
+    }
+
+    // A terminal that can be restored: its tab is not started, or it is the tab that the IDE started and nothing runs in it. Not one that
+    // runs an agent, which has its own record.
+    private fun isWaiting(terminal: TerminalEntry): Boolean =
+        terminal.state == TerminalState.NOT_STARTED ||
+            (terminal.id == startedByIde && terminal.state == TerminalState.RUNNING && terminal.harness == null)
+
+    // The tabs of the Terminal tool window with their places, in the order of the tabs. The order of [latest] is the order in which the
+    // terminals were found, which is another order, and a terminal that was found in the editor area and moved to the tool window stands
+    // where it was found.
+    private fun tabs(): List<Pair<TerminalEntry, Pair<String, Int>>> =
+        latest
+            .filter {
+                it.inToolWindow
+            }.sortedBy { it.tabPosition }
+            .placedByName()
+
+    private fun settle(placed: List<Pair<TerminalEntry, Pair<String, Int>>>): Boolean {
+        val byId = placed.associate { (terminal, place) -> terminal.id to (terminal to place) }
+        // A held terminal is let go when it is neither waiting to start nor a shell without a harness: a harness runs in it, or it is gone.
+        held =
+            held.filterTo(HashSet()) { id ->
+                byId[id]?.first?.let {
+                    it.state == TerminalState.NOT_STARTED || (it.state == TerminalState.RUNNING && it.harness == null)
+                } ==
+                    true
+            }
+        bound = bound.filter { (id, _) -> byId[id]?.first?.let { id in held || isWaiting(it) } == true }
+        val running = placed.mapNotNull { (terminal, place) -> recordOf(terminal, place) }
+        val runningPlaces = running.mapTo(HashSet()) { it.place }
+        // The place of a bound record is the one that its terminal has now, because that is what the next start finds.
+        val fromTheRunBefore =
+            if (listed) {
+                placed.mapNotNull { (terminal, place) -> bound[terminal.id]?.copy(name = place.first, ordinal = place.second) }
+            } else {
+                pending
+            }
+        val kept = running.take(MAX_STORED_AGENTS)
+        val stored = fromTheRunBefore.filterNot { it.place in runningPlaces }.take(MAX_STORED_AGENTS - kept.size) + kept
+        val planned =
+            planRestore(
+                placed.mapNotNull { (terminal, _) ->
+                    bound[terminal.id]?.takeIf { isWaiting(terminal) }?.let {
+                        MatchedAgent(
+                            terminal.id,
+                            terminal.title,
+                            it,
+                            terminal.id == startedByIde,
+                        )
+                    }
+                },
+            )
+        val changed = stored != records || planned != steps
+        records = stored
+        steps = planned
+        return changed
+    }
+
+    // The place of each terminal: the stored name of its tab, and the number of the tab among those that have that name, from 0, in the
+    // order of the terminals, which is the order of the IDE. It is the rule by which [TerminalOrder] finds a terminal again after a restart.
+    private fun List<TerminalEntry>.placedByName(): List<Pair<TerminalEntry, Pair<String, Int>>> {
+        val counts = HashMap<String, Int>()
+        return map { terminal ->
+            val name = storedNameOf(terminal.tabName)
+            val ordinal = counts.merge(name, 1, Int::plus)!! - 1
+            terminal to (name to ordinal)
+        }
+    }
+
+    // The record of the agent that runs in the terminal, or null when none does. A terminal that does not run has no harness.
+    private fun recordOf(
+        terminal: TerminalEntry,
+        place: Pair<String, Int>,
+    ): AgentRecord? {
+        val harness = terminal.harness?.takeIf { terminal.state == TerminalState.RUNNING } ?: return null
+        val sessionId = terminal.sessionId.takeIf { harness.id == AgentTitle.CLAUDE_CODE }
+        return AgentRecord(place.first, place.second, harness.id, sessionId)
+    }
+}

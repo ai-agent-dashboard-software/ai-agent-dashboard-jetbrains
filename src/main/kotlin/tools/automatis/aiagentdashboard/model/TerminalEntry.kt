@@ -1,0 +1,104 @@
+package tools.automatis.aiagentdashboard.model
+
+import tools.automatis.aiagentdashboard.harness.Harness
+
+/** What a terminal is doing, as the tool window shows it. */
+enum class TerminalState {
+    /** A tab that the IDE restored and that has no shell yet. It starts when the user selects the tab. */
+    NOT_STARTED,
+
+    /** The shell runs. */
+    RUNNING,
+
+    /** The shell has exited, and the tab stays open. */
+    EXITED,
+}
+
+/** What the AI coding harness of a terminal does, as the icon of the terminal row shows it. */
+enum class AgentState {
+    /** No harness runs in the terminal. */
+    NONE,
+
+    /** A harness runs and there is nothing to show: it waits for the next prompt, or it has no signal that the plugin can observe. */
+    IDLE,
+
+    /** The harness works. */
+    WORKING,
+
+    /** The harness asks the user a question or for a permission. */
+    YOUR_TURN,
+
+    /**
+     * The harness is not working and does not ask, and a shell that it started in the background still runs. It is the idle look of
+     * such a session, not a wait of the agent: a turn that ends is Finished first, and the shell can be a server that runs for hours.
+     */
+    EXTERNAL_WAIT,
+
+    /** The harness completed its work and the user has not looked at the terminal since. */
+    FINISHED,
+}
+
+// The states that the row of a collapsed project shows, the most important first. The other states show nothing there.
+private val SUMMARY_ORDER = arrayOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT)
+
+/**
+ * The state that the row of a collapsed project shows for its [terminals]: the most important state among them, in the order
+ * Your Turn, Finished, Working, External Wait (the clock of a background shell), and [AgentState.NONE], which shows nothing, when
+ * every terminal is Idle or has no harness. Working is above the clock, because a session with a development server shows the
+ * clock all the time and must not hide that another agent of the project works. It is the one place of this order. It allocates nothing. With [include] it looks only at the terminals that it accepts, which is how Focus
+ * Mode summarises the terminals that it does not list.
+ */
+internal fun summaryOf(
+    terminals: List<TerminalEntry>,
+    include: (TerminalEntry) -> Boolean = { true },
+): AgentState {
+    var rank = SUMMARY_ORDER.size
+    for (terminal in terminals) {
+        if (!include(terminal)) continue
+        val own = SUMMARY_ORDER.indexOf(terminal.agentState)
+        if (own in 0 until rank) rank = own
+    }
+    return SUMMARY_ORDER.getOrElse(rank) { AgentState.NONE }
+}
+
+/**
+ * One terminal of a project as the project list shows it.
+ *
+ * @property id identifies the terminal among the live terminals of the IDE session. It does not change while the
+ * terminal lives, also when the title changes, when the tab moves to the editor and back, and when a restored tab
+ * starts its shell.
+ * @property title the label of the terminal tab
+ * @property state what the terminal is doing
+ * @property harness the AI coding harness that runs in the terminal, or null when there is none or it is not known
+ * @property agentState what the harness does, [AgentState.NONE] when there is no harness
+ * @property tabName the name that the IDE stores for the tab and gives it again after a restart, which is not the label [title] while a
+ * program sets a title of its own, see [tools.automatis.aiagentdashboard.terminal.TerminalHandle.tabName]. It places the terminal for
+ * the restore of the agents. It is [title] when nothing says otherwise
+ * @property sessionId the session id of the harness, a canonical lower-case UUID: known for Claude Code only, and only after its session
+ * file was read; null otherwise. The plugin stores it, for the restore of the agent after a restart
+ * @property tabPosition the place of the tab among the tabs of the tool window, in the order of the tabs, or -1 for a terminal of the editor area, see
+ * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.tabPosition]. The places of the agents are counted in this order, which is not
+ * the order of the list of terminals and not the order of the rows of the panel
+ */
+data class TerminalEntry(
+    val id: String,
+    val title: String,
+    val state: TerminalState,
+    val harness: Harness? = null,
+    val agentState: AgentState = AgentState.NONE,
+    val tabName: String = title,
+    val sessionId: String? = null,
+    val tabPosition: Int = 0,
+) {
+    /** Whether the terminal is a tab of the Terminal tool window, which is whether it has a place among the tabs. */
+    val inToolWindow: Boolean get() = tabPosition >= 0
+
+    /**
+     * Whether Focus Mode lists the terminal by its agent, the usual rule: an agent runs in it and does not work. A terminal without a
+     * harness is not listed by it, and neither is one whose agent works. A harness that gives no signal, as Kimi Code, Antigravity,
+     * Gemini CLI and Amp, is Idle, which is listed, because the plugin cannot know that it works. The terminal that has the keyboard
+     * focus is listed also when this is false, see [RowPresentation.isListed]; the summary of the project, see
+     * [ProjectEntry.focusSummary], counts the terminals that this rule does not list, whether they have the focus or not.
+     */
+    val listedByAgentState: Boolean get() = harness != null && agentState != AgentState.WORKING
+}

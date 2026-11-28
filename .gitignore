@@ -1,0 +1,11 @@
+.idea/
+*.iml
+.gradle/
+build/
+.intellijPlatform/
+.kotlin/
+.gitworktrees
+.DS_Store
+out/
+__pycache__/
+*.py[cod]

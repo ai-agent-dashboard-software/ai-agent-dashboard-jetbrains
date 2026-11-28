@@ -1,0 +1,92 @@
+package tools.automatis.aiagentdashboard.agent
+
+/**
+ * What the tracker knows of the session file of one Claude Code process: the newest usable result of a read, and the attempts that
+ * failed after it. It belongs to the process and is dropped with it. It is not thread-safe: the tracker uses it under its lock.
+ *
+ * Two things are kept apart. The ORDER of usable results is by marker, see [ReadMarkers]: the newest usable result wins, whatever the
+ * order in which the results arrive, and a failed attempt never moves the marker that usable results are compared with, so it cannot
+ * discard a usable result that began before it. The COUNT of failed attempts is of those later than the newest usable result: after
+ * [UNCONFIRMED_READS_THAT_EXPIRE_SHELL] of them the status `shell` is no longer shown, because nothing confirms any more that the
+ * shell runs, and one failed attempt, as when the file is being rewritten, keeps it. The statuses that ask, and the one that
+ * [fallBackToAsking] sets, are not dropped by this.
+ *
+ * - A decision that only a read after some moment may make (the end of a turn, which waits for the settling delay) asks
+ *   [statusSince] for the status of a read that began after that moment, and a status that is older does not answer it, however
+ *   fresh the cache is otherwise. The failures hide the clock and do not change how a turn ended: [statusSince] answers with the
+ *   usable result as it is, and only [status], which chooses between the clock and the plain idle icon, applies the expiry.
+ * - [forget] and [fallBackToAsking] set a floor under every marker that has been taken: an outcome at or below it is dropped. The first
+ *   because the harness works again and an earlier read says nothing about the end of that work, the second because the end is decided
+ *   and an earlier read cannot undo it.
+ *
+ * The [sessionId] is kept apart from all of this: it is the id in the newest usable result, ordered by marker alone, and neither the
+ * floor nor [forget] touch it, because the id says nothing of a turn. A usable result replaces it, also with no id, so the last value
+ * that a read gave wins, and a failed attempt changes nothing.
+ */
+internal class SessionMemory {
+    /** A status and the marker of the read that gave it, or of the moment that the fallback set it. */
+    private class Known(
+        val status: SessionStatus,
+        val marker: Long,
+    )
+
+    private var known: Known? = null
+    private var floor = 0L
+    private var sessionIdMarker = 0L
+
+    /** The session id that the newest usable result gave, or null when that result had none or no read was usable yet. */
+    var sessionId: String? = null
+        private set
+
+    // The markers of the latest failed attempts that are later than the newest usable result, oldest first; two are enough.
+    private val failed = ArrayDeque<Long>()
+
+    /** The status that the newest usable result gave, unless it is a `shell` that later attempts have failed to confirm. */
+    val status: SessionStatus?
+        get() = known?.status?.takeUnless { it == SessionStatus.SHELL && failed.size >= UNCONFIRMED_READS_THAT_EXPIRE_SHELL }
+
+    /** Applies the [outcome] of an attempt: a usable result if it is newer than the newest one, a failed attempt if it is newer too. */
+    fun finishRead(outcome: ReadResult) {
+        if (outcome.status != null && outcome.marker > sessionIdMarker) {
+            sessionIdMarker = outcome.marker
+            sessionId = outcome.sessionId
+        }
+        val newest = known?.marker ?: 0L
+        if (outcome.marker <= maxOf(floor, newest)) return
+        val status = outcome.status
+        if (status != null) {
+            known = Known(status, outcome.marker)
+            failed.removeAll { it < outcome.marker }
+        } else {
+            val at = failed.indexOfFirst { it > outcome.marker }.let { if (it < 0) failed.size else it }
+            failed.add(at, outcome.marker)
+            while (failed.size > UNCONFIRMED_READS_THAT_EXPIRE_SHELL) failed.removeFirst()
+        }
+    }
+
+    /**
+     * The status that a read that began after [floor], a marker that [ReadMarkers.latest] gave, or later gave, or null when none did. A
+     * pending end is decided only by it: a status that a read gave before the settling delay says nothing about whether the turn
+     * ended in a question.
+     */
+    fun statusSince(floor: Long): SessionStatus? = known?.takeIf { it.marker > floor }?.status
+
+    /** The end of a turn without a usable settled read is a question, so far as anything can tell: see the rule of the tracker. */
+    fun fallBackToAsking() {
+        floor = ReadMarkers.latest()
+        failed.clear()
+        known = Known(SessionStatus.ASKS, floor)
+    }
+
+    /** Drops what is known and every attempt that has begun, because the harness works again. */
+    fun forget() {
+        floor = ReadMarkers.latest()
+        failed.clear()
+        known = null
+    }
+
+    companion object {
+        /** How many failed attempts after the newest usable result it takes to drop the status `shell`. */
+        const val UNCONFIRMED_READS_THAT_EXPIRE_SHELL = 2
+    }
+}

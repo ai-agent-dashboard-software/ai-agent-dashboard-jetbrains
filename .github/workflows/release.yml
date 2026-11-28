@@ -1,0 +1,162 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# The token of the workflow can only read. The one job that publishes, release, asks for write access itself.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs first and decides whether the tag may be released at all. It checks the commit that the tag points at, and
+  # it runs nothing from that commit until the commit is known to be on the default branch.
+  #
+  # Step 1 asks the GitHub API whether the commit is on the default branch. It has no checkout, so no file of the
+  # tagged commit exists on the runner and nothing of it can run: not the local actions in .github/actions, not
+  # Gradle, not a script. Step 2 checks the files out; actions/checkout only writes the files and runs none of them.
+  # Only after that does Gradle run the version guard. By then the commit is on the default branch.
+  #
+  # This does not protect against someone who can push tags and also change this workflow in the tagged commit: that
+  # commit can drop the checks. A repository ruleset that limits who may create and update v* tags closes that gap
+  # (see the README).
+  preflight:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    steps:
+      # A release is built only from a commit that is on the default branch. Comparing the commit (base) with the
+      # default branch (head) gives "identical" when they are the same commit and "ahead" when the default branch is
+      # ahead of the commit, which means that the commit is an ancestor of the default branch. "behind" and "diverged"
+      # mean that it is not.
+      - name: Check that the tagged commit is on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          status=$(gh api "repos/${REPOSITORY}/compare/${COMMIT}...${DEFAULT_BRANCH}" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
+            echo "::error::The tag $TAG points at ${COMMIT:0:7}, which is not on the branch ${DEFAULT_BRANCH} (the comparison says: $status). Merge the change to ${DEFAULT_BRANCH} first and tag a commit on ${DEFAULT_BRANCH}. Delete this tag."
+            exit 1
+          fi
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The version guard looks for the tag at the checked-out commit, so the tags must be there.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      # A tag that does not match the version of the build fails here, before any IDE is downloaded, and the guard says
+      # which tag the build expects. The release job runs the same guard again as the first task of its build.
+      - name: Check that the tag matches the version of the build
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./gradlew checkVersionIsNew -PreleaseTag="$TAG"
+
+  # The release job verifies the plugin against IntelliJ IDEA only, which is also the IDE that the build compiles
+  # against, so its runner holds one distribution. The other products are verified here, one per job, and the release
+  # job waits for all of them (needs): a release is published only when the plugin is compatible with every product.
+  # These jobs run after the preflight job and publish nothing; they inherit the read-only token of the workflow.
+  verify:
+    name: Verify the plugin (${{ matrix.ide }})
+    needs: preflight
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ide: [WS, PY, PS, GO]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner holds the compile target (IntelliJ IDEA) and one more distribution.
+      - name: Free disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      # Fails on compatibility problems and on a plugin that would need an IDE restart (see build.gradle.kts).
+      - name: Run the Plugin Verifier
+        run: ./gradlew verifyPlugin -PverifyIdes=${{ matrix.ide }}
+
+  # The only job with a token that can write: it creates the GitHub Release. It starts when the preflight job and
+  # all four verify jobs have passed, so the commit is on the default branch and the version of the tag is right.
+  release:
+    name: Build and publish the release
+    needs: [preflight, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The version guard looks for the tag at the checked-out commit, so the tags must be there.
+          fetch-depth: 0
+
+      # check, verifyPlugin (IntelliJ IDEA only) and the plugin repository run on one runner: free the disk for the
+      # IDE distribution.
+      - name: Free disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Run the linter, the tests and the Plugin Verifier (IntelliJ IDEA), and build the plugin repository
+        env:
+          TAG: ${{ github.ref_name }}
+        # -PreleaseTag tells the version guard that this build is the release of the tag, which exists by definition.
+        # checkVersionIsNew comes first, so a tag that does not match the version of the build fails before the long
+        # tasks start; the guard says which tag the build expects. The preflight job checked this already, and the guard
+        # stays here so that this job does not depend on that job for the check of the build that it publishes. -PverifyIdes=IU limits the verifier of this job to
+        # IntelliJ IDEA; the other products are verified by the verify job, which this job waits for.
+        run: ./gradlew checkVersionIsNew check buildPlugin verifyPlugin buildPluginRepository -PreleaseTag="$TAG" -PverifyIdes=IU
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          zip="build/repository/ai-agent-dashboard-${VERSION}.zip"
+          test -f "$zip"
+          test -f build/repository/updatePlugins.xml
+          gh release create "$TAG" "$zip" build/repository/updatePlugins.xml \
+            --verify-tag \
+            --title "AI Agent Dashboard $VERSION" \
+            --generate-notes

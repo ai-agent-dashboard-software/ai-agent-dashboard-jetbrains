@@ -1,0 +1,114 @@
+package tools.automatis.aiagentdashboard.terminal
+
+import com.intellij.openapi.components.service
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.content.ContentFactory
+import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
+import tools.automatis.aiagentdashboard.model.TerminalEntry
+import tools.automatis.aiagentdashboard.model.TerminalState
+import javax.swing.JLabel
+
+class AiAgentDashboardTerminalServiceTest : BasePlatformTestCase() {
+    private val model get() = service<AiAgentDashboardModel>()
+
+    private fun terminalsInModel() =
+        model.projects.value
+            .single { it.id == AiAgentDashboardModel.idOf(project) }
+            .terminals
+
+    private lateinit var terminalService: AiAgentDashboardTerminalService
+
+    private fun registerTerminalToolWindow(): ToolWindow {
+        val manager = ToolWindowManager.getInstance(project)
+
+        @Suppress("DEPRECATION")
+        val toolWindow = manager.registerToolWindow("Terminal") {}
+
+        @Suppress("DEPRECATION")
+        Disposer.register(testRootDisposable) { manager.unregisterToolWindow("Terminal") }
+        return toolWindow
+    }
+
+    override fun setUp() {
+        super.setUp()
+        // The test lists the project itself, because the startup activity of a test project can run late. Listing
+        // makes the model queue the start of the project's service. That start runs on a service that is discarded
+        // here, so the service under test is not started by the set-up: only the test body starts it.
+        val discarded = Disposer.newDisposable(testRootDisposable)
+        TestTerminalService.install(project, discarded)
+        model.projectOpened(project)
+        Disposer.dispose(discarded)
+        terminalService = TestTerminalService.install(project, testRootDisposable)
+        Disposer.register(testRootDisposable) { model.setTerminals(project, emptyList()) }
+    }
+
+    fun testStartPublishesAnEmptyListAndDoesNotCreateTheContentManagerOfTheTerminalToolWindow() {
+        val terminal = LazyTerminalToolWindow.install(project, testRootDisposable)
+        model.setTerminals(project, listOf(TerminalEntry("old", "old", TerminalState.RUNNING)))
+
+        terminalService.start()
+
+        assertTrue(terminalsInModel().isEmpty())
+        assertNull(terminal.toolWindow.contentManagerIfCreated)
+        assertFalse("the service asked the tool window for its content manager", terminal.contentManagerCreated)
+
+        terminal.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Restored", false))
+        assertTrue("the service is not attached before the tool window is shown", terminalsInModel().isEmpty())
+        terminal.show()
+
+        assertEquals(listOf("Restored"), terminalsInModel().map { it.title })
+    }
+
+    fun testStartPublishesTheTerminalsOfTheProjectAndFollowsLaterOnes() {
+        val toolWindow = registerTerminalToolWindow()
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Restored", false))
+
+        terminalService.start()
+        assertEquals(listOf("Restored"), terminalsInModel().map { it.title })
+        assertEquals(listOf(TerminalState.NOT_STARTED), terminalsInModel().map { it.state })
+
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Second", false))
+
+        assertEquals(listOf("Restored", "Second"), terminalsInModel().map { it.title })
+    }
+
+    fun testFocusSelectsTheTabOfTheTerminalWithThatId() {
+        val toolWindow = registerTerminalToolWindow()
+        val first = ContentFactory.getInstance().createContent(JLabel(), "First", false)
+        val second = ContentFactory.getInstance().createContent(JLabel(), "Second", false)
+        toolWindow.contentManager.addContent(first)
+        toolWindow.contentManager.addContent(second)
+        terminalService.start()
+        assertSame(first, toolWindow.contentManager.selectedContent)
+
+        terminalService.terminal(terminalsInModel().single { it.title == "Second" }.id)?.focus()
+
+        assertSame(second, toolWindow.contentManager.selectedContent)
+    }
+
+    fun testFocusWithAnUnknownIdChangesNothing() {
+        val toolWindow = registerTerminalToolWindow()
+        val first = ContentFactory.getInstance().createContent(JLabel(), "First", false)
+        toolWindow.contentManager.addContent(first)
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Second", false))
+        terminalService.start()
+
+        terminalService.terminal("unknown")?.focus()
+
+        assertSame(first, toolWindow.contentManager.selectedContent)
+    }
+
+    fun testAStartAfterTheServiceIsDisposedDoesNothing() {
+        val toolWindow = registerTerminalToolWindow()
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Restored", false))
+
+        Disposer.dispose(terminalService)
+        terminalService.start()
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Second", false))
+
+        assertTrue(terminalsInModel().isEmpty())
+    }
+}

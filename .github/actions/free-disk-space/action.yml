@@ -1,0 +1,17 @@
+name: Free disk space
+description: >-
+  Removes the Android SDK of the GitHub-hosted Ubuntu runner, which this build does not use and which is the one
+  directory large enough to matter (about 12 GB; the runner starts with about 15 GB free). The Plugin Verifier
+  needed two IDE distributions plus the plugins that they depend on, which did not fit into the free disk space of
+  a fresh runner. A job now verifies one product, so it holds two distributions at most (the compile target and that
+  product), and the disk use of that was not measured. The step returns when the SDK is gone and fails when the
+  removal fails. It takes 45 to 59 s.
+
+runs:
+  using: composite
+  steps:
+    - name: Remove the Android SDK
+      shell: bash
+      run: |
+        sudo rm -rf /usr/local/lib/android
+        df -h /

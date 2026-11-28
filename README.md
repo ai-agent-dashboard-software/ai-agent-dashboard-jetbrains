@@ -1,0 +1,656 @@
+# AI Agent Dashboard
+
+![See which agent needs you](tools/listing-images/output/1-see.gif)
+
+Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.
+
+- Terminal tabs of all projects in one panel
+- Focus Mode hides busy agents
+- A notification when an agent asks or finishes
+- Restore Agents after an IDE restart
+- One click to the right terminal
+
+![Focus Mode hides busy agents](tools/listing-images/output/2-focus.png)
+
+## Install
+
+In the IDE: Settings → Plugins → Marketplace, search for AI Agent Dashboard. Or take the plugin zip from the [Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases) page.
+
+Works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand 2026.3 or newer. See [Requirements](#requirements).
+
+By [Mykola Maksymenko](https://www.linkedin.com/in/nick-maximenko/). Apache-2.0. [Source](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains) · [Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases) · [Issues](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/issues)
+
+## Reference
+
+- [The panel](#the-panel)
+- [Agents and their states](#agents-and-their-states)
+- [Layout](#layout)
+- [Focus Mode](#focus-mode)
+- [Order of projects and terminals](#order-of-projects-and-terminals)
+- [Notifications](#notifications)
+- [Settings and storage](#settings-and-storage)
+- [Requirements](#requirements)
+- [Restore agents after a restart](#restore-agents-after-a-restart)
+- [Build](#build)
+- [Install and update without an IDE restart](#install-and-update-without-an-ide-restart)
+- [Continuous integration and releases](#continuous-integration-and-releases)
+
+## The panel
+
+The AI Agent Dashboard tool window is available in every project window.
+The tool window has a list of open projects. The list is the same in every project window and is
+updated as projects open and close; while no project is open, the panel says so. Under each project are the terminals of the project, with the
+name of the tab. Terminals that were moved to the editor area are listed too. A terminal without a
+running shell is grey. Two limits: a terminal that the IDE restored in the editor area after a restart
+appears when its editor tab is first shown, and a click on a restored terminal in the editor area that is
+not started yet does nothing.
+
+A click on a terminal row switches to that terminal: the window of its project comes to the front, its
+tab is selected where it is (in the Terminal tool window, in a split pane of it or in the editor area),
+and the keyboard focus moves into the terminal. A click with the left mouse button and without Shift,
+Ctrl, Cmd or Alt counts. Each click of a double click switches. A click on a project row does the same for
+the first terminal that the project lists (with Focus Mode on, the first listed one), also when the project
+is collapsed; a project without a terminal comes to the front as a window. A click with a modifier key, a
+click with another mouse button, a drag, and a click on the Hidden group or on a hidden project do not
+switch. A double click does not collapse or expand a row; the arrow does. The command Switch to Terminal is in the
+context menu of a terminal row, and it is in Find Action and in Keymap.
+
+Rename in the context menu of a terminal row renames the terminal in place: a text field appears over
+the name of the row, with the name that the tab offers, selected. Enter saves, Escape cancels, and clicking elsewhere
+or leaving the window cancels too. The name goes to the terminal tab, which shows it: the panel sets the same name that
+the Rename action of the tab sets, so the tab and the row show one name in every project window, and a rename made on
+the tab shows in the panel. The name is trimmed; an empty name is not saved, and the field then shows an error and stays
+open; a name is at most 256 characters. The keyboard focus moves into the field and returns to where it was when the
+edit ends with Enter or Escape. With Focus Mode on, the terminal that is renamed stays listed until the edit ends. A
+restored terminal that is not started cannot be renamed. The command has no shortcut, because no row of the panel is
+selected by the keyboard.
+
+Hide Project in the context menu of a project row moves that project to the Hidden group, the last row
+of the panel. The context menu acts on the row under the pointer, which the panel highlights. The context
+menu of a terminal row has Switch to Terminal and Rename, and the menus have Restore Agent and Restore Agents where the restore of
+agents is offered (see Restore agents after a restart). The Hidden group and empty space have no context menu.
+The panel selects no rows. A hidden project
+shows its icon and name, with a location hint when two hidden projects have the same name, and its
+terminals are not shown. Show Project in the context menu of a hidden project moves it back to the
+list. The Hidden group is collapsed when it first appears, and it shows the number of hidden projects
+in grey. The choice is the same in every project window and is kept across IDE restarts. It is stored
+on this machine and is not synchronised by Settings Sync. A project that is not open is not listed, and
+its choice takes effect when the project is opened again.
+The panel stores the choices (hidden, collapsed, place in the order, order of the terminals, agents that run in the terminals) of at most 200
+projects; when more projects have choices, the choices of the closed projects that were opened least recently are
+forgotten together, and the choices of an open project are never forgotten.
+
+A project whose IDE window is minimized in the operating system is marked: its name is in italic and the
+grey text `minimized` follows the name, and the location hint when there is one. The mark appears when the
+window is minimized and goes away when the window is restored. The row of the project in the Hidden group
+has no mark.
+
+The terminal that has the keyboard focus is marked: its row has a grey background, the one of a selected row in a
+tree that has no focus, in every project window. Only one row is marked. The
+mark is shown while the terminal has the keyboard focus, also a terminal of another project window or in the editor
+area. It goes away when the focus goes to the editor, to this panel, to another tool window or to another
+application, and it comes back when a terminal gets the focus. It goes away when that terminal closes or its
+project closes, and it is not kept across IDE restarts. A terminal that is not listed, for example in a collapsed project, shows no
+mark, and the panel does not expand, scroll or reorder to show it. The mark wins over the highlight of the row
+under the pointer. The colours of the text and of the icon of the row do not change.
+
+## Agents and their states
+
+A terminal row shows the AI coding harness that runs in the terminal as a small mark: two letters drawn with separate square dots,
+like a dot-matrix print, in a grey that has a contrast of at least 4.5 to 1 against the background of the row, and otherwise in the colour of the name of
+the row if that has the better contrast, all of them the colours as they are painted. The harnesses and their letters
+are Claude Code `CC`, Codex `CX`, Gemini CLI `GM`, Grok `GK`, Kimi Code `KM`, Antigravity `AG` and Amp `AM`; the tooltip of the
+row gives the full name of the harness. The mark stands at the right edge of the row, centred under the arrows of
+the project rows, so that the marks of a column form one line; the name of the terminal takes all the room up to the mark, so it
+stays readable in a narrow column. A terminal without a harness has no mark, and its name ends at the same place as the names of
+the other terminals. In Focus Mode the row of a project shows no arrow and keeps no room for one: its name may use that room, and the state icon
+of the project stands where the arrow would stand, in the line of the marks of the terminal rows below it; the whole row is the row of the project, and a click at the right edge acts as a click on the row. The dots are put on the pixels of the
+screen, and the size of the mark follows the scale of the screen that the window is on: with the interface at 100%, on a screen with a
+scale of 2 each dot is 2 by 2 pixels and the mark is 16 by 10, and on a screen with a scale of 1 each dot is one pixel and the mark
+is 21 by 13, a little larger and paler, because a dot that is not a whole number of pixels would blur. In a column that is narrower
+than the minimum, the mark is not painted where it would not stand wholly to the right of the icon of the row; the tooltip still
+gives the name of the harness. The plugin looks at
+the processes under the shell of each terminal again and again, so a harness that starts or exits in the terminal
+appears or disappears from the row without any action. A terminal that is not started, one that exited, and one
+without a harness shows the icon of the Terminal tool window, drawn at half its opacity, and no harness mark. The
+plugin reads the path and the arguments of these processes only to recognise a product; it does not log or store
+them. The process id of the shell comes from the terminal plugin of the IDE. The plugin is not affiliated with the
+vendors of these products. Four limits: a harness that runs over ssh, inside tmux or in a container is not shown,
+a node script whose path starts with `/`, that has the
+launcher name of Gemini CLI or Amp and a directory named `bin` or `.bin` is reported as that product even when it
+is another script, on Windows a product that runs as a script of node is recognised only when the script path holds
+its package directory (npm starts it through its shim with that path), and the Java runtime of the IDE may not
+report the arguments of a process, so it is not recognised there at all, and a terminal that shows no harness may
+still run one that the plugin does not recognise.
+
+The icon of a terminal row that runs a harness shows what the agent does:
+
+- three dots that move, while the agent works (eight pictures of 125 ms);
+- an attention mark, Asks, while the agent asks a question or a permission;
+- a solid disc with a check mark, Finished, when the agent completed its work and the user has not looked at the terminal
+  since; it goes away when the terminal gets the keyboard focus, and work that ends while the terminal has the focus
+  is not shown as finished;
+- a ring with a clock, for Claude Code only: a background shell of the agent still runs (the line of Claude Code says, for
+  example, "2 shells still running"). The clock is the look of a terminal that does not work and does not ask while such a shell
+  runs, so it takes the place of the idle icon, whether the focus is in the terminal or not; the agent does not necessarily wait
+  for the shell, which can be a development server that runs for hours across many turns. A turn that ends is shown as
+  Finished first, with or without a background shell, as long as the terminal has no focus; after the user looked, the clock
+  stays while the shell runs. A turn that ends while the terminal has the focus shows the clock at once, and so does a
+  Claude Code that the plugin sees for the first time with such a shell and does not work. When the shell ends and nothing
+  follows, the clock goes back to the idle icon, quietly; a Finished that the user has not seen stays Finished whatever the
+  shell does. It goes to the three dots when the agent works and to the attention mark, Asks, when it asks;
+- the idle icon, when the agent neither works nor asks, and for a harness that gives the plugin no signal.
+
+The icons follow one rule: a solid disc asks for the user, Asks in the attention colour and Finished in the normal colour of
+icons, and a ring or moving dots ask for nothing. The check mark of Finished is cut out of the disc, so that the background of the
+row shows through it, also the grey background of the focused terminal and the hover.
+
+Asks stays until the agent works again or does not ask any more; the focus does not clear it. When the question goes without
+new work, the user has answered and the row is idle (or shows the clock while a background shell runs). A harness that the plugin sees for the first time and that neither
+works nor asks is idle, because nothing finished while the plugin watched. When
+the harness exits, or the terminal closes, the row has no state, and a harness that replaces another in the same
+terminal starts as idle. The state is the same in every project window, and it does
+not reorder, expand or scroll anything. Nothing runs for the animation while no row works.
+
+The row of a project that is collapsed shows one more icon, the most important state among the terminals of the project, so
+that an agent that waits for the user can be seen without expanding the project. The order is Asks, then Finished, then
+Working, then the clock of a background shell, so that a session with a development server, which shows the clock all the time,
+does not hide that another agent of the project works; when every terminal is idle or runs no harness nothing is shown. The icon is
+the one of the terminal rows, the animated one for Working. It stands at the right of the name and of the grey
+number of terminals, a gap before the arrow, and the row takes its room out of the room of its text when it paints it: a long
+name is cut with an ellipsis and the grey number stays, and the icon that appears, changes or goes causes no layout and no
+change of the preferred size, only a repaint of that row. Only the row that shows the icon of work is painted again for the next picture of
+it. An expanded project shows no summary, because its terminals are visible; a hidden project and the Hidden group are silent. With
+Focus Mode on, the row shows the summary of the terminals that the mode does not list instead, see Focus Mode below. A click on the icon is a click on the
+project row: it switches to the first terminal, as a click on the name does. A change of the state of one terminal recomputes
+the summary of its project only, a summary that did not change causes no repaint, and nothing is reordered, expanded or scrolled.
+
+Claude Code, Codex and Grok show their state in the title that they set for the terminal, and the plugin compares
+the first characters of that title with fixed patterns. The states of Codex and Grok come from the title alone, and any program
+in that terminal can set the title, so such a state is a hint and not a verified fact, and the plugin takes no action on it: Claude Code starts the title with `◐` or `◑` while it works;
+Codex starts it with a braille spinner while it works and with `[ ! ] Action Required` or `[ . ] Action Required` when
+it asks; Grok starts it with a braille spinner while it works, and with the spinner and ` - Waiting for answers:`
+when it asks. Gemini CLI, Kimi Code, Antigravity and Amp give no signal that the plugin can observe, so their rows
+show the idle icon and the mark of the harness. The title of Claude Code does not say that it asks for a permission.
+For that the plugin reads two fields of the session file that Claude Code keeps for each of its processes,
+`~/.claude/sessions/<pid>.json`: the field `status`, and only whether its value is `waiting` (a question or a permission),
+`shell` (a background shell runs) or another string, which is taken as a harness that does not ask, so that `busy`, `idle` and
+every value that the plugin does not know yet are the same; and the field `sessionId`, which the restore of the agents
+after a restart uses (see Restore agents after a restart below). No other field is read: the file has others, such as a working
+directory and names, and they are never looked at, stored or logged. The name of the file is built
+from the process id of the process that the plugin recognised as Claude Code, the file is read only when it is a
+regular file (not a symbolic link) of at most 64 KiB that is not older than its process, and the plugin does not store or log
+the status or anything else of the file; the session id is the one value that it stores, and only when it is a canonical
+lower-case UUID, anything else counting as no id. The id can change inside one process, after `/clear` or `/resume`, and the last
+value that a read gave wins. The file is read at the detection pass that runs every 3 seconds, and once more after the
+title of Claude Code has left its mark of work, a moment later than the title because the file is written a moment
+after it. The end of work is not decided at the first look that sees it, because the title and the file can lead or lag one
+another by a fraction of a second, and a permission prompt must not flash as Finished: the first look notes it, and the flush that follows after the full delay reads the file and
+decides. Whether the file says `shell` does not change that decision (both give Finished when the terminal has no focus) and
+only decides what is shown after the user looked. The file must be valid UTF-8 and one JSON
+object with nothing after it, nested at most 255 levels deep; of its fields only the strings `status` and `sessionId` are taken, the last
+one of each when it occurs more than once, and every other value is skipped. The clock needs a status `shell` that a read confirmed lately: after
+two reads in a row without a usable result it goes, quietly, back to the plain agent icon. A user who looked at a terminal during
+the delay, or whose terminal had the focus when the turn ended, is never shown Finished for that turn. A file that is replaced by
+a named pipe would make its open wait without end, and neither the JDK nor the platform has an open that cannot, so the read runs
+on a background thread of the plugin, the files that a detection pass or a flush needs are read together, and the pass waits at most
+a second for all of them, without holding a thread, and goes on without a result for the ones that are not done, and no second
+read of a file is started while one has not returned. What does not need a session file, the harnesses and the states from the titles
+of the other harnesses, is shown before the reads end, and a Claude Code terminal keeps its state until its file is read. A blocked
+file costs one background thread and one of the four reads that a project can run at a time, in that project only, and the IDE as a
+whole lets at most twelve such threads be alive, also after a project is closed and opened again (an update of the plugin without a
+restart starts the count again). While blocked reads use up that limit, the Claude Code terminals of every project lose only the
+state that comes from the session file (a turn that ends shows Asks, and the clock is not shown); titles, the detection of
+harnesses and the other harnesses are not affected, and a unit comes back when its blocked read returns. The thread returns only when a
+writer opens the pipe or the IDE ends (it takes write access to the user's own session folder, which already lets that writer put
+any `status` in the files). Until it returns, it also keeps the classes of the plugin in memory after an update without a restart. When
+the file is missing,
+cannot be read, is not usable as above or has no `status` that is a string, the state comes from the title alone, and the end of work of
+Claude Code is then shown as Asks, because nothing tells a question from a finished task; it stays until the
+harness works again or a usable file says that it does not wait. The format of the file is not documented by its
+maker and can change.
+
+## Layout
+
+The projects stand in columns, which are the only layout of the tool window: a tool window that is narrow has one column, which is
+then a list of the projects, and a tool window that is wide, for example above the Terminal tool window, has several. Each project
+that is not hidden is a block: the project is the first row of its block, and its terminals are the rows below it. The number of
+the columns is the number of columns of the minimum width that fit in the width of the tool window. Each next project goes to the
+shortest column, below the project that is there, and the leftmost column wins when columns are equally short, so the order of the
+projects is never changed by the layout; a project can move to another column when the number of the terminals of another project
+changes. A tool window that is narrower than two columns of the minimum width has a single column, and it takes all the width of
+the tool window. From two columns of the minimum width the columns share the width of the tool window up to a maximum width, and the
+rest stays empty on the right; so does a single project in a wide tool window. The view scrolls only vertically. Thin lines separate
+the columns; in the new UI a line also separates the title of the tool window from the panel. The icon of every row below a project
+row, and of every hidden project below Hidden, stands under the first letter of the name of that row. The hidden projects are the
+rows of the last block, Hidden, which exists only while a project is hidden; it is placed like a project, as the last block. A project
+and the Hidden group collapse and expand with the arrow at the right of the project row; a collapsed project is one row with the grey
+number of its terminals. The state is shared by all project windows and is kept across IDE restarts. No row is selected, the row under
+the pointer is highlighted, a click on a terminal row or on a project row switches as described above, and the context menu of a row
+is the same; the arrow has no context menu.
+
+## Focus Mode
+
+Focus Mode is a button in the title of the tool window, and an action in Find Action. It is on at first, in every project window. A user who switches it off finds it off after an IDE restart. With it on, a terminal is not listed while its agent works, and a terminal without an
+agent is not listed. Every other terminal is listed: where an agent asks a question or a permission (Asks), where it
+has finished (Finished), where it waits for a background shell, and where it is idle. The harnesses that give the plugin
+no signal about their work (Kimi Code, Antigravity, Gemini CLI and Amp) are idle for the plugin, so their terminals are
+listed. The terminal that has the keyboard focus is listed too, also while its agent works and also when it has no agent,
+and its row stays while the keyboard focus is in the panel itself, in any project window, so that a click, a drag or the context menu on the row works (a press on a row moves the focus from the terminal into the panel), while a menu that the panel opened is open, and while the IDE is not the active application, until a component gets the focus; it goes when the focus goes to another terminal, to the editor or to another tool window; a click on a project row
+then goes to the first listed terminal, which can be that one. A terminal that the user looked at after it finished stays
+listed, as idle. The listed terminals keep the order of the user. Every project that is not hidden stays as a row in its place, also when none of its terminals is listed. The
+row shows the name of the project and no grey number, and no arrow. While an agent of the project works, the row also
+shows the icon of work after the name, at the right edge of the row, in the line of the marks of the terminal rows, animated as
+in the row of a collapsed project, so that the user sees that something works in the project although no row of it is listed; the icon goes when no
+agent of the project works. It is the summary of the terminals that the usual rule does not list, by the rule of the
+summary of a collapsed project, so it counts also the agent that works in the terminal that is listed because it has the
+focus, and a move of the focus changes the list of the project and not its icon. The collapsed state of the projects is not used and is not changed while the mode is on: a project
+that the user collapsed lists its terminals, and is collapsed again when the mode is switched off. Hidden projects and the
+Hidden group are as without the mode. The panel keeps the order of the projects and of the terminals, and it scrolls
+nothing, selects nothing, takes no keyboard focus and raises no window. But rows appear and go by themselves when the
+states change, so the rows below them shift, and a block changes its height when its rows change, so it can
+stand in another column after the rows of another project change. A click acts on what the press was on,
+and a row and its arrow are two things: when the rows change between the press and the release, so that another row, or
+the arrow instead of the body or the body instead of the arrow, is under the pointer, the click does nothing, and a
+release without a press does nothing. A click on a terminal row switches to it. A click on a project row switches to the first terminal that it lists,
+or to its first terminal when it lists none, or brings the window of the project to the front when it has no terminal.
+A project row is dragged as before, and a listed terminal row is dragged among the listed rows of its project: it goes
+directly before the terminal under the line in the order of all the terminals of the project. The choice is the same in
+every project window and is kept across IDE restarts.
+
+A message above the list says which terminals the panel shows now and how to switch Focus Mode: with the mode on, `Only agents that wait for you are shown. Turn Focus Mode off to see all terminals.`, with the mode off, `All terminals are shown. Turn Focus Mode on to see only agents that wait for you.` The text follows the mode while the message is visible. It is short, and it appears once. The user closes it with its close button, in any project window, and it goes from all of them and does not come back after an IDE restart or an update. It takes no keyboard focus; the Tab key reaches the close button, and Enter and Space close the message. It never covers the list: in a panel too short or too narrow for it, it waits until the panel is bigger.
+
+The buttons in the title of the tool window stay visible also while the pointer is not over the title, so the state of Focus Mode is always shown.
+
+## Order of projects and terminals
+
+The user changes the order of the projects by dragging a project row to another place. While the pointer is over a place where the
+project can go, a thin line shows it. With several columns the place depends on where the pointer is. While the pointer is inside a
+project block, the left half of the block is the place before it, the right half is the place after it, which is before the next
+project in the order, and the line stands at the left or the right edge of the block over its height; the gap between two blocks of a
+column belongs to the block above it and follows the same halves (its left half is the place before the block above, its right half the place before the next project). Everywhere else, which is the blank area below a column, the space between two columns, the area
+right of the last column and the Hidden block, the place is after the last project, and the line stands at the right edge of the last
+project block; the layout then places that project, as the last one, in the shortest column. With one column, which is what a narrow
+tool window has, the place depends on the vertical position of the pointer only: it is the nearest of the boundaries between two
+blocks, or the boundary below the last project block, and the line is a horizontal line across the blocks in the middle of the gap
+between them. A pointer below the last project block, on the Hidden block, or in the blank area below, is the place after the last
+project; blank space beside the blocks or between them follows the nearest boundary by its vertical position. The place is a place in the order of the projects, not in a column: after a drop the layout places all the blocks again, each
+in the shortest column, so the dropped block can stand in another column than the one where it was dropped. A line is cut to the
+visible part of the view. When its place is scrolled out of the view, the line is a horizontal line along the top or the bottom edge
+of the visible part, at most half as high as it, which a line of a place in view never is (with several columns it spans the half of
+the block on the side of the place), so the place can always be seen; a view that has no visible part offers no place. A hidden
+project, the Hidden group and the arrow of a project row are not dragged. A click on a project row and a click on its arrow work as
+described above, and a drag toggles nothing, switches to no terminal and opens no menu; a drag that ends outside the panel, is
+cancelled with Escape, or ends on the place of the project changes nothing. The order is the same in every project window and is kept across
+IDE restarts, on this machine, in the same file as the choices above. A project that has no place in the order
+is after the projects that have one, sorted by name, and a project that is closed keeps its place and returns
+to it when it opens again. The Hidden group stays last, and a hidden project keeps its place for when it is
+shown again. Before the user drags a project, the projects are sorted by name. There is no keyboard
+command and no menu command for moving a project.
+
+The user changes the order of the terminals of a project by dragging a terminal row to another place among the terminals of the same
+project. A thin line shows the place: the line runs across the block on the edge between two terminal rows, and the pointer in the
+upper half of a row means before that terminal and in the lower half before the next one, or after the last one. A drop on another
+project, on a project row, on the Hidden group, on a terminal of another project or on empty
+space changes nothing and shows no line, and so does a drop on the place of the terminal. A click on a terminal row
+switches to it, and a drag switches to nothing and opens no menu. The order is the same in every project window. With Focus Mode on, the listed terminals keep the order of the user, and a terminal that is dropped
+goes directly before the terminal under the line in the order of all the terminals of the project, or last. A click
+on a project row switches to the first terminal in this order. There is no keyboard command and no menu command for
+moving a terminal.
+
+The order of the terminals of a project is: first the terminals that are placed, in the order that the user gave them, then
+the others, in the order that the IDE gives them now. A terminal is placed by a drop, which places every terminal that is
+there, or by taking a stored name when it appears. A placed terminal stays placed until it closes, whatever its name or
+how many terminals there are, and a terminal that is not placed has no position of its own, so with no stored order and no
+drop the order is the order of the IDE, and a new terminal goes after the placed ones. Only a restart uses the stored names. The order is kept across IDE restarts by the name of the terminal, in the same file as the choices
+above, because the IDE gives a terminal no identity that lasts: the plugin knows a terminal by an id that is new at
+every start of the IDE. The file keeps, for each project, the names of its terminals in the order of the user. After a
+restart the n-th terminal with a name takes the n-th stored place of that name, in the order of the IDE, and a
+terminal without a stored place follows the others in the order of the IDE, so a new terminal is last. The stored list
+changes only when the user drops a terminal, and when a terminal is renamed, when its stored name is renamed with it, so
+a renamed terminal keeps its place. A drop makes the list the names of the live terminals of the project in the new order,
+followed by the stored names that no terminal has taken since the project was listed, in their order, because the terminal
+of such a name may be a tab that the IDE has not shown yet and takes its place when it appears. The name of a terminal that
+was live and is closed is removed by the next drop. A list has at most 100 names of at most 256 characters each (a longer name is stored cut, and
+a terminal is found again by the cut name), and the names of terminals that have not appeared, which come last, are
+dropped first; the terminals beyond the 100th keep their places while the IDE runs, and after a restart they follow the
+others in the order of the IDE. A title is text that a program sets, and the file cannot hold some characters (the
+control characters except tab and line break, U+FFFE and U+FFFF, and a half of a surrogate pair): each of them is stored as
+U+FFFD, so two titles that differ only in such characters are the same name. A terminal that closes leaves its name in the list until the next drop, and
+the terminals that appear one by one after a restart, or that go away when a project or the IDE closes, do not change the list. Two terminals of a project
+that have the same name can swap places after a restart, because only their order among the equal names is known, and a
+new terminal that has the name of a stored entry of a terminal that was closed takes the place of that entry until the next drop. A
+name that a command changes while it runs is the name that is stored when the terminal is renamed.
+
+## Notifications
+
+The plugin tells the user when an agent waits for them, which is when the state of a terminal is Asks (the agent asks a
+question or a permission) or Finished (the agent has finished and the user has not looked at the terminal). Only Claude Code, Codex and Grok have these states, so only they notify; Gemini CLI, Kimi Code, Antigravity and Amp are listed with their mark and never notify. Each such terminal
+gets one notification of the IDE. It names the project, as its title, and the terminal (`Agent asks: <terminal>` or
+`Agent finished: <terminal>`), has the action Switch to terminal, which runs the same code as the command of that name,
+and is shown in the IDE window that the user is in, not in the window of the project of the terminal. When a dialog such as
+Settings is in front, or another application is active, the notification waits in the window that the user was in last. It goes
+away when the agent works or rests again, when the terminal gets the keyboard focus, when the action is used, when the terminal
+or its project closes and when the project is hidden. A terminal that has the keyboard focus does not notify, and it does not
+notify when the focus leaves it either, because the user has seen it. A hidden project is silent: no notification, and its
+terminals are not counted. A terminal that already waits when the plugin starts, when a project opens or when a hidden project is
+shown does not notify, and neither does an agent that is found already waiting, because the plugin did not see it get there; such
+terminals are counted. A terminal that changes from Asks to Finished or back while it waits gets a new notification in place
+of the old one. While the IDE is not the active application, the system also shows a notification for the same event, if
+Enable system notifications is on in the notification settings of the IDE. A click on it does what the action of the balloon does:
+the window of the terminal comes to the front and the terminal gets the keyboard focus, and its notification of the IDE goes (while a
+modal dialog such as Settings is open, this happens when the dialog closes; the notifications and the Dock count are shown at once). It
+does so also when the terminal does not wait any more, because the click asks to go there, and it does nothing when the terminal is
+closed. The system keeps a notification until it is removed, and the plugin cannot withdraw it, so a click on an old one is such a
+click. On macOS the platform keeps the callback of a system notification (at most 32, until a notification of the IDE is clicked,
+32 more come, or the IDE closes). So that it cannot keep the plugin loaded after an update without a restart, the callback that the
+plugin gives it is a `FutureTask` of the Java runtime that drops the code of the plugin when it has run or when the plugin ends. A
+click on a notification of an older version of the plugin does nothing. The IDE notifications are one group, Agents that ask or finish, in Settings |
+Appearance & Behavior | Notifications. There the user switches the balloon off, makes it stay on the screen until it is closed,
+and turns on a sound; the plugin has no settings and no sound of its own. The notifications are also kept in the log of the IDE
+until the terminal stops waiting. On macOS the icon of the IDE in the Dock shows the number of the terminals in Asks or
+Finished in the projects that are not hidden, whether the terminal has the focus or not, so that the number is what the panel
+shows; it shows also while the IDE is the active application, and it goes when no terminal waits or when the plugin is removed.
+The IDE clears the badge when it becomes active, so the plugin sets it again. Only macOS has this badge; on Windows and Linux
+the plugin does nothing for the count. There is no bounce of the Dock icon, no counter in the status bar and no item in the menu
+bar, because the platform has no public way to make a menu bar item.
+
+## Settings and storage
+
+Collapsing or expanding a project or the Hidden group applies to all project windows and is kept across
+IDE restarts. A project that is opened again appears as the user left it: a collapsed project stays
+collapsed. The state is stored on this machine, in the file of the hidden projects, and is not
+synchronised by Settings Sync.
+
+A project is stored by its location. A location can hold a character that the file cannot hold (the control
+characters except tab and line break, U+FFFE and U+FFFF, and a half of a surrogate pair): such a location is written to the
+file in a second, escaped form that gives the location back exactly, so the file stays readable and everything that is stored for the
+project (hidden, collapsed, place, terminal places) is kept, for each project on its own. A location without such a
+character is written as it is. 
+
+## Requirements
+
+The plugin works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand, version 2026.3 (build 263) or
+newer. It needs the Terminal plugin, which these IDEs bundle. The plugin lists the terminals of the Reworked
+terminal engine, which is the default engine; a terminal of the Classic engine is not listed.
+
+## Restore agents after a restart
+
+A restart or a crash of the IDE ends every terminal session. The IDE brings the tabs of the Terminal tool window back, with
+their names, but it does not start them, so each AI coding agent has to be started again by hand. The plugin remembers which agent
+ran in which terminal and, after the restart, offers one action that starts each of them again with the resume mechanism of the agent.
+It restores nothing without that action.
+
+**What is remembered, and where.** While an agent runs in a terminal of the Terminal tool window, the plugin keeps a record with the
+project, the stored name of the tab, the place of the tab among the tabs of that name (the same name and place that find a terminal again
+for its order, counted in the order of the tabs of the Terminal tool window as you see them), the id of the harness and, for Claude Code only, the session id, which comes from the field
+`sessionId` of its session file (see above). The name is the one that the IDE stores for the tab, the name that you gave it or its default
+name, and not the title that the agent sets while it runs. The plugin keeps no working directory (the IDE restores that for the tab), no
+command line, no argument, no title of a conversation and no text of a conversation. Only the tabs of the Terminal tool window are
+counted and recorded: the IDE restores no terminal of the editor area, so the agent of such a terminal is not recorded, and a terminal
+that moves to the editor area loses its record. The records are in the settings file of the plugin,
+`aiAgentDashboard.xml` in the options folder of the IDE, on this machine only and not synchronised by Settings Sync: at most 100 records
+for each project, and they are one more choice of a project for the limit of 200 projects, so a project that is forgotten loses its records
+too. The IDE saves that file when the IDE window loses the focus, after a period without input, and when the IDE closes; after a crash the
+plugin has what the IDE saved last, and a change that was made after that is lost.
+
+**When a record goes.** A record is removed when the agent of that terminal ends while the IDE runs, because you quit it or closed the tab.
+The records stay when the project or the IDE closes: the plugin stops changing a project's records when its closing starts, before the end
+of the processes that follows is seen, so that the end of the processes is not taken for the end of the agents.
+
+**When a record meets its tab.** The IDE restores the tabs only when the Terminal tool window is first shown, so until then every record
+stays and nothing is offered, whatever the terminals look like. When the plugin has listed the restored tabs, each record is matched
+with the tab that has its name and place, one time, and from then on it belongs to that terminal and not to a name or a number: when you
+close another tab of the same name, the others keep their own sessions. A record that finds no tab is dropped. A record goes when its tab
+is closed, when you start the tab yourself, and when an agent runs in that tab, which then has its own record. The tab that the IDE
+starts itself when it restores the tabs is the first tab of the tool window, whatever is selected later, and it does not count as started by
+you while only an idle shell runs in it; another tab that runs a shell when the plugin looks at the tabs was started by you. The order of the
+tabs is read at the events of the tool window (a tab added, closed or selected), so a tab that you drag to another place is seen at the next
+of them, as the IDE stores it then. An update of the plugin without a restart is not a restart: the
+terminals keep running, nothing is offered, and the records are made again from the agents that run.
+
+**The offer.** When the tabs that the IDE restored and did not start match the records, the plugin shows one notification
+for the project, such as `3 agents can be restored`, with the action Restore agents, once for each run of the project; it goes away when the
+restore ran, when fewer agents can be restored than it says (it does not come back with another number), or when nothing is left to
+restore. The same is in the context menu of a project row, Restore Agents, which is visible only for a
+project that has something to restore, and in the context menu of a terminal row, Restore Agent, visible only for a terminal that is not
+started and has a record. A project that is not trusted has no restored tabs, so nothing is offered. Every project window has its own records
+and its own offer, and the action of one project never touches another.
+
+**What is restored, and with which command.** Only terminals of the Terminal tool window. The plugin shows the Terminal tool window if it
+is hidden (without the keyboard focus), and takes the terminals one after another in the order of the tabs. For each terminal it checks
+again that the offer still has it, selects its tab without the keyboard focus so that the IDE starts its shell, waits until the shell
+integration of the IDE reports that the shell waits for a command, and then types the command line and runs it. The checks (the record still belongs to that tab, the tab is in the tool window, the shell
+waits at a prompt and runs nothing) are made again after the last wait and in the same moment as the typing. A tab that you started
+meanwhile is skipped, and so is a tab whose shell runs already, except the tab that the IDE started itself; a tab that you move to the editor
+area meanwhile gets nothing. The record of a terminal is kept only for the turn in which the restore starts its tab, and it is let go when the
+turn is skipped or its agent was waited for. A line is typed only when the
+shell reports a prompt: a shell that reports none within five seconds, as a shell without the integration of the IDE or one that waits in a
+startup script, is left alone, and the result tells so. It never types into a terminal whose shell does not run, that is not a plain shell,
+or in which something runs already. When it is done it selects the tab that was selected before. The commands come from a fixed table, and no
+other text is typed:
+
+| Agent | Command |
+|---|---|
+| Claude Code, with a session id | `claude --resume <session id>` |
+| Claude Code, without an id | `claude --continue` |
+| Codex | `codex resume --last` |
+| Gemini CLI | `gemini --resume` |
+| Antigravity | `agy --continue` |
+| Kimi Code | `kimi --continue` |
+| Grok | `grok -c` |
+| Amp | not restored |
+
+The commands without a session id continue the latest session of the directory of the tab, and they are used only when the terminal is the
+only one of that agent in the project, because two terminals would open the same session. Two or more terminals of one agent other than Claude
+Code, a Claude Code without an id beside another Claude Code, and Amp, which has no documented command, are not restored. An agent that was
+started through a wrapper, an alias or with extra flags is restored with the plain command of the table. The session id is typed only when it is a
+canonical lower-case UUID. The command is typed into the shell of the terminal as you would type it, so the shell finds the program as it
+finds it when you start the agent by hand in that terminal, in the same directory and with the same `PATH`, aliases and functions: a project
+that changes `PATH` or defines an alias for `claude` changes what runs, exactly as for a manual start. The plugin stores no path of a program.
+The action of the notification or of the menu is your consent for that project.
+
+**The result.** One notification tells how many agents were restored and names each terminal that was not, with the reason. An agent counts as
+restored only when the plugin found it running in that terminal, which it waits for up to ten seconds right after the line was typed, while
+it takes the next tabs:
+`Restored 3 agents`, or `Restored 2 of 3 agents`, with a line for each terminal that was not. The reasons are: several terminals run the same agent, the agent
+cannot be restored, the tab did not start, the prompt was not verified (nothing was typed), the tab was used meanwhile, the terminal was
+busy, an IDE error, and `command sent, no agent found`. Where nothing was typed, the notification
+shows the command line, `Run by hand: claude --resume <session id>`, for you to run in that terminal. The record of a restored terminal stays,
+and it is made again from the agent that the plugin finds in that terminal. The notifications are in the group Agent restore
+in Settings | Appearance & Behavior | Notifications. If the project closes while a restore runs, the restore is cancelled and
+nothing more is typed.
+
+## Build
+
+Gradle runs on the JDK found on `PATH` or `JAVA_HOME`; Gradle 9.9.2 requires JDK 17 or newer. The
+compile toolchain (JDK 25) is downloaded automatically.
+
+```sh
+./gradlew buildPlugin
+```
+
+The plugin zip is written to `build/distributions/ai-agent-dashboard-<version>.zip`.
+Run `./gradlew check` to run the linter (ktlint) and the tests.
+
+Before a release, run the release check:
+
+```sh
+./gradlew verifyPlugin
+```
+
+The plugin declares `since-build` 263 and no upper limit. It is compiled against IntelliJ IDEA 2026.3.0.1
+(build 263.7307.353), and it depends only on the platform and the Terminal plugin.
+
+`verifyPlugin` runs the Plugin Verifier against these 2026.3 builds: IntelliJ IDEA 2026.3.0.1
+(263.7307.353), WebStorm 2026.3.0.1 (263.7307.348), PyCharm 2026.3.0.2 (263.7307.351), PhpStorm
+2026.3.0.1 (263.7307.352) and GoLand 2026.3.0.1 (263.7307.354). It lists compatibility problems and
+reports whether the plugin can be enabled or disabled without an IDE restart. The task fails if
+the plugin has compatibility problems or would need an IDE restart. The first run downloads the
+IDEs and their bundled plugins, several GB of disk for each product. The pre-push hook does not run it.
+
+The property `verifyIdes` limits the run to the named products, given by product code and separated by
+commas: `./gradlew verifyPlugin -PverifyIdes=GO,WS`. The codes are IU (IntelliJ IDEA), WS (WebStorm), PY
+(PyCharm), PS (PhpStorm) and GO (GoLand); the case does not matter. A name that is not in the list
+fails the build. Without the property, all five are verified. The list of products and builds is in
+`build.gradle.kts`.
+
+## Install and update without an IDE restart
+
+An IDE restart ends every terminal session, so AI Agent Dashboard is installed and updated
+without one. This depends on how the plugin reaches the IDE.
+
+### First install
+
+Two ways load the plugin at once, without a restart, when no version of the plugin is installed:
+
+- From disk: open Settings > Plugins, click the gear icon, choose Install Plugin from
+  Disk, and select the zip file.
+- From the plugin repository: add the repository as described in the next section and
+  install the plugin from it.
+
+### Update through the plugin repository
+
+The build writes a local repository for this:
+
+```sh
+./gradlew buildPluginRepository
+```
+
+It builds the plugin and writes two files to `build/repository/`: the plugin zip and an
+`updatePlugins.xml` that describes that zip. The id, version and `since-build` in the descriptor
+are read from the plugin zip itself. The zip URL in the descriptor is relative to the descriptor.
+
+`./gradlew clean` deletes `build/repository/`, also when it is part of a longer command such as
+`./gradlew clean check buildPlugin buildPluginRepository verifyPlugin`. Run
+`buildPluginRepository` after `clean`, as in that command, or run it again afterwards. Without the
+folder the IDE reports an error for the repository.
+
+Add the repository to the IDE once:
+
+1. Open Settings > Plugins, click the gear icon, choose Manage Plugin Repositories, and click the plus.
+2. Paste the URL of the descriptor, for example
+   `file:///path/to/ai-agent-dashboard/build/repository/updatePlugins.xml`. Use the absolute path of
+   your checkout, with three slashes after `file:`. If the path has spaces or non-ASCII characters,
+   percent-encode them (a space is `%20`). The dialog reads the repository at once and marks the row
+   with an error if the IDE cannot read plugins from it. The IDE records this URL as the update source
+   of the plugin, so if the checkout is moved, enter the new URL again.
+3. Click OK.
+
+To update:
+
+1. Raise `version` in `build.gradle.kts`, then run `./gradlew buildPluginRepository` again.
+2. Open Settings > Plugins > Installed. The plugin row has an Update button when the repository has a
+   higher version. Click it, then OK. The IDE unloads the old version and loads the
+   new one with no restart. The IDE log can show one warning, a few seconds after the update, that the
+   class loader of the old version is still referenced; the IDE shows no Restart advised notification.
+   The cause of the warning is not known.
+   Help > Check for Updates is a second way; it first contacts the update service of
+   the IDE and stops there if that fails.
+
+Rules for the update:
+
+- An update is applied at the next restart, not at once, when the IDE already has changes that wait
+  for a restart, for example when another plugin was disabled in the same IDE session.
+- The version must be strictly higher than the installed one. A rebuilt zip with the same version is
+  never offered.
+- The task `checkVersionIsNew`, which `buildPluginRepository` depends on, fails when the git tag
+  `v<version>` already exists, so a released version cannot be rebuilt under the same number.
+  The guard fails the build before the plugin zip and the repository are written; compile tasks that
+  run earlier may already have run. It checks only local tags, so a tag that exists only on the remote
+  is not seen. It needs a git checkout and `git` on `PATH`; without them it fails and says so.
+- The IDE reads `updatePlugins.xml` again at each check, so there is nothing to refresh.
+- If an IDE does not accept the `file:` URL, serve the folder over HTTP, for example with
+  `python3 -m http.server --directory build/repository 8000`, and add
+  `http://localhost:8000/updatePlugins.xml` instead.
+
+### Update without the repository
+
+Uninstall the plugin in Settings > Plugins, click Apply, and then use Install Plugin from Disk with the
+new zip. Neither step needs a restart. This works only while the plugin row has no Restart
+IDE button (see the next section).
+
+### Never install from disk over an installed version
+
+Do not use Install Plugin from Disk while any version of the plugin is installed, even a lower or the
+same one. The IDE asks for a restart, and the plugin row shows only Restart IDE until the
+restart. The IDE does not try to unload the old version, and it asks for a restart
+whatever the version is. It also shows neither Update nor Uninstall on that row, and it
+refuses a repository update until the restart. The IDE writes commands for its next
+start, which delete the installed plugin folder and then unpack the chosen zip from its original
+location. Keep the chosen zip in place
+until the restart. If that zip is no longer at that location at the next start, the delete has already
+run and the unpack fails, so the plugin can be missing after the restart. After such a restart, check the installed version in Settings >
+Plugins. If the plugin is missing, there is no Update button, so install it again as in the first
+install. If it is an old version, update it from the repository.
+
+## Continuous integration and releases
+
+On every pull request and on every push to `main`, GitHub Actions runs `./gradlew check buildPlugin`
+(the linter, the tests and the plugin zip) in the job "Check and build", and the Plugin Verifier in
+five more jobs, one per product: "Verify the plugin (IU)", "(WS)", "(PY)", "(PS)" and "(GO)". Each runs
+`./gradlew verifyPlugin -PverifyIdes=<code>`, so that a runner holds the distribution of one product and
+not of five. The plugin zip and the Plugin Verifier reports are kept as artifacts of the run. A newer run
+of the same branch cancels the older one.
+
+A release is the tag `v<version>` on a commit of the default branch (`main`), where `<version>` is the
+`version` in `build.gradle.kts` (for example `v1.0.0`). To make one, raise `version` and get the change onto
+`main`, then tag that commit and push the tag. The tag starts the release workflow, which checks the tag,
+verifies the plugin against the supported IDEs, builds it and publishes a GitHub Release with the plugin zip
+and `updatePlugins.xml`.
+
+The release workflow starts with the job "Check the tag". It asks the GitHub API, without a checkout, whether the
+tagged commit is on the default branch (`main`), and fails with a message if it is not, so that nothing of the
+tagged commit runs before that. Then it checks the files out, and runs
+`./gradlew checkVersionIsNew -PreleaseTag=v<version>`, so that a tag that does not match the version of the build
+fails before any IDE is downloaded. Next the jobs "Verify the plugin (WS)", "(PY)", "(PS)" and "(GO)" verify the other
+four products, and only the job "Build and publish the release" has a token that can write. It starts when all of
+these have passed, and runs
+`./gradlew checkVersionIsNew check buildPlugin verifyPlugin buildPluginRepository -PverifyIdes=IU`, so that its own
+verifier checks IntelliJ IDEA only. It creates a GitHub Release
+for the tag with two files: the plugin zip and `updatePlugins.xml`, the same two files that
+`./gradlew buildPluginRepository` writes to `build/repository/` (see the plugin repository section above). On the
+release run the tag exists already, so the workflow passes `-PreleaseTag=v<version>` to Gradle. The task
+`checkVersionIsNew` then accepts the tag instead of rejecting it, but only if it equals `v<version>` of the build
+and points at the checked-out commit; otherwise the run fails with a message that names the expected tag. Without
+that property the guard works as described above. The workflow does not upload to JetBrains Marketplace.
+
+The descriptor refers to the zip by a relative URL, so to use a release as a plugin repository, download
+both files into one folder and add the `file:` URL of that `updatePlugins.xml` as described above.
+
+Dependabot proposes updates of the Gradle plugins, the Gradle wrapper and the GitHub Actions once a month.
+Minor and patch updates of each of the two ecosystems arrive in one pull request.
+
+### Protect release tags
+
+A tag ruleset for `v*` that restricts who may create and update those tags to release maintainers is required
+for the release path to be safe. Without it, anyone who can push tags can push a `v*` tag on their own commit,
+with a matching version in `build.gradle.kts`, and can change the workflow in that commit to skip the check that
+the commit is on `main`. The release would then publish their plugin build as a GitHub Release. The check in
+the workflow stops a tag on a commit that is not on `main` only while the workflow itself is unchanged. Only the
+ruleset closes the gap: in the repository settings under Rules, create a tag ruleset that targets `v*`, add the
+release maintainers as the only bypass actors, and enable the rules that restrict creations, updates and
+deletions.
+
+Tag rulesets are available in public repositories on every plan. Until the ruleset exists, the release path is
+as safe as the list of people with write access: anyone who can push to the repository can also create a
+release tag. Keep write access limited to the people who may release.
+
+## Git hook
+
+The repository has a pre-push hook in `.githooks/pre-push` that runs the linter and the
+tests. After a fresh clone, enable it once:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+## Author
+
+Created and maintained by [Mykola Maksymenko](https://www.linkedin.com/in/nick-maximenko/).
+
+## License
+
+The plugin is licensed under the Apache License 2.0. See the [LICENSE](LICENSE) file.
+
+Copyright 2026 Mykola Maksymenko
