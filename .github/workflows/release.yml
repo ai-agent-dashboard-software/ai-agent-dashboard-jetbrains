@@ -4,7 +4,8 @@ on:
   push:
     tags: ['v*']
 
-# The token of the workflow can only read. The one job that publishes, release, asks for write access itself.
+# The token of the workflow can only read. The one job that creates the GitHub Release, release, asks for write access
+# itself. The job publish uses the Marketplace token as a secret and needs no write access.
 permissions:
   contents: read
 
@@ -71,9 +72,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: ./gradlew checkVersionIsNew -PreleaseTag="$TAG"
 
-  # The release job verifies the plugin against IntelliJ IDEA only, which is also the IDE that the build compiles
-  # against, so its runner holds one distribution. The other products are verified here, one per job, and the release
-  # job waits for all of them (needs): a release is published only when the plugin is compatible with every product.
+  # The release job verifies the plugin against IntelliJ IDEA 2026.1 only, which is also the IDE that the build compiles
+  # against, so its runner holds one distribution. The other IDEs are verified here, one per job (the list is the one of
+  # the verify job of ci.yml), and the release job waits for all of them (needs): a release is published only when the
+  # plugin is compatible with every IDE.
   # These jobs run after the preflight job and publish nothing; they inherit the read-only token of the workflow.
   verify:
     name: Verify the plugin (${{ matrix.ide }})
@@ -82,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ide: [WS, PY, PS, GO]
+        ide: [IU:262, IU:263, WS:261, WS:263, PY:261, PY:263, PS:261, PS:263, GO:261, GO:263]
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +111,7 @@ jobs:
         run: ./gradlew verifyPlugin -PverifyIdes=${{ matrix.ide }}
 
   # The only job with a token that can write: it creates the GitHub Release. It starts when the preflight job and
-  # all four verify jobs have passed, so the commit is on the default branch and the version of the tag is right.
+  # all the verify jobs have passed, so the commit is on the default branch and the version of the tag is right.
   release:
     name: Build and publish the release
     needs: [preflight, verify]
@@ -123,7 +125,7 @@ jobs:
           # The version guard looks for the tag at the checked-out commit, so the tags must be there.
           fetch-depth: 0
 
-      # check, verifyPlugin (IntelliJ IDEA only) and the plugin repository run on one runner: free the disk for the
+      # check, verifyPlugin (IntelliJ IDEA 2026.1 only) and the plugin repository run on one runner: free the disk for the
       # IDE distribution.
       - name: Free disk space
         uses: ./.github/actions/free-disk-space
@@ -137,15 +139,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Run the linter, the tests and the Plugin Verifier (IntelliJ IDEA), and build the plugin repository
+      - name: Run the linter, the tests and the Plugin Verifier (IntelliJ IDEA 2026.1), and build the plugin repository
         env:
           TAG: ${{ github.ref_name }}
         # -PreleaseTag tells the version guard that this build is the release of the tag, which exists by definition.
         # checkVersionIsNew comes first, so a tag that does not match the version of the build fails before the long
         # tasks start; the guard says which tag the build expects. The preflight job checked this already, and the guard
-        # stays here so that this job does not depend on that job for the check of the build that it publishes. -PverifyIdes=IU limits the verifier of this job to
-        # IntelliJ IDEA; the other products are verified by the verify job, which this job waits for.
-        run: ./gradlew checkVersionIsNew check buildPlugin verifyPlugin buildPluginRepository -PreleaseTag="$TAG" -PverifyIdes=IU
+        # stays here so that this job does not depend on that job for the check of the build that it publishes. -PverifyIdes=IU:261 limits the verifier of this job to
+        # IntelliJ IDEA 2026.1; the other IDEs are verified by the verify job, which this job waits for.
+        run: ./gradlew checkVersionIsNew check buildPlugin verifyPlugin buildPluginRepository -PreleaseTag="$TAG" -PverifyIdes=IU:261
 
       - name: Create the GitHub Release
         env:
@@ -160,3 +162,77 @@ jobs:
             --verify-tag \
             --title "AI Agent Dashboard $VERSION" \
             --generate-notes
+
+      # The zip that the publish job uploads to JetBrains Marketplace: the file that was built, checked and verified
+      # above and that is attached to the GitHub Release, not a new build.
+      - name: Keep the plugin zip for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-zip
+          path: build/repository/ai-agent-dashboard-*.zip
+          if-no-files-found: error
+
+  # Publishes the plugin zip of the release to JetBrains Marketplace, to the default (stable) channel. It starts only
+  # when the release job has passed, so the tag, the Plugin Verifier for every product and the GitHub Release are done
+  # first. JetBrains reviews every update before it is public.
+  #
+  # The job uploads the zip that the release job built; it does not build the plugin again (-x buildPlugin, and
+  # -PpublishArchive points publishPlugin at the downloaded file). It needs no write access to the repository. The
+  # token of the Marketplace is the secret PUBLISH_TOKEN, and only the last step gets it. If the upload fails, run this
+  # job again from the page of the run ("Re-run failed jobs"), or upload the zip of the GitHub Release on the plugin
+  # page of the Marketplace by hand.
+  publish:
+    name: Publish to JetBrains Marketplace
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # The cache is off: a job that holds a token must not write a cache that other runs read.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      - name: Download the plugin zip of the release job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-zip
+          path: plugin-zip
+
+      # An empty secret fails the job here with a message; it never skips the publication without a sign. The token
+      # is read from the environment by build.gradle.kts and is never printed.
+      - name: Upload the plugin zip to JetBrains Marketplace
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$PUBLISH_TOKEN" ]; then
+            echo "::error::The secret PUBLISH_TOKEN is empty or not set, so the plugin is not published to JetBrains Marketplace. Add the Marketplace token as the Actions secret PUBLISH_TOKEN of this repository and run this job again."
+            exit 1
+          fi
+          # The release job uploaded exactly one zip. Publish that file, and only if it is the one of this tag.
+          shopt -s nullglob
+          zips=(plugin-zip/ai-agent-dashboard-*.zip)
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one plugin zip in the artifact plugin-zip, found ${#zips[@]}: ${zips[*]}"
+            exit 1
+          fi
+          zip="${zips[0]}"
+          VERSION="${TAG#v}"
+          if [ "$zip" != "plugin-zip/ai-agent-dashboard-${VERSION}.zip" ]; then
+            echo "::error::The plugin zip $zip does not match the tag $TAG (expected plugin-zip/ai-agent-dashboard-${VERSION}.zip). Nothing was published."
+            exit 1
+          fi
+          ./gradlew publishPlugin -x buildPlugin -x signPlugin -PpublishArchive="$zip"

@@ -172,7 +172,8 @@ class IdeTerminalSourceSendTest : BasePlatformTestCase() {
                     else -> throw UnsupportedOperationException(method.name)
                 }
             } as TerminalToolWindowTab
-        content.putUserData(TerminalToolWindowTab.KEY, tab)
+        FakeTerminalTabs.register(project, testRootDisposable, tab)
+        content.putUserData(TEST_TAB, tab)
         return content
     }
 

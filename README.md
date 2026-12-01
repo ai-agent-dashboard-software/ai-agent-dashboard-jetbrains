@@ -16,7 +16,7 @@ Stop hunting terminal tabs for the AI coding agents that need you. Watches the a
 
 In the IDE: Settings → Plugins → Marketplace, search for AI Agent Dashboard. Or take the plugin zip from the [Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases) page.
 
-Works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand 2026.3 or newer. See [Requirements](#requirements).
+Works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand 2026.1 or newer. See [Requirements](#requirements).
 
 By [Mykola Maksymenko](https://www.linkedin.com/in/nick-maximenko/). Apache-2.0. [Source](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains) · [Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases) · [Issues](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/issues)
 
@@ -341,8 +341,9 @@ terminals are not counted. A terminal that already waits when the plugin starts,
 shown does not notify, and neither does an agent that is found already waiting, because the plugin did not see it get there; such
 terminals are counted. A terminal that changes from Asks to Finished or back while it waits gets a new notification in place
 of the old one. While the IDE is not the active application, the system also shows a notification for the same event, if
-Enable system notifications is on in the notification settings of the IDE. A click on it does what the action of the balloon does:
-the window of the terminal comes to the front and the terminal gets the keyboard focus, and its notification of the IDE goes (while a
+Enable system notifications is on in the notification settings of the IDE. A click on it does what the action of the balloon does
+(in IDE 2026.1 a click on it does not switch to the terminal, because that platform has no click callback for system
+notifications; the action of the balloon and the panel work there): the window of the terminal comes to the front and the terminal gets the keyboard focus, and its notification of the IDE goes (while a
 modal dialog such as Settings is open, this happens when the dialog closes; the notifications and the Dock count are shown at once). It
 does so also when the terminal does not wait any more, because the click asks to go there, and it does nothing when the terminal is
 closed. The system keeps a notification until it is removed, and the plugin cannot withdraw it, so a click on an old one is such a
@@ -374,9 +375,10 @@ character is written as it is.
 
 ## Requirements
 
-The plugin works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand, version 2026.3 (build 263) or
+The plugin works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand, version 2026.1 (build 261) or
 newer. It needs the Terminal plugin, which these IDEs bundle. The plugin lists the terminals of the Reworked
-terminal engine, which is the default engine; a terminal of the Classic engine is not listed.
+terminal engine, which is the default engine; a terminal of the Classic engine is not listed. One thing differs
+in 2026.1: a click on the system notification does not switch to the terminal there (see [Notifications](#notifications)).
 
 ## Restore agents after a restart
 
@@ -483,21 +485,27 @@ Before a release, run the release check:
 ./gradlew verifyPlugin
 ```
 
-The plugin declares `since-build` 263 and no upper limit. It is compiled against IntelliJ IDEA 2026.3.0.1
-(build 263.7307.353), and it depends only on the platform and the Terminal plugin.
+The plugin declares `since-build` 261 (IDE 2026.1) and no upper limit. It is compiled against the lowest
+release that it supports, IntelliJ IDEA 2026.1.5.2 (build 261.27258.169), and it depends only on the platform and the
+Terminal plugin. A plugin that is compiled against a newer platform can call members that an older one lacks, so the
+build never compiles against a newer one. Where a member exists only in 2026.2 or later (the click of a system
+notification, the lookup of the tab of a content, the recursive content listener), the plugin looks it up when it
+runs and does without it in 2026.1; the code is in `TerminalPlatformCompat.kt` and `WaitAlerts.kt`.
 
-`verifyPlugin` runs the Plugin Verifier against these 2026.3 builds: IntelliJ IDEA 2026.3.0.1
-(263.7307.353), WebStorm 2026.3.0.1 (263.7307.348), PyCharm 2026.3.0.2 (263.7307.351), PhpStorm
-2026.3.0.1 (263.7307.352) and GoLand 2026.3.0.1 (263.7307.354). It lists compatibility problems and
+`./gradlew test -PplatformVersion=2026.3.0.1` compiles the same sources against another IntelliJ IDEA and runs
+the tests in it; CI does this for the newest release. The plugin zip of a release is built without the property.
+
+`verifyPlugin` runs the Plugin Verifier against IntelliJ IDEA 2026.1.5.2, 2026.2.5.1 and 2026.3.0.1, and against
+WebStorm, PyCharm, PhpStorm and GoLand 2026.1.5.2 and 2026.3 (the builds are in `build.gradle.kts`). It lists compatibility problems and
 reports whether the plugin can be enabled or disabled without an IDE restart. The task fails if
 the plugin has compatibility problems or would need an IDE restart. The first run downloads the
 IDEs and their bundled plugins, several GB of disk for each product. The pre-push hook does not run it.
 
-The property `verifyIdes` limits the run to the named products, given by product code and separated by
-commas: `./gradlew verifyPlugin -PverifyIdes=GO,WS`. The codes are IU (IntelliJ IDEA), WS (WebStorm), PY
-(PyCharm), PS (PhpStorm) and GO (GoLand); the case does not matter. A name that is not in the list
-fails the build. Without the property, all five are verified. The list of products and builds is in
-`build.gradle.kts`.
+The property `verifyIdes` limits the run to the named IDEs, separated by commas: `./gradlew verifyPlugin
+-PverifyIdes=GO,WS:263,IU:262`. A name is a product code, which selects every release of the product, or a
+product code and a release (261, 262 or 263), which selects one. The codes are IU (IntelliJ IDEA), WS (WebStorm),
+PY (PyCharm), PS (PhpStorm) and GO (GoLand); the case does not matter. A name that is not in the list fails the
+build. Without the property, all eleven IDEs are verified. The list is in `build.gradle.kts`.
 
 ## Install and update without an IDE restart
 
@@ -592,32 +600,40 @@ install. If it is an old version, update it from the repository.
 
 On every pull request and on every push to `main`, GitHub Actions runs `./gradlew check buildPlugin`
 (the linter, the tests and the plugin zip) in the job "Check and build", and the Plugin Verifier in
-five more jobs, one per product: "Verify the plugin (IU)", "(WS)", "(PY)", "(PS)" and "(GO)". Each runs
-`./gradlew verifyPlugin -PverifyIdes=<code>`, so that a runner holds the distribution of one product and
-not of five. The plugin zip and the Plugin Verifier reports are kept as artifacts of the run. A newer run
+eleven more jobs, one per IDE: "Verify the plugin (IU:261)", "(IU:262)", "(IU:263)", "(WS:261)", "(WS:263)", and the
+same two releases for PY, PS and GO. Each runs `./gradlew verifyPlugin -PverifyIdes=<product>:<release>`, so that a
+runner holds the distribution of one IDE and not of eleven. The job "Tests in the newest IDE" runs the tests
+against IDE 2026.3 (`-PplatformVersion`), because the job "Check and build" runs them in IDE 2026.1, and the plugin
+takes another path in some places there. The plugin zip and the Plugin Verifier reports are kept as artifacts of the run. A newer run
 of the same branch cancels the older one.
 
 A release is the tag `v<version>` on a commit of the default branch (`main`), where `<version>` is the
 `version` in `build.gradle.kts` (for example `v1.0.0`). To make one, raise `version` and get the change onto
 `main`, then tag that commit and push the tag. The tag starts the release workflow, which checks the tag,
-verifies the plugin against the supported IDEs, builds it and publishes a GitHub Release with the plugin zip
-and `updatePlugins.xml`.
+verifies the plugin against the supported IDEs, builds it, publishes a GitHub Release with the plugin zip
+and `updatePlugins.xml`, and uploads the plugin to JetBrains Marketplace.
 
 The release workflow starts with the job "Check the tag". It asks the GitHub API, without a checkout, whether the
 tagged commit is on the default branch (`main`), and fails with a message if it is not, so that nothing of the
 tagged commit runs before that. Then it checks the files out, and runs
 `./gradlew checkVersionIsNew -PreleaseTag=v<version>`, so that a tag that does not match the version of the build
-fails before any IDE is downloaded. Next the jobs "Verify the plugin (WS)", "(PY)", "(PS)" and "(GO)" verify the other
-four products, and only the job "Build and publish the release" has a token that can write. It starts when all of
+fails before any IDE is downloaded. Next the ten jobs "Verify the plugin (IU:262)", "(IU:263)", "(WS:261)" and so on verify the other
+IDEs, and only the job "Build and publish the release" has a token that can write. It starts when all of
 these have passed, and runs
-`./gradlew checkVersionIsNew check buildPlugin verifyPlugin buildPluginRepository -PverifyIdes=IU`, so that its own
-verifier checks IntelliJ IDEA only. It creates a GitHub Release
+`./gradlew checkVersionIsNew check buildPlugin verifyPlugin buildPluginRepository -PverifyIdes=IU:261`, so that its own
+verifier checks IntelliJ IDEA 2026.1 only. It creates a GitHub Release
 for the tag with two files: the plugin zip and `updatePlugins.xml`, the same two files that
 `./gradlew buildPluginRepository` writes to `build/repository/` (see the plugin repository section above). On the
 release run the tag exists already, so the workflow passes `-PreleaseTag=v<version>` to Gradle. The task
 `checkVersionIsNew` then accepts the tag instead of rejecting it, but only if it equals `v<version>` of the build
 and points at the checked-out commit; otherwise the run fails with a message that names the expected tag. Without
-that property the guard works as described above. The workflow does not upload to JetBrains Marketplace.
+that property the guard works as described above.
+
+When the release job has passed, the job "Publish to JetBrains Marketplace" uploads the same plugin zip to the
+default (stable) channel of the Marketplace with the Gradle task `publishPlugin`. It does not build the plugin again.
+It reads the token from the Actions secret `PUBLISH_TOKEN` of the repository and fails with a message if the secret is
+empty. JetBrains reviews every update before it is public. If the upload fails, run the job again, or upload the zip of
+the GitHub Release on the plugin page of the Marketplace by hand.
 
 The descriptor refers to the zip by a relative URL, so to use a release as a plugin repository, download
 both files into one folder and add the `file:` URL of that `updatePlugins.xml` as described above.

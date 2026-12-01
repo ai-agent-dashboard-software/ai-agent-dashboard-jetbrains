@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.0.3"
+version = "1.0.4"
 
 repositories {
     mavenCentral()
@@ -18,13 +18,21 @@ repositories {
     }
 }
 
+// The IntelliJ IDEA that the plugin is compiled against and that the tests run in: the lowest release that the plugin
+// supports (since-build 261, IDE 2026.1). A plugin that is compiled against a newer platform can call members that an
+// older one lacks, and the Kotlin compiler also writes calls that depend on the platform version (the verifier found
+// them when the plugin was compiled against 2026.3 and checked against 2026.2). The one exception is a run of the tests
+// in a newer IDE: -PplatformVersion=2026.3.0.1 compiles and tests against that version instead. CI uses it for its job of
+// the newest IDE. The plugin zip of a release is always built without the property.
+val platformVersion: Provider<String> = providers.gradleProperty("platformVersion").orElse("2026.1.5.2")
+
 // Build-time tool that writes the local plugin repository. It is not part of the plugin; it has its own source
 // set so that it does not need the IDE, and the unit tests of the test source set can call it.
 val repositoryTool: SourceSet = sourceSets.create("repositoryTool")
 
 dependencies {
     intellijPlatform {
-        intellijIdea("2026.3.0.1")
+        intellijIdea(platformVersion)
         bundledPlugin("org.jetbrains.plugins.terminal")
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
         pluginVerifier()
@@ -59,34 +67,56 @@ ktlint {
     version.set("1.8.0")
 }
 
-// The IDEs that verifyPlugin checks the plugin against, with the version of each. The property verifyIdes limits the
-// run to the named products by the product code of the platform type (IU, WS, PY, PS, GO; the case does not
-// matter), separated by commas. A name that is not in this list fails the build, so a typo cannot end in a
-// verification of nothing.
-val verifierIdes: Map<IntelliJPlatformType, String> =
-    linkedMapOf(
-        IntelliJPlatformType.IntellijIdea to "2026.3.0.1",
-        IntelliJPlatformType.WebStorm to "2026.3.0.1",
-        IntelliJPlatformType.PyCharm to "2026.3.0.2",
-        IntelliJPlatformType.PhpStorm to "2026.3.0.1",
-        IntelliJPlatformType.GoLand to "2026.3.0.1",
+// One IDE that verifyPlugin checks the plugin against: the product, the release of the platform (261 is IDE 2026.1) and
+// the version of the distribution.
+data class VerifierIde(
+    val type: IntelliJPlatformType,
+    val release: String,
+    val version: String,
+)
+
+// The IDEs that verifyPlugin checks the plugin against. IntelliJ IDEA is verified in all three releases that the plugin
+// supports. The other products are verified in the lowest release (the one that the plugin is compiled against, so its
+// own members are checked as they are) and in the newest one; the releases between are covered by IntelliJ IDEA, which
+// has the same platform. Each release uses the build of the product that is as close as the releases allow to the
+// IntelliJ IDEA build of that release: 261.27258.x for 2026.1, and 263.7307.x for 2026.3.
+val verifierIdes: List<VerifierIde> =
+    listOf(
+        VerifierIde(IntelliJPlatformType.IntellijIdea, "261", "2026.1.5.2"),
+        VerifierIde(IntelliJPlatformType.IntellijIdea, "262", "2026.2.5.1"),
+        VerifierIde(IntelliJPlatformType.IntellijIdea, "263", "2026.3.0.1"),
+        VerifierIde(IntelliJPlatformType.WebStorm, "261", "2026.1.5.2"),
+        VerifierIde(IntelliJPlatformType.WebStorm, "263", "2026.3.0.1"),
+        VerifierIde(IntelliJPlatformType.PyCharm, "261", "2026.1.5.2"),
+        VerifierIde(IntelliJPlatformType.PyCharm, "263", "2026.3.0.2"),
+        VerifierIde(IntelliJPlatformType.PhpStorm, "261", "2026.1.5.2"),
+        VerifierIde(IntelliJPlatformType.PhpStorm, "263", "2026.3.0.1"),
+        VerifierIde(IntelliJPlatformType.GoLand, "261", "2026.1.5.2"),
+        VerifierIde(IntelliJPlatformType.GoLand, "263", "2026.3.0.1"),
     )
 
-val selectedVerifierIdes: Map<IntelliJPlatformType, String> =
+// The property verifyIdes limits the run to the named IDEs, separated by commas. A name is the product code of the
+// platform type (IU, WS, PY, PS, GO; the case does not matter), which selects every release of the product, or the code
+// and the release (IU:262, WS:261), which selects one. A name that is not in the list fails the build, so a typo cannot
+// end in a verification of nothing.
+val selectedVerifierIdes: List<VerifierIde> =
     providers.gradleProperty("verifyIdes").orNull.let { requested ->
         if (requested == null) {
             verifierIdes
         } else {
             val names = requested.split(',').map { it.trim().uppercase() }
-            val known = verifierIdes.keys.map { it.code }
-            val unknown = names.filter { it !in known }
+            val known = verifierIdes.map { "${it.type.code}:${it.release}" }
+            val unknown = names.filter { name -> verifierIdes.none { name == it.type.code || name == "${it.type.code}:${it.release}" } }
             if (unknown.isNotEmpty()) {
                 throw GradleException(
-                    "Unknown product in -PverifyIdes=$requested: ${unknown.joinToString { "'$it'" }}. " +
-                        "Use a comma-separated list of ${known.joinToString(", ")}, or leave the property out to verify all of them.",
+                    "Unknown IDE in -PverifyIdes=$requested: ${unknown.joinToString { "'$it'" }}. " +
+                        "Use a comma-separated list of the product codes ${verifierIdes.map { it.type.code }.distinct().joinToString(
+                            ", ",
+                        )} " +
+                        "or of the codes with a release (${known.joinToString(", ")}), or leave the property out to verify all of them.",
                 )
             }
-            verifierIdes.filterKeys { it.code in names }
+            verifierIdes.filter { ide -> names.any { it == ide.type.code || it == "${ide.type.code}:${ide.release}" } }
         }
     }
 
@@ -99,9 +129,15 @@ intellijPlatform {
     instrumentCode = false
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "263"
+            sinceBuild = "261"
             untilBuild = provider { null }
         }
+    }
+    publishing {
+        // The token of JetBrains Marketplace comes from the environment only, so that it is never written into a file
+        // or a log. The release workflow sets it for the publishing step and for no other. No channel is set, so the
+        // plugin goes to the default (stable) channel.
+        token = providers.environmentVariable("PUBLISH_TOKEN")
     }
     pluginVerification {
         // Fail the release check on an incompatible build and on a build that would need an IDE restart.
@@ -110,12 +146,10 @@ intellijPlatform {
                 FailureLevel.COMPATIBILITY_PROBLEMS,
                 FailureLevel.NOT_DYNAMIC,
             )
-        // The 2026.3 release builds of the products that the plugin should work in, as close as the releases allow to
-        // the IntelliJ IDEA build that the plugin is built against (263.7307.353): WebStorm 263.7307.348, PyCharm
-        // 263.7307.351, PhpStorm 263.7307.352 and GoLand 263.7307.354. With no property set, all of them are verified.
-        // -PverifyIdes=GO,WS limits the run to the named products (CI verifies one product per job).
+        // The IDEs are listed in verifierIdes above. With no property set, all of them are verified.
+        // -PverifyIdes=GO,WS:263 limits the run to the named ones (CI verifies one IDE per job).
         ides {
-            selectedVerifierIdes.forEach { (type, version) -> create(type, version) }
+            selectedVerifierIdes.forEach { create(it.type, it.version) }
         }
     }
 }
@@ -211,6 +245,15 @@ tasks.register<JavaExec>("buildPluginRepository") {
     )
     doFirst {
         repositoryDir.get().asFile.deleteRecursively()
+    }
+}
+
+// With -PpublishArchive=<zip>, publishPlugin uploads that file and does not build the plugin again. The release
+// workflow uses it to publish to JetBrains Marketplace the very zip that its build job made, verified and attached to
+// the GitHub Release. Without the property, publishPlugin builds the plugin first, as usual.
+providers.gradleProperty("publishArchive").orNull?.let { archive ->
+    tasks.publishPlugin {
+        archiveFiles.setFrom(file(archive))
     }
 }
 

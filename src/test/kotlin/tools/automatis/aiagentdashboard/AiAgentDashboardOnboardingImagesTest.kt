@@ -3,9 +3,9 @@ package tools.automatis.aiagentdashboard
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.IconLoader
-import com.intellij.terminal.icons.TerminalIcons
 import com.intellij.ui.JBColor
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.jetbrains.plugins.terminal.TerminalIcons
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry

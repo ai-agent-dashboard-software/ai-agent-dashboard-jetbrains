@@ -83,6 +83,20 @@ class AgentRestorerTest {
     ) = AgentRestorer.Target(step(terminal, commandLine, skip, ideStarted = ideStarted), terminal)
 
     @Test
+    fun aTabThatTheIdeRestoredWithoutANameGetsTheNameOfItsRecordBeforeTheLineIsSent() {
+        val tab = notStarted("").also { it.storedName = "" }
+        val named = notStarted("Local")
+        val unnamedStep = RestoreStep(tab.title, tab.title, codex, "codex resume --last", null, false, recordName = "Local (2)")
+        val namedStep = RestoreStep(named.title, named.title, codex, "codex resume --last", null, false, recordName = "Local")
+
+        restore(AgentRestorer.Target(unnamedStep, tab), AgentRestorer.Target(namedStep, named))
+
+        assertEquals(listOf("Local (2)"), tab.renamedTo)
+        assertEquals("a tab that has its name is not renamed", emptyList<String>(), named.renamedTo)
+        assertEquals(listOf("codex resume --last"), tab.sent)
+    }
+
+    @Test
     fun theTerminalsAreRestoredOneAfterAnotherInTheOrderOfTheStepsAndEachGetsItsOwnLine() {
         val one = notStarted("one")
         val two = notStarted("two")

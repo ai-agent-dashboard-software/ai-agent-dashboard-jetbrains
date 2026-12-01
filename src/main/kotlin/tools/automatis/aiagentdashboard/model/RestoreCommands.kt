@@ -75,6 +75,7 @@ enum class RestoreOutcome {
  * @property skip why the terminal is not restored, or null when it is
  * @property ideStarted whether the terminal is the tab that the IDE started itself when it restored the tabs, the only tab whose shell the
  * restore may find running already: the restore itself starts every other tab, and refuses one that was started meanwhile
+ * @property recordName the name of the tab that the record stored, which a tab that the IDE restored without a name is given again, or null
  */
 data class RestoreStep(
     val terminalId: String,
@@ -83,6 +84,7 @@ data class RestoreStep(
     val commandLine: String?,
     val skip: RestoreOutcome?,
     val ideStarted: Boolean,
+    val recordName: String? = null,
 )
 
 /** What became of one step of a restore. */
@@ -104,6 +106,7 @@ internal class MatchedAgent(
     val title: String,
     val record: AgentRecord,
     val ideStarted: Boolean,
+    val byPosition: Boolean = false,
 )
 
 /**
@@ -121,7 +124,15 @@ internal fun planRestore(matched: List<MatchedAgent>): List<RestoreStep> {
         fun step(
             commandLine: String?,
             skip: RestoreOutcome?,
-        ) = RestoreStep(agent.terminalId, agent.title, harness, commandLine, skip, agent.ideStarted)
+        ) = RestoreStep(
+            agent.terminalId,
+            agent.title,
+            harness,
+            commandLine,
+            skip,
+            agent.ideStarted,
+            agent.record.name.takeIf { agent.byPosition },
+        )
         when {
             resume != null -> step(resume, null)
             latest == null -> step(null, RestoreOutcome.NOT_SUPPORTED)

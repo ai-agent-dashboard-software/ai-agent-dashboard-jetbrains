@@ -19,7 +19,7 @@ import com.intellij.terminal.TerminalTitle
 import com.intellij.terminal.TerminalTitleListener
 import com.intellij.terminal.frontend.toolwindow.TerminalTabsManagerListener
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
-import com.intellij.terminal.frontend.toolwindow.getTerminalTab
+import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import com.intellij.ui.content.Content
@@ -172,11 +172,17 @@ internal class IdeTerminalSource(
                         // The source can end before this runs, and a terminal cannot join a disposed source.
                         if (!disposable.isDisposed) adoptView(view)
                     }
+                    refreshTabPositionsLater()
                 }
 
                 override fun tabAdded(tab: TerminalToolWindowTab) {
                     attach()
                     adopt(tab.content)
+                    refreshTabPositionsLater()
+                }
+
+                override fun tabDetached(tab: TerminalToolWindowTab) {
+                    refreshTabPositionsLater()
                 }
             },
         )
@@ -267,6 +273,14 @@ internal class IdeTerminalSource(
         return terminalOf(first)
     }
 
+    // IDE 2026.1 sends no event of the content manager for a tab that a split pane adds or loses, and a tab is announced before its content
+    // sits in its manager, so the places are read again on the next turn of the event queue after each event of the tab manager.
+    private fun refreshTabPositionsLater() {
+        scope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+            if (!disposable.isDisposed && !project.isDisposed) refreshTabPositions()
+        }
+    }
+
     // The place of each terminal among the tabs of the Terminal tool window, in the order of its content manager now, or -1 for a terminal
     // that is no tab of it. Call it on the event dispatch thread, where the content manager is read.
     private fun refreshTabPositions() {
@@ -309,7 +323,7 @@ internal class IdeTerminalSource(
         if (!Disposer.tryRegister(disposable) {
                 synchronized(lock) {
                     detached = true
-                    manager.removeRecursiveContentManagerListener(contentListener)
+                    manager.removeRecursiveListener(contentListener)
                 }
             }
         ) {
@@ -317,15 +331,15 @@ internal class IdeTerminalSource(
         }
         synchronized(lock) {
             if (detached) return
-            manager.addRecursiveContentManagerListener(contentListener)
+            manager.addRecursiveListener(contentListener)
         }
-        manager.contentsRecursively.forEach(::adopt)
+        toolWindowTabs().forEach(::adopt)
         refreshTabPositions()
     }
 
     /** Lists the terminal of a tab, or the not started tab, or connects the not started tab to its new view. */
     private fun adopt(content: Content) {
-        val view = content.getTerminalTab()?.view
+        val view = content.terminalTab(project)?.view
         if (view == null && TerminalToolWindowManager.findWidgetByContent(content) != null) return
         val known = terminalOf(content)
         when {
@@ -334,18 +348,32 @@ internal class IdeTerminalSource(
         }
     }
 
-    // The contents of the Terminal tool window in the order of its tabs, or none while its content manager does not exist.
-    private fun toolWindowTabs(): List<Content> =
-        ToolWindowManager
-            .getInstance(project)
-            .getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)
-            ?.contentManagerIfCreated
-            ?.contentsRecursively
-            .orEmpty()
+    // The contents of the Terminal tool window in the order of its tabs, or none while its content manager does not exist. In IDE 2026.1 the
+    // tabs of a split pane are not among the contents of the content manager, so the tabs of the tab manager, in the order in which the IDE
+    // created them, which is the order in which it restores them, come first, without the terminals that moved to the editor area, and the
+    // contents of the content manager that are no terminal tab after them.
+    private fun toolWindowTabs(): List<Content> {
+        val contents =
+            ToolWindowManager
+                .getInstance(project)
+                .getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)
+                ?.contentManagerIfCreated
+                ?.contentsRecursively
+                ?: return emptyList()
+        if (!tabsOnlyInTabManager) return contents
+        val inEditors = editorTerminals().map { it.second }.toSet()
+        val tabs =
+            TerminalToolWindowTabsManager
+                .getInstance(project)
+                .tabs
+                .filter { it.view !in inEditors }
+                .map { it.content }
+        return tabs + contents.filter { it !in tabs }
+    }
 
     // The terminal of the content of a tab of the tool window: the restored tab that holds it, or the one that has its view.
     private fun terminalOf(content: Content): IdeTerminal? {
-        val view = content.getTerminalTab()?.view
+        val view = content.terminalTab(project)?.view
         return synchronized(lock) { terminals.firstOrNull { it.pendingContent === content || (view != null && it.view === view) } }
     }
 
@@ -430,7 +458,7 @@ internal class IdeTerminalSource(
 
         // Whether [content] is the content of the tab of this terminal.
         fun isTabOf(content: Content): Boolean {
-            val tabView = content.getTerminalTab()?.view
+            val tabView = content.terminalTab(project)?.view
             return pendingContent === content || (tabView != null && view === tabView)
         }
 
@@ -580,6 +608,8 @@ internal class IdeTerminalSource(
             synchronized(lock) { terminals -= this }
             Disposer.dispose(terminalDisposable)
             toNotify.forEach { it() }
+            // The tabs behind a closed tab move up.
+            if (!disposable.isDisposed) refreshTabPositionsLater()
         }
 
         // The name that the terminal plugin stores for the tab: the name that the user gave it, or else its default name, as the plugin writes
@@ -680,16 +710,17 @@ internal class IdeTerminalSource(
             val content =
                 pendingContent
                     ?: view?.let { tabView ->
-                        toolWindow?.contentManagerIfCreated?.contentsRecursively?.firstOrNull { it.getTerminalTab()?.view === tabView }
+                        toolWindowTabs().firstOrNull { it.terminalTab(project)?.view === tabView }
                     }
             val manager = content?.manager
-            if (toolWindow != null && content != null && manager != null) {
+            // A tab in a split pane of IDE 2026.1 has no content manager that the plugin can reach, and is still a tab of the tool window.
+            if (toolWindow != null && content != null && (manager != null || inToolWindow)) {
                 val select =
                     Runnable {
                         // The tool window runs this later, when it is active: the terminal can have ended and the tab
                         // can have moved since.
                         if (isClosed || content.manager !== manager) return@Runnable
-                        manager.setSelectedContent(content, true)
+                        manager?.setSelectedContent(content, true)
                         view?.let { IdeFocusManager.getInstance(project).requestFocus(it.preferredFocusableComponent, true) }
                     }
                 if (toolWindow.isActive) select.run() else toolWindow.activate(select, false, false)

@@ -15,9 +15,7 @@
     <change-notes><![CDATA[
     <p>Changes since the first release.</p>
     <ul>
-    <li>Restore Agents no longer offers an agent for a terminal tab where none runs any more</li>
-    <li>The Focus Mode button tells what the list shows</li>
-    <li>Terminals with agents keep their order after an IDE restart</li>
+    <li>Works in IDE 2026.1 and 2026.2 too</li>
     </ul>
     ]]></change-notes>
 

@@ -13,6 +13,7 @@ import com.intellij.ui.SystemNotifications
 import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.storedNameOf
+import java.lang.reflect.InvocationTargetException
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.Callable
@@ -120,9 +121,7 @@ internal object WaitingTexts {
  * queue, which waits for a modal dialog to close, as the switch to a terminal that the click ends with does. The tests run it in place
  */
 internal class IdeWaitAlerts(
-    private val systemNotify: (name: String, title: String, text: String, onClick: Runnable) -> Unit = { name, title, text, onClick ->
-        SystemNotifications.getInstance().notify(name, title, text, onClick)
-    },
+    private val systemNotify: (name: String, title: String, text: String, onClick: Runnable) -> Unit = ::notifyBySystem,
     private val runOnEdt: (() -> Unit) -> Unit = { runOnEventDispatchThread(ModalityState.nonModal(), it) },
 ) : WaitAlerts {
     // The callbacks of the system notifications that were given to the platform and can still be held, held weakly: a callback that the
@@ -200,5 +199,37 @@ internal class IdeWaitAlerts(
 
     private companion object {
         val LOG = logger<IdeWaitAlerts>()
+    }
+}
+
+// The notification of the system with a click callback exists from IDE 2026.2 (262), so it is looked up when the plugin runs. In
+// 2026.1 the notification has no click callback: the callback is dropped, and a click on the notification does not switch to the terminal.
+private val notifyWithClick =
+    runCatching {
+        SystemNotifications::class.java.getMethod(
+            "notify",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            Runnable::class.java,
+        )
+    }.getOrNull()
+
+private fun notifyBySystem(
+    name: String,
+    title: String,
+    text: String,
+    onClick: Runnable,
+) {
+    val notifications = SystemNotifications.getInstance()
+    val withClick = notifyWithClick
+    if (withClick != null) {
+        try {
+            withClick.invoke(notifications, name, title, text, onClick)
+        } catch (e: InvocationTargetException) {
+            throw e.targetException
+        }
+    } else {
+        notifications.notify(name, title, text)
     }
 }

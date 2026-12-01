@@ -68,13 +68,13 @@ class IdeTerminalSourceDisposalTest : BasePlatformTestCase() {
         val proceed = CountDownLatch(1)
         val listeners = CopyOnWriteArrayList<ContentManagerListener>()
 
-        override fun addRecursiveContentManagerListener(listener: ContentManagerListener) {
+        override fun addContentManagerListener(listener: ContentManagerListener) {
             adding.countDown()
             proceed.await(10, TimeUnit.SECONDS)
             listeners += listener
         }
 
-        override fun removeRecursiveContentManagerListener(listener: ContentManagerListener) {
+        override fun removeContentManagerListener(listener: ContentManagerListener) {
             listeners -= listener
         }
     }

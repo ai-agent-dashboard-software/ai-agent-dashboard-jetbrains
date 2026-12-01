@@ -73,7 +73,8 @@ internal abstract class IdeTerminalSourceRenameTestCase : BasePlatformTestCase()
                     else -> throw UnsupportedOperationException(method.name)
                 }
             } as TerminalToolWindowTab
-        content.putUserData(TerminalToolWindowTab.KEY, tab)
+        FakeTerminalTabs.register(project, testRootDisposable, tab)
+        content.putUserData(TEST_TAB, tab)
         return content
     }
 
@@ -104,7 +105,7 @@ internal abstract class IdeTerminalSourceRenameTestCase : BasePlatformTestCase()
         project.messageBus
             .syncPublisher(
                 TerminalTabsManagerListener.TOPIC,
-            ).tabAdded(tabOf(stand.view).getUserData(TerminalToolWindowTab.KEY)!!)
+            ).tabAdded(tabOf(stand.view).getUserData(TEST_TAB)!!)
         return source.terminals().single()
     }
 

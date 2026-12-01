@@ -1,8 +1,8 @@
 package tools.automatis.aiagentdashboard
 
-import com.intellij.terminal.icons.TerminalIcons
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.AnimatedIcon
+import org.jetbrains.plugins.terminal.TerminalIcons
 import tools.automatis.aiagentdashboard.model.AgentState
 
 /** The icons of the states of a harness: their files, how the row icon of a state is picked and sized, and what is animated. */

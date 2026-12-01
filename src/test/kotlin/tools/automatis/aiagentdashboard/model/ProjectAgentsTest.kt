@@ -283,6 +283,118 @@ class ProjectAgentsTest {
         assertEquals(listOf(record()), agents.records)
     }
 
+    // ---- tabs of a split pane that the IDE restores as separate tabs, in another order
+
+    @Test
+    fun eachAgentIsOfferedInTheTabThatHasItsNameWhateverOrderTheIdeRestoresTheTabsIn() {
+        // Before the restart: "Local" in the upper pane ran Codex, "Local (3)" in the lower pane ran Claude Code.
+        val agents = afterRestart(record("Local", 0, "codex", null), record("Local (3)", 0, "claude-code", first))
+        // After it: two separate tabs, the lower pane first.
+        agents.update(listOf(notStarted("a", "Local (3)", 0), notStarted("b", "Local", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(
+            listOf("a" to "claude --resume $first", "b" to "codex resume --last"),
+            agents.steps.map { it.terminalId to it.commandLine },
+        )
+    }
+
+    @Test
+    fun theAgentsOfTabsWithTheSameNameAreToldApartByTheOrderInWhichTheIdeRestoresTheTabs() {
+        // Both tabs are called "Local": the first in the order of the IDE has the number 0, before and after the restart.
+        val before = ProjectAgents(emptyList())
+        before.update(
+            listOf(
+                running("x", harness = codex, tabPosition = 0),
+                running("y", harness = claude, sessionId = first, tabPosition = 1),
+            ),
+        )
+        assertEquals(listOf(record("Local", 0, "codex", null), record("Local", 1, "claude-code", first)), before.records)
+
+        val agents = afterRestart(*before.records.toTypedArray())
+        agents.update(listOf(notStarted("a", "Local", 0), notStarted("b", "Local", 1)))
+        agents.tabsListed(null)
+
+        assertEquals(
+            listOf("a" to "codex resume --last", "b" to "claude --resume $first"),
+            agents.steps.map { it.terminalId to it.commandLine },
+        )
+    }
+
+    // ---- a tab that the IDE restored without a name (the tab of a split pane in 2026.1)
+
+    private fun nameless(
+        id: String,
+        tabPosition: Int,
+    ) = TerminalEntry(id, "", TerminalState.NOT_STARTED, tabName = "", tabPosition = tabPosition)
+
+    @Test
+    fun aTabWithoutANameTakesTheRecordThatNoTabHasTheNameOf() {
+        val agents = afterRestart(record("Local", 0, "codex", null), record("Local (2)", 0, "claude-code", first))
+        agents.update(listOf(notStarted("a", "Local", 0), nameless("b", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(
+            listOf("a" to "codex resume --last", "b" to "claude --resume $first"),
+            agents.steps.map { it.terminalId to it.commandLine },
+        )
+        assertEquals("the tab gets its name again", listOf(null, "Local (2)"), agents.steps.map { it.recordName })
+        assertEquals(
+            "the record keeps its name",
+            listOf(record("Local", 0, "codex", null), record("Local (2)", 0, "claude-code", first)),
+            agents.records,
+        )
+    }
+
+    @Test
+    fun aTabWithoutANameNeverTakesTheRecordOfAnotherTabThatIsThere() {
+        val agents = afterRestart(record("Local (2)", 0, "claude-code", first))
+        agents.update(listOf(nameless("a", 0), notStarted("b", "Local (2)", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(listOf("b"), agents.steps.map { it.terminalId })
+        assertEquals(listOf(null), agents.steps.map { it.recordName })
+    }
+
+    @Test
+    fun aTabWithoutANameThatNoRecordIsLeftForIsATabOfTheUser() {
+        val agents = afterRestart(record("Local", 0, "codex", null))
+        agents.update(listOf(notStarted("a", "Local", 0), nameless("b", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(listOf("a"), agents.steps.map { it.terminalId })
+        assertEquals(listOf(record("Local", 0, "codex", null)), agents.records)
+    }
+
+    @Test
+    fun tabsWithoutANameTakeTheRecordsInTheOrderOfTheTabs() {
+        val agents = afterRestart(record("Local", 0, "codex", null), record("Local (2)", 0, "claude-code", first))
+        agents.update(listOf(nameless("a", 0), nameless("b", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(
+            listOf("a" to "codex resume --last", "b" to "claude --resume $first"),
+            agents.steps.map { it.terminalId to it.commandLine },
+        )
+    }
+
+    @Test
+    fun theRecordOfATabThatTheRestoreNamedAgainIsStoredUnderThatName() {
+        val agents = afterRestart(record("Local (2)", 0, "claude-code", first))
+        agents.update(listOf(nameless("a", 0)))
+        agents.tabsListed(null)
+
+        agents.update(listOf(notStarted("a", "Local (2)", 0)))
+
+        assertEquals(listOf(record("Local (2)", 0, "claude-code", first)), agents.records)
+        assertEquals(listOf("a"), agents.steps.map { it.terminalId })
+    }
+
     // ---- the listing: the one time that a record meets its tab
 
     @Test

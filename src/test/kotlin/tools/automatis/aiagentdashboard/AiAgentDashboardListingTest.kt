@@ -812,7 +812,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "Restore Agents no longer offers an agent for a terminal tab where none runs any more"
+        const val NOTES_ITEM = "Works in IDE 2026.1 and 2026.2 too"
         const val NOTES_OPENING = "Changes since the first release."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity", "Amp")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")

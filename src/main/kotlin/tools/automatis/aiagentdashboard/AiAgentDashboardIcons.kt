@@ -1,9 +1,9 @@
 package tools.automatis.aiagentdashboard
 
 import com.intellij.openapi.util.IconLoader
-import com.intellij.terminal.icons.TerminalIcons
 import com.intellij.ui.AnimatedIcon
 import com.intellij.util.IconUtil
+import org.jetbrains.plugins.terminal.TerminalIcons
 import tools.automatis.aiagentdashboard.model.AgentState
 import java.awt.Component
 import java.awt.Graphics

@@ -72,6 +72,9 @@ internal class ProjectAgents(
     private var latest: List<TerminalEntry> = emptyList()
     private var listed = false
     private var startedByIde: String? = null
+
+    // The terminals that took a record by their position, because the IDE restored them without a name.
+    private var byPosition: Set<String> = emptySet()
     private var held: Set<String> = emptySet()
     private var frozen = false
 
@@ -95,11 +98,23 @@ internal class ProjectAgents(
         listed = true
         this.startedByIde = startedByIde
         val placed = tabs()
-        bound =
+        val byName =
+            placed.mapNotNull { (terminal, place) ->
+                pending.firstOrNull { it.place == place }?.takeIf { isWaiting(terminal) }?.let { terminal.id to it }
+            }
+        // IDE 2026.1 restores the tab of a split pane without its name. Such a tab has no record under its name: it takes the record whose
+        // name no restored tab has, and the next such tab the next one, in the order of the tabs. A record whose name a tab has is never
+        // taken, and a tab without a name that finds no record left is a tab of the user.
+        val places = placed.mapTo(HashSet()) { it.second }
+        val unmatched = ArrayDeque(pending.filter { it.place !in places })
+        val matchedIds = byName.mapTo(HashSet()) { it.first }
+        val nameless =
             placed
-                .mapNotNull { (terminal, place) ->
-                    pending.firstOrNull { it.place == place }?.takeIf { isWaiting(terminal) }?.let { terminal.id to it }
-                }.toMap()
+                .map { it.first }
+                .filter { it.tabName.isEmpty() && it.id !in matchedIds && isWaiting(it) }
+                .mapNotNull { terminal -> unmatched.removeFirstOrNull()?.let { terminal.id to it } }
+        byPosition = nameless.mapTo(HashSet()) { it.first }
+        bound = (byName + nameless).toMap()
         pending = emptyList()
         return settle(placed)
     }
@@ -178,7 +193,18 @@ internal class ProjectAgents(
         // The place of a bound record is the one that its terminal has now, because that is what the next start finds.
         val fromTheRunBefore =
             if (listed) {
-                placed.mapNotNull { (terminal, place) -> bound[terminal.id]?.copy(name = place.first, ordinal = place.second) }
+                placed.mapNotNull { (terminal, place) ->
+                    // A tab that has no name keeps the name that its record stored.
+                    bound[terminal.id]?.let {
+                        if (terminal.id in byPosition &&
+                            place.first.isEmpty()
+                        ) {
+                            it
+                        } else {
+                            it.copy(name = place.first, ordinal = place.second)
+                        }
+                    }
+                }
             } else {
                 pending
             }
@@ -193,6 +219,7 @@ internal class ProjectAgents(
                             terminal.title,
                             it,
                             terminal.id == startedByIde,
+                            terminal.id in byPosition,
                         )
                     }
                 },

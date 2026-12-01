@@ -25,6 +25,7 @@ import java.lang.reflect.Proxy
 class LazyTerminalToolWindow private constructor(
     private val project: Project,
     private val mock: ToolWindowHeadlessManagerImpl.MockToolWindow,
+    private val custom: ContentManager?,
 ) {
     /** Whether the content manager was asked for with `getContentManager`, which creates it in the IDE. */
     var contentManagerCreated = false
@@ -52,7 +53,7 @@ class LazyTerminalToolWindow private constructor(
     val contentManager: ContentManager
         get() {
             contentManagerCreated = true
-            return mock.contentManager
+            return custom ?: mock.contentManager
         }
 
     val toolWindow: ToolWindow =
@@ -80,7 +81,7 @@ class LazyTerminalToolWindow private constructor(
                 }
 
                 "getContentManagerIfCreated" -> {
-                    if (contentManagerCreated) mock.contentManager else null
+                    if (contentManagerCreated) custom ?: mock.contentManager else null
                 }
 
                 else -> {
@@ -103,9 +104,10 @@ class LazyTerminalToolWindow private constructor(
         fun install(
             project: Project,
             disposable: Disposable,
+            contentManager: ContentManager? = null,
         ): LazyTerminalToolWindow {
             // MockToolWindow and ToolWindowHeadlessManagerImpl are platform test classes (they can change): none is public.
-            val terminal = LazyTerminalToolWindow(project, ToolWindowHeadlessManagerImpl.MockToolWindow(project))
+            val terminal = LazyTerminalToolWindow(project, ToolWindowHeadlessManagerImpl.MockToolWindow(project), contentManager)
             Disposer.register(disposable) { Disposer.dispose(terminal.mock.disposable) }
             val manager =
                 object : ToolWindowHeadlessManagerImpl(project) {

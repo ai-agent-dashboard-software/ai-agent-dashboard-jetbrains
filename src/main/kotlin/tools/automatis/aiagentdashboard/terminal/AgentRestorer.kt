@@ -139,6 +139,8 @@ internal class AgentRestorer(
 
             StartResult.STARTED -> Unit
         }
+        // A tab that the IDE restored without a name takes the name that the record stored, so that the tab is not left "Unnamed".
+        target.step.recordName?.let { if (terminal.tabName.isEmpty()) terminal.rename(it) }
         if (!terminal.awaitPrompt(timings.shellIntegration)) return RestoreOutcome.PROMPT_NOT_VERIFIED
         // The waits above suspended, and so does the check for a running child inside the send: the tab can have moved, or have been closed, and
         // then it is no tab of this record. The terminal asks the guard again, with its own checks, right before it types.
