@@ -98,6 +98,13 @@ class FakeTerminal(
             changed()
         }
 
+    /** Whether a command ran in the shell of the terminal, as the shell integration reports: it is set once and never cleared. */
+    override var commandRan: Boolean = false
+        set(value) {
+            field = value
+            changed()
+        }
+
     /** Whether the tab starts its shell when the restore selects it. A tab that does not start is waited for to the limit. */
     var startsWhenSelected = true
 

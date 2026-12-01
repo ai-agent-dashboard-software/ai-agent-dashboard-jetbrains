@@ -29,6 +29,12 @@ internal interface RestoreGuard {
 
     /** The turn of the step is over, because it was skipped or because its agent was waited for: its record is no longer kept for the restore. */
     fun release(step: RestoreStep)
+
+    /**
+     * The line of the step was sent and its agent did not come back in that terminal: the record is of no use, so it is dropped, also when the
+     * terminal is the tab that the IDE started itself. Nothing is offered for it again, and it is not stored for the next start.
+     */
+    fun forget(step: RestoreStep)
 }
 
 /**
@@ -48,7 +54,10 @@ internal interface RestoreGuard {
  * What was sent is not yet a restored agent. Right after a line was sent, a wait of its own begins for the tracker to find the agent of the
  * step in that terminal, for at most [RestoreTimings.harnessFound], while the turns of the later terminals go on; it does not wait for them
  * and they do not wait for it, and the results are gathered in the order of the steps. Only a found agent is [RestoreOutcome.RESTORED];
- * otherwise it is [RestoreOutcome.SENT_NOT_FOUND]. The record is kept until that wait is over.
+ * otherwise it is [RestoreOutcome.SENT_NOT_FOUND]. The record is kept until that wait is over, and then [RestoreGuard.forget] drops it when no
+ * agent was found: the command ran and the agent did not come back, so the record would be offered at every start. Every other outcome
+ * keeps it, because nothing was sent or the user can still retry: the skipped steps, a tab that did not start, a prompt that was not
+ * verified, a tab that was used meanwhile or is busy, and a failure of the IDE, after which it is not known whether the line was sent.
  *
  * The turns are in [TerminalSource.restoring], which shows the tool window without the keyboard focus and selects the tab that was selected
  * before when they are over, also when the restore is cancelled.
@@ -87,10 +96,12 @@ internal class AgentRestorer(
         }
         return scope.async {
             try {
-                RestoreResult(
-                    step,
-                    if (harnessFound(step, timings.harnessFound)) RestoreOutcome.RESTORED else RestoreOutcome.SENT_NOT_FOUND,
-                )
+                if (harnessFound(step, timings.harnessFound)) {
+                    RestoreResult(step, RestoreOutcome.RESTORED)
+                } else {
+                    guard.forget(step)
+                    RestoreResult(step, RestoreOutcome.SENT_NOT_FOUND)
+                }
             } finally {
                 guard.release(step)
             }

@@ -24,7 +24,12 @@ internal const val MAX_STORED_TERMINAL_NAME_LENGTH = 256
  * terminals are in the order of their entries, those without an entry last. So the placed terminals that a drop put beyond the
  * limit are not restored by a restart, they follow in the order of the IDE.
  *
- * The first name of the hint list that equals the title of a terminal that appears (see [storedNameOf]) and that no placed
+ * The names of the hint list are the names that the IDE stores for the tabs ([TerminalEntry.tabName]: the name that the user gave, or
+ * else the default name), never the label of a tab, which shows the title that a program sets and which a restored tab does not have.
+ * So the order is found again after a restart, also for a terminal with an agent. A list that an earlier version stored holds labels, and
+ * its entries that equal no name of a tab match nothing: the order of the IDE decides for those terminals.
+ *
+ * The first name of the hint list that equals the name of a terminal that appears (see [storedNameOf]) and that no placed
  * terminal holds is the entry that it takes. The terminal then stands before the first placed terminal that has a later entry
  * or none, so before the placed terminals that the limit left without an entry. So the n-th live terminal with a name takes the
  * n-th stored entry of that name, when the terminals appear in the order of the IDE. A terminal that finds no entry is not
@@ -53,7 +58,7 @@ internal class TerminalOrder(
 
     /**
      * The hint list of the session. It is replaced, never changed, so a caller that kept it can tell by identity that it changed.
-     * Every entry of a placed terminal is a position in it, which holds the stored form of the title of that terminal.
+     * Every entry of a placed terminal is a position in it, which holds the stored form of the name of the tab of that terminal.
      */
     var hints: List<String> = initial
         private set
@@ -73,10 +78,10 @@ internal class TerminalOrder(
     /**
      * Gives the terminals that appear their places, renames the entries of the placed terminals that were renamed, and drops the
      * terminals that are gone. Returns the terminals in the order: the placed ones, then the others in the order of
-     * [terminals]. A terminal that is named twice in [terminals] counts once, in the place of its first mention and with the title
-     * of its last.
+     * [terminals]. A terminal that is named twice in [terminals] counts once, in the place of its first mention and with the name
+     * of its tab from its last mention.
      *
-     * A title is turned into its stored form only where it can matter: for a placed terminal that has an entry, to see whether it
+     * A name of a tab is turned into its stored form only where it can matter: for a placed terminal that has an entry, to see whether it
      * was renamed, and for a terminal that appears, while an entry is free for it to take. A terminal that was seen without an
      * entry never takes one later, and a placed terminal that has no entry has no name that is kept.
      */
@@ -93,11 +98,11 @@ internal class TerminalOrder(
             val slot = placedById[terminal.id]
             if (slot != null) {
                 val entry = slot.entry ?: continue
-                val name = storedNameOf(terminal.title)
+                val name = storedNameOf(terminal.tabName)
                 if (hints[entry] != name) renames[entry] = name
             } else if (terminal.id !in unplaced) {
                 val holding = held ?: placed.mapNotNullTo(HashSet()) { it.entry }.also { held = it }
-                val entry = if (holding.size >= hints.size) null else entryFor(storedNameOf(terminal.title), holding)
+                val entry = if (holding.size >= hints.size) null else entryFor(storedNameOf(terminal.tabName), holding)
                 if (entry == null) {
                     unplaced.add(terminal.id)
                 } else {
@@ -121,12 +126,12 @@ internal class TerminalOrder(
     /**
      * Places every live terminal, in the order of [ordered]: the terminal number i has the entry i of the new hint list, as far
      * as the limit of the list goes. The list is the names of the terminals in the new order, then the entries of the old list
-     * that no terminal has taken. Only the titles of the terminals that get an entry are turned into their stored form. [ordered]
+     * that no terminal has taken. Only the names of the terminals that get an entry are turned into their stored form. [ordered]
      * is all the live terminals, each once, which the model gives from the list that it published.
      */
     fun place(ordered: List<TerminalEntry>) {
-        // The sequences are lazy: the limit is applied once, and only the titles that it lets through are turned into names.
-        val names = ordered.asSequence().map { storedNameOf(it.title) } + hints.asSequence().filterIndexed { index, _ -> index !in taken }
+        // The sequences are lazy: the limit is applied once, and only the names that it lets through are turned into stored forms.
+        val names = ordered.asSequence().map { storedNameOf(it.tabName) } + hints.asSequence().filterIndexed { index, _ -> index !in taken }
         hints = names.take(MAX_STORED_TERMINAL_NAMES).toList()
         taken.clear()
         placed.clear()

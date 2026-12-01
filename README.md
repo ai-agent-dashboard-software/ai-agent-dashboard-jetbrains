@@ -5,7 +5,7 @@
 Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.
 
 - Terminal tabs of all projects in one panel
-- Focus Mode hides busy agents
+- Focus Mode shows only the agents that wait for you
 - A notification when an agent asks or finishes
 - Restore Agents after an IDE restart
 - One click to the right terminal
@@ -260,7 +260,7 @@ every project window and is kept across IDE restarts.
 
 A message above the list says which terminals the panel shows now and how to switch Focus Mode: with the mode on, `Only agents that wait for you are shown. Turn Focus Mode off to see all terminals.`, with the mode off, `All terminals are shown. Turn Focus Mode on to see only agents that wait for you.` The text follows the mode while the message is visible. It is short, and it appears once. The user closes it with its close button, in any project window, and it goes from all of them and does not come back after an IDE restart or an update. It takes no keyboard focus; the Tab key reaches the close button, and Enter and Space close the message. It never covers the list: in a panel too short or too narrow for it, it waits until the panel is bigger.
 
-The buttons in the title of the tool window stay visible also while the pointer is not over the title, so the state of Focus Mode is always shown.
+The tooltip of the Focus Mode button says what the list shows in the current state, with the same two texts as the message above. The buttons in the title of the tool window stay visible also while the pointer is not over the title, so the state of Focus Mode is always shown.
 
 ## Order of projects and terminals
 
@@ -297,6 +297,10 @@ switches to it, and a drag switches to nothing and opens no menu. The order is t
 goes directly before the terminal under the line in the order of all the terminals of the project, or last. A click
 on a project row switches to the first terminal in this order. There is no keyboard command and no menu command for
 moving a terminal.
+
+After an IDE restart the terminals find their places again by the name that the IDE stores for each tab (the name that the user gave it, or the
+default name), not by the label that the tab shows while a program runs, so the order also holds for a terminal that ran an agent. A list
+that an earlier version stored with labels loads without an error and keeps the order for the terminals whose names match.
 
 The order of the terminals of a project is: first the terminals that are placed, in the order that the user gave them, then
 the others, in the order that the IDE gives them now. A terminal is placed by a drop, which places every terminal that is
@@ -617,9 +621,6 @@ that property the guard works as described above. The workflow does not upload t
 
 The descriptor refers to the zip by a relative URL, so to use a release as a plugin repository, download
 both files into one folder and add the `file:` URL of that `updatePlugins.xml` as described above.
-
-Dependabot proposes updates of the Gradle plugins, the Gradle wrapper and the GitHub Actions once a month.
-Minor and patch updates of each of the two ecosystems arrive in one pull request.
 
 ### Protect release tags
 

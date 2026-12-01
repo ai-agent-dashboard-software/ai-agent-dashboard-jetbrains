@@ -79,6 +79,9 @@ internal fun summaryOf(
  * @property tabPosition the place of the tab among the tabs of the tool window, in the order of the tabs, or -1 for a terminal of the editor area, see
  * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.tabPosition]. The places of the agents are counted in this order, which is not
  * the order of the list of terminals and not the order of the rows of the panel
+ * @property commandRan whether a command ran in the shell of the terminal and ended, as its shell integration reports, see
+ * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.commandRan]. False for a shell that has not reported one. The restore of the
+ * agents uses it: an idle shell that ran a command is no longer the tab that a stored record was made for
  */
 data class TerminalEntry(
     val id: String,
@@ -89,6 +92,7 @@ data class TerminalEntry(
     val tabName: String = title,
     val sessionId: String? = null,
     val tabPosition: Int = 0,
+    val commandRan: Boolean = false,
 ) {
     /** Whether the terminal is a tab of the Terminal tool window, which is whether it has a place among the tabs. */
     val inToolWindow: Boolean get() = tabPosition >= 0

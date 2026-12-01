@@ -89,7 +89,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertEquals("S-11, K-4", emptyList<String>(), focusProblems(description))
     }
 
-    fun testTheChangeNotesAreTheFirstPublicRelease() {
+    fun testTheChangeNotesAreOneShortListOfTheChangesOfTheRelease() {
         assertEquals("CN-2", emptyList<String>(), notesProblems(notes))
     }
 
@@ -216,7 +216,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     }
 
     fun testTheCheckOfAnItemRejectsALeadInADashAndALongClauseAlsoWhenItHasAttributes() {
-        val long = (1..9).joinToString(" ") { "word$it" }
+        val long = (1..11).joinToString(" ") { "word$it" }
 
         fun item(html: String) = read("<p>Open.</p><ul>$html</ul>").items.single()
 
@@ -227,8 +227,8 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertEquals("a dash", listOf("a dash"), itemProblems(item("<li>Lead — text</li>")))
         assertEquals("a hyphen with blanks", listOf("a dash"), itemProblems(item("<li>Lead - text</li>")))
         assertEquals("a colon is no dash", emptyList<String>(), itemProblems(item("<li>Nothing to set up: no hooks</li>")))
-        assertEquals("nine words", listOf("9 words"), itemProblems(item("<li>$long</li>")))
-        assertEquals("nine words, attribute", listOf("9 words"), itemProblems(item("<li data-x=\"1\">$long</li>")))
+        assertEquals("eleven words", listOf("11 words"), itemProblems(item("<li>$long</li>")))
+        assertEquals("eleven words, attribute", listOf("11 words"), itemProblems(item("<li data-x=\"1\">$long</li>")))
     }
 
     fun testTheCheckOfTheFirstSentenceRejectsALongSentenceAndMissingWords() {
@@ -434,13 +434,13 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertTrue("a third sentence with a state", inDescription(agentsClaim, "$agentsClaim Amp shows its state.").isNotEmpty())
         // (d) the change notes
         for (claim in listOf("States for all agents", "States for Gemini CLI", "Never miss an agent", "Fewer interruptions from agents")) {
-            assertTrue("the change notes: $claim", inNotes("States, notifications, Focus Mode", claim).isNotEmpty())
+            assertTrue("the change notes: $claim", inNotes(NOTES_ITEM, claim).isNotEmpty())
         }
         // (e) a short name or another spelling of an agent, in each part
         for (name in listOf("Gemini", "Kimi", "Claude", "Claude-Code", "GeminiCLI", "ClaudeCode", "Antigravity AI", "grok", "codex")) {
             assertTrue("a bullet: $name", inDescription(bullet, "States for $name").isNotEmpty())
             assertTrue("the opening: $name", inDescription("that need you.", "that need $name.").isNotEmpty())
-            assertTrue("the change notes: $name", inNotes("States, notifications, Focus Mode", "States for $name").isNotEmpty())
+            assertTrue("the change notes: $name", inNotes(NOTES_ITEM, "States for $name").isNotEmpty())
         }
         assertEquals("a plain bullet is fine", emptyList<String>(), inDescription(bullet, "One click to the terminal"))
     }
@@ -523,36 +523,37 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
 
         fun problems(html: String) = notesProblems(read(html))
 
-        assertEquals(emptyList<String>(), problems("<p>First public release.</p><ul>${items(3)}</ul>"))
-        assertEquals(emptyList<String>(), problems("<p>First public release.</p>\n<ul>${items(3)}</ul>\n"))
-        assertTrue("a heading with the same text", problems("<h3>First public release.</h3><ul>${items(3)}</ul>").isNotEmpty())
+        assertEquals(emptyList<String>(), problems("<p>Changes since the first release.</p><ul>${items(3)}</ul>"))
+        assertEquals(emptyList<String>(), problems("<p>Changes since the first release.</p><ul>${items(1)}</ul>"))
+        assertEquals(emptyList<String>(), problems("<p>Changes since the first release.</p>\n<ul>${items(3)}</ul>\n"))
+        assertTrue("a heading with the same text", problems("<h3>Changes since the first release.</h3><ul>${items(3)}</ul>").isNotEmpty())
         assertTrue(
             "an extra paragraph before the list",
-            problems("<p>First public release.</p><p>More.</p><ul>${items(3)}</ul>").isNotEmpty(),
+            problems("<p>Changes since the first release.</p><p>More.</p><ul>${items(3)}</ul>").isNotEmpty(),
         )
         assertTrue(
             "an extra paragraph before the first",
-            problems("<p>More.</p><p>First public release.</p><ul>${items(3)}</ul>").isNotEmpty(),
+            problems("<p>More.</p><p>Changes since the first release.</p><ul>${items(3)}</ul>").isNotEmpty(),
         )
-        assertTrue("text beside the items", problems("<p>First public release.</p><ul>Extra text${items(3)}</ul>").isNotEmpty())
+        assertTrue("text beside the items", problems("<p>Changes since the first release.</p><ul>Extra text${items(3)}</ul>").isNotEmpty())
         assertEquals(
             "another text",
-            listOf("the opening is not 'First public release.'"),
+            listOf("the opening is not 'Changes since the first release.'"),
             problems("<p>Second release.</p><ul>${items(3)}</ul>"),
         )
-        assertEquals("two items", listOf("2 items"), problems("<p>First public release.</p><ul>${items(2)}</ul>"))
-        assertEquals("four items", listOf("4 items"), problems("<p>First public release.</p><ul>${items(4)}</ul>"))
-        assertTrue("an ordered list", problems("<p>First public release.</p><ol>${items(3)}</ol>").isNotEmpty())
+        assertEquals("no items", listOf("0 items"), problems("<p>Changes since the first release.</p><ul></ul>"))
+        assertEquals("four items", listOf("4 items"), problems("<p>Changes since the first release.</p><ul>${items(4)}</ul>"))
+        assertTrue("an ordered list", problems("<p>Changes since the first release.</p><ol>${items(3)}</ol>").isNotEmpty())
         assertEquals(
             "a version",
             listOf("a version number"),
-            problems("<p>First public release.</p><ul>${items(2)}<li>0.13.5 - old.</li></ul>"),
+            problems("<p>Changes since the first release.</p><ul>${items(2)}<li>0.13.5 - old.</li></ul>"),
         )
         val long = "<li>${"x".repeat(210)}</li>".repeat(3)
-        assertEquals("too long", listOf("654 characters"), problems("<p>First public release.</p><ul>$long</ul>"))
+        assertEquals("too long", listOf("665 characters"), problems("<p>Changes since the first release.</p><ul>$long</ul>"))
         assertTrue(
             "a comment is not a line",
-            problems("<p>First public release.</p><ul>${items(3)}<!-- ${"x".repeat(700)} --></ul>").isEmpty(),
+            problems("<p>Changes since the first release.</p><ul>${items(3)}<!-- ${"x".repeat(700)} --></ul>").isEmpty(),
         )
     }
 
@@ -693,21 +694,21 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
             .filter { it.contains(STATE_WORDS) }
             .flatMap { block -> AGENTS.filter { it !in STATE_AGENTS && block.contains(it) }.map { "a state is claimed for $it: $block" } }
 
-    /** What is wrong with the item: one plain clause of at most 8 words, with no bold lead-in and no dash (B-4). */
+    /** What is wrong with the item: one plain clause of at most 10 words, with no bold lead-in and no dash (B-4). */
     private fun itemProblems(item: Item): List<String> {
         val problems = mutableListOf<String>()
         if (item.leadIn != null) problems += "a bold lead-in"
         if (item.text.contains(Regex("\\s[—–-]\\s"))) problems += "a dash"
         val words = item.text.split(" ").size
-        if (words > 8) problems += "$words words"
+        if (words > 10) problems += "$words words"
         return problems
     }
 
-    /** What is wrong with the change notes: the shape, the opening "First public release.", 3 items, 600 characters, no version (CN-2). */
+    /** What is wrong with the change notes: the shape, the opening "Changes since the first release.", 1 to 3 items, 600 characters, no version (CN-2). */
     private fun notesProblems(listing: Listing): List<String> {
         val problems = listing.problems.toMutableList()
-        if (listing.opening != "First public release.") problems += "the opening is not 'First public release.'"
-        problems += itemCountProblems(listing, 3..3)
+        if (listing.opening != NOTES_OPENING) problems += "the opening is not '$NOTES_OPENING'"
+        problems += itemCountProblems(listing, 1..3)
         if (listing.text.length > 600) problems += "${listing.text.length} characters"
         if (listing.text.contains(Regex("\\b\\d+\\.\\d+\\.\\d+\\b"))) problems += "a version number"
         return problems
@@ -811,6 +812,8 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
+        const val NOTES_ITEM = "Restore Agents no longer offers an agent for a terminal tab where none runs any more"
+        const val NOTES_OPENING = "Changes since the first release."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity", "Amp")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")
 

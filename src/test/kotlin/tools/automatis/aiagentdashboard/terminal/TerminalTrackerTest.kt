@@ -109,6 +109,19 @@ class TerminalTrackerTest {
     }
 
     @Test
+    fun aCommandThatRanInATerminalIsPublishedWithItAndTheChangeIsPublished() {
+        val one = FakeTerminal("one")
+        source.existing(one)
+        tracker.start()
+        assertEquals(listOf(false), latest.map { it.commandRan })
+
+        one.commandRan = true
+        runScheduled()
+
+        assertEquals(listOf(true), latest.map { it.commandRan })
+    }
+
+    @Test
     fun aClosedTerminalIsRemoved() {
         val one = FakeTerminal("one")
         val two = FakeTerminal("two")

@@ -449,6 +449,48 @@ class AiAgentDashboardTerminalOrderTest : BasePlatformTestCase() {
         assertEquals(listOf("/order/beta", "/order/alpha"), model.projects.value.map { it.id })
     }
 
+    // A terminal with an agent shows the title of the agent as its label, but the IDE stores the name of the tab, and a restored tab has it.
+    private fun agentTab(
+        id: String,
+        label: String,
+        tabName: String,
+    ) = TerminalEntry(id, label, TerminalState.RUNNING, claude, AgentState.IDLE, tabName = tabName)
+
+    private fun restoredTab(
+        id: String,
+        tabName: String,
+    ) = TerminalEntry(id, tabName, TerminalState.NOT_STARTED, tabName = tabName)
+
+    fun testTheOrderOfATerminalWithAnAgentSurvivesARestartThroughTheStateFile() {
+        val model = newModel()
+        model.setTerminals(
+            alpha,
+            listOf(terminal("t1", "Local"), agentTab("t2", "\u2733 Fix the build", "Local (2)"), terminal("t3", "Local (3)")),
+        )
+        model.moveTerminal(alpha.basePath!!, "t2", "t1")
+
+        assertEquals(listOf("Local (2)", "Local", "Local (3)"), expansionState.terminalOrder(alpha.basePath!!))
+        reloadStateThroughTheFile()
+        val restarted = newModel()
+        restarted.setTerminals(alpha, listOf(restoredTab("r1", "Local"), restoredTab("r2", "Local (2)"), restoredTab("r3", "Local (3)")))
+
+        assertEquals(listOf("r2", "r1", "r3"), idsOf(restarted))
+    }
+
+    fun testAStateFileOfTheFirstVersionLoadsAndKeepsTheOrderWhereTheNamesMatch() {
+        // The first version stored the label of each terminal, which for a terminal with an agent is the title of the agent.
+        val xml =
+            """<component><terminals path="/order/alpha"><terminal name="Local (3)" /><terminal name="&#x2733; Fix the build" /><terminal name="Local" /></terminals></component>"""
+        expansionState.loadState(
+            XmlSerializer.deserialize(JDOMUtil.load(xml), AiAgentDashboardExpansionState.State::class.java),
+        )
+        val model = newModel()
+
+        model.setTerminals(alpha, listOf(restoredTab("r1", "Local"), restoredTab("r2", "Local (2)"), restoredTab("r3", "Local (3)")))
+
+        assertEquals(listOf("r3", "r1", "r2"), idsOf(model))
+    }
+
     // What the platform stores and loads: the state is written as XML and read as XML, as the component's file is. The state that
     // the file gives back replaces the state of the service, as the next start of the IDE does.
     private fun reloadStateThroughTheFile() {

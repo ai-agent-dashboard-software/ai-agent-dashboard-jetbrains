@@ -44,6 +44,10 @@ class AgentRestorerTest {
             override fun release(step: RestoreStep) {
                 guardEvents += "release ${step.terminalId}"
             }
+
+            override fun forget(step: RestoreStep) {
+                guardEvents += "forget ${step.terminalId}"
+            }
         }
 
     private fun notStarted(title: String) = FakeTerminal(title, TerminalState.NOT_STARTED).also { it.journal = journal }
@@ -371,6 +375,58 @@ class AgentRestorerTest {
 
         assertEquals(listOf(RestoreOutcome.RESTORED, RestoreOutcome.SENT_NOT_FOUND), results.map { it.outcome })
         assertEquals("the line went to both", listOf("codex resume --last"), missing.sent)
+    }
+
+    // The resume line ran and the agent did not come back in that terminal: the record is of no use, and the next start must not offer it.
+    @Test
+    fun aRecordWhoseLineWasSentAndWhoseAgentWasNotFoundIsForgottenAfterTheWaitAndThenReleased() {
+        val missing = notStarted("missing")
+        val found = notStarted("found")
+        this.found = { it.terminalId == "found" }
+
+        restore(target(missing), target(found))
+
+        assertEquals(listOf("hold missing", "hold found", "forget missing", "release missing", "release found"), guardEvents)
+    }
+
+    @Test
+    fun theRecordOfTheTabThatTheIdeStartedItselfIsForgottenTooWhenItsAgentWasNotFound() {
+        val ideStarted = FakeTerminal("first", TerminalState.RUNNING).also { it.journal = journal }
+        found = { false }
+
+        val results = restore(target(ideStarted, ideStarted = true))
+
+        assertEquals(listOf(RestoreOutcome.SENT_NOT_FOUND), results.map { it.outcome })
+        assertEquals(listOf("hold first", "forget first", "release first"), guardEvents)
+    }
+
+    // The user may still retry in these outcomes, or nothing was sent: the record stays.
+    @Test
+    fun aRecordIsNotForgottenWhenNothingWasSentOrTheUserMayStillRetry() {
+        val noPrompt = notStarted("noPrompt").also { it.promptReady = false }
+        val busy = notStarted("busy").also { it.busy = true }
+        val noStart = notStarted("noStart").also { it.startsWhenSelected = false }
+        val failing = notStarted("failing").also { it.sendFails = IllegalStateException("the IDE failed") }
+        val unsupported = notStarted("unsupported")
+
+        restore(
+            target(noPrompt),
+            target(busy),
+            target(noStart),
+            target(failing),
+            target(unsupported, null, RestoreOutcome.NOT_SUPPORTED),
+        )
+
+        assertEquals(emptyList<String>(), guardEvents.filter { it.startsWith("forget") })
+    }
+
+    @Test
+    fun aRecordIsNotForgottenWhenTheAgentWasFound() {
+        val one = notStarted("one")
+
+        restore(target(one))
+
+        assertEquals(listOf("hold one", "release one"), guardEvents)
     }
 
     // ---- the end of the restore

@@ -38,10 +38,22 @@ class FocusModeActionTest : BasePlatformTestCase() {
     fun testActionIsRegisteredWithTheTitleCaseTextAndADescription() {
         assertInstanceOf(action, FocusModeAction::class.java)
         assertEquals("Focus Mode", action.templatePresentation.text)
-        assertEquals(
-            "Hide terminals where an agent works and terminals without an agent",
-            action.templatePresentation.description,
-        )
+        assertEquals("Show only agents that wait for you, or all terminals", action.templatePresentation.description)
+    }
+
+    // The tooltip of the button of the title says what the list shows now, in the wording of the onboarding message; the name stays the same.
+    fun testTheTooltipSaysWhatTheListShowsInEachState() {
+        val on = "Only agents that wait for you are shown. Turn Focus Mode off to see all terminals."
+        val off = "All terminals are shown. Turn Focus Mode on to see only agents that wait for you."
+        model.setFocusMode(true)
+        val whileOn = updated()
+        assertEquals(on, whileOn.description)
+        assertEquals("Focus Mode", whileOn.text)
+
+        model.setFocusMode(false)
+        val whileOff = updated()
+        assertEquals(off, whileOff.description)
+        assertEquals("Focus Mode", whileOff.text)
     }
 
     // The focus frame of the plugin: the platform has its own focus icons, but the IDE uses them for something else.

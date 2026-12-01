@@ -87,10 +87,10 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
         }
     }
 
-    fun testPluginVersionIsOneZeroZero() {
+    fun testPluginVersionIsOneZeroThree() {
         val plugin = PluginManagerCore.getPlugin(PluginId.getId(PLUGIN_ID))!!
 
-        assertEquals("1.0.0", plugin.version)
+        assertEquals("1.0.3", plugin.version)
     }
 
     private fun readResource(path: String): String {
@@ -186,6 +186,9 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
                 good.replace("\n\n", "\n\n\n\n"),
                 good.replace("\n\n", "\n \t\n\n"),
                 "\n\n$good",
+                " \t\n$good",
+                "  \n\t\n \n$good",
+                " \t\n$good".replace("\n", "\r\n"),
                 good.replace("\n", "\r\n").replace("\r\n\r\n", "\r\n\r\n\r\n\r\n"),
             )
 
@@ -195,6 +198,23 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
         }
         assertEquals(emptyList<String>(), frontPageImages(readmeBlocks("")))
         assertEquals(listOf("a.gif"), frontPageImages(readmeBlocks("# T\n\n![hero](a.gif)\n")))
+    }
+
+    // A first line of spaces or tabs renders as nothing, so it is no part of the first block; the indentation of the first line that has text stays.
+    fun testALeadingLineOfOnlySpacesOrTabsIsNotPartOfTheFirstBlock() {
+        assertEquals(listOf("# T", "Open."), readmeBlocks("  \n# T\n\nOpen.\n"))
+        assertEquals(listOf("# T", "Open."), readmeBlocks("\t \n \t\n# T\n\nOpen.\n"))
+        assertEquals(listOf("    # T", "Open."), readmeBlocks("  \n    # T\n\nOpen.\n"))
+        assertEquals(listOf(" # T"), readmeBlocks(" \n # T\n"))
+        assertEquals(emptyList<String>(), readmeBlocks(" \t\n  \n"))
+
+        val good = "# AI Agent Dashboard\n\n![hero](a.gif)\n\nOpen one. Open two.\n\n- One\n- Two\n\n![still](b.png)\n\n## Install\n"
+
+        fun problems(readme: String) = frontPageProblems(readmeBlocks(readme), "Open one. Open two.", listOf("One", "Two"))
+
+        assertEquals(emptyList<String>(), problems("  \n$good"))
+        assertEquals(emptyList<String>(), problems(" \t\n \n$good"))
+        assertTrue(problems("  \n $good").isNotEmpty())
     }
 
     fun testTheCheckOfTheReadmeFrontPageRejectsAnotherOpeningOrderOrPlace() {
@@ -242,12 +262,13 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
         return !path.startsWith("/") && path.split("/").none { it == ".." }
     }
 
-    // The one place where the README is split: the line endings are made one, and any run of blank lines separates blocks. The start of
-    // a block keeps its indentation (four spaces make a code block on GitHub), the end is trimmed.
+    // The one place where the README is split: the line endings are made one, leading lines of only spaces or tabs are dropped, and any run
+    // of blank lines separates blocks. The start of a block keeps its indentation (four spaces make a code block on GitHub), the end is trimmed.
     private fun readmeBlocks(readme: String): List<String> =
         readme
             .replace("\r\n", "\n")
             .replace('\r', '\n')
+            .replace(Regex("^(?:[ \\t]*\n)+"), "")
             .split(Regex("\n(?:[ \\t]*\n)+"))
             .map { it.trimEnd() }
             .filter { it.isNotBlank() }

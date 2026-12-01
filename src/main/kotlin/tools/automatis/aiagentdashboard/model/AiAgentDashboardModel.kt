@@ -651,6 +651,8 @@ class AiAgentDashboardModel(
                         }
 
                     override fun release(step: RestoreStep) = changeHold(projectId) { it.release(step.terminalId) }
+
+                    override fun forget(step: RestoreStep) = changeHold(projectId) { it.forget(step.terminalId) }
                 },
             onEnd = { results ->
                 // A restore that ends has no turn left: whatever it still held is let go, also when it was cancelled.

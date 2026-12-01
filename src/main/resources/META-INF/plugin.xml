@@ -6,18 +6,18 @@
     <p>Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.</p>
     <ul>
     <li>Terminal tabs of all projects in one panel</li>
-    <li>Focus Mode hides busy agents</li>
+    <li>Focus Mode shows only the agents that wait for you</li>
     <li>A notification when an agent asks or finishes</li>
     <li>Restore Agents after an IDE restart</li>
     <li>One click to the right terminal</li>
     </ul>
     ]]></description>
     <change-notes><![CDATA[
-    <p>First public release.</p>
+    <p>Changes since the first release.</p>
     <ul>
-    <li>Projects and terminal tabs in one panel</li>
-    <li>States, notifications, Focus Mode</li>
-    <li>Restore Agents after an IDE restart</li>
+    <li>Restore Agents no longer offers an agent for a terminal tab where none runs any more</li>
+    <li>The Focus Mode button tells what the list shows</li>
+    <li>Terminals with agents keep their order after an IDE restart</li>
     </ul>
     ]]></change-notes>
 

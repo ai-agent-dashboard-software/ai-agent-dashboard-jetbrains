@@ -280,6 +280,23 @@ class IdeTerminalSourceTabLabelTest : BasePlatformTestCase() {
         assertEquals("Local", terminal.title)
     }
 
+    fun testACommandThatEndedInTheShellIsKnownAsRanAndTheChangeIsAnnounced() {
+        options.complete(startupOptions(TerminalProcessType.SHELL))
+        integration.complete(shellIntegration())
+        val view = view()
+        tabThatShowsItsLabel(view)
+        val terminal = attachedTerminal(view)
+        sourceDispatcher.runQueued()
+        var announced = 0
+        terminal.onChanged { announced++ }
+        assertFalse("nothing ran in the shell yet", terminal.commandRan)
+
+        commandListeners.forEach { runCatching { it.commandFinished(finishedCommand()) } }
+
+        assertTrue(terminal.commandRan)
+        assertTrue("the change reaches the tracker", announced > 0)
+    }
+
     // The tab makes its label at a trigger (a title change, the end of a command) and does not make it again when the start
     // options complete. The first label of the terminal is made from the title and the inputs that are available at the attach,
     // so it can differ from the older label that the tab still shows. The tab gets the label at its next update.

@@ -26,6 +26,7 @@ class ProjectAgentsTest {
         sessionId: String? = null,
         title: String = name,
         tabPosition: Int = 0,
+        commandRan: Boolean = false,
     ) = TerminalEntry(
         id,
         title,
@@ -35,6 +36,7 @@ class ProjectAgentsTest {
         name,
         sessionId,
         tabPosition,
+        commandRan,
     )
 
     private fun notStarted(
@@ -447,6 +449,120 @@ class ProjectAgentsTest {
 
         assertEquals(listOf("t2"), agents.steps.map { it.terminalId })
         assertEquals(listOf(record("two", 0, "codex", null), record("Local", 0, "codex", null)), agents.records)
+    }
+
+    @Test
+    fun theTabThatTheIdeStartedItselfLosesItsRecordWhenACommandRanThereAndTheShellIsIdleAgain() {
+        val agents = afterRestart(record(), record("two", 0, "codex", null))
+        agents.update(listOf(notStarted("t1"), notStarted("t2", "two")))
+        agents.tabsListed("t1")
+        agents.update(listOf(running("t1"), notStarted("t2", "two")))
+        assertEquals("while nothing ran there the record is still on offer", listOf("t1", "t2"), agents.steps.map { it.terminalId })
+
+        // The user ran a command in that tab and it ended: the idle shell is no longer the tab that the record is for.
+        agents.update(listOf(running("t1", commandRan = true), notStarted("t2", "two")))
+
+        assertEquals(listOf("t2"), agents.steps.map { it.terminalId })
+        assertEquals(listOf(record("two", 0, "codex", null)), agents.records)
+        assertFalse(agents.isBound("t1"))
+    }
+
+    @Test
+    fun aCommandThatRanInTheTabThatTheIdeStartedBeforeTheListingDoesNotBindTheRecordToIt() {
+        val agents = afterRestart(record())
+        agents.update(listOf(running("t1", commandRan = true)))
+
+        agents.tabsListed("t1")
+
+        assertEquals(emptyList<AgentRecord>(), agents.records)
+        assertEquals(emptyList<RestoreStep>(), agents.steps)
+    }
+
+    @Test
+    fun aCommandThatRanInTheTabWhileTheRestoreHoldsItsRecordDoesNotDropItBeforeTheTurnIsOver() {
+        val agents = afterRestart(record())
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed("t1")
+        agents.update(listOf(running("t1")))
+        agents.hold("t1")
+
+        // The line that the restore sent ran and ended: the turn waits for the agent still.
+        agents.update(listOf(running("t1", commandRan = true)))
+
+        assertEquals(listOf(record()), agents.records)
+        assertTrue(agents.isBound("t1"))
+    }
+
+    // ---- a restore that found no agent
+
+    @Test
+    fun aRecordThatTheRestoreForgetsIsDroppedAlsoOnTheTabThatTheIdeStartedItself() {
+        val agents = afterRestart(record(), record("two", 0, "codex", null))
+        agents.update(listOf(notStarted("t1"), notStarted("t2", "two")))
+        agents.tabsListed("t1")
+        agents.update(listOf(running("t1"), notStarted("t2", "two")))
+        agents.hold("t1")
+        // The resume line ran, the agent did not come back, and the tab is an idle shell of the IDE again.
+        agents.update(listOf(running("t1"), notStarted("t2", "two")))
+
+        val changed = agents.forget("t1")
+
+        assertTrue(changed)
+        assertEquals(listOf(record("two", 0, "codex", null)), agents.records)
+        assertEquals(listOf("t2"), agents.steps.map { it.terminalId })
+        assertFalse(agents.isBound("t1"))
+        assertEquals("a restart does not offer it again", emptyList<AgentRecord>(), afterRestart(*agents.records.toTypedArray()).steps)
+    }
+
+    @Test
+    fun aRecordThatTheRestoreForgetsIsDroppedOnATabThatTheRestoreStarted() {
+        val agents = afterRestart(record())
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed(null)
+        agents.hold("t1")
+        agents.update(listOf(running("t1")))
+
+        agents.forget("t1")
+
+        assertEquals(emptyList<AgentRecord>(), agents.records)
+        assertEquals(emptyList<RestoreStep>(), agents.steps)
+    }
+
+    @Test
+    fun aRecordThatTheRestoreForgetsIsNotOfferedAgainWhenTheTabIsStillANotStartedOne() {
+        val agents = afterRestart(record())
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed(null)
+
+        agents.forget("t1")
+
+        assertEquals(emptyList<AgentRecord>(), agents.records)
+        assertEquals(emptyList<RestoreStep>(), agents.steps)
+    }
+
+    @Test
+    fun forgettingATerminalThatHasNoBoundRecordChangesNothing() {
+        val agents = afterRestart(record("two", 0, "codex", null))
+        agents.update(listOf(notStarted("t1", "two")))
+        agents.tabsListed(null)
+
+        assertFalse(agents.forget("unknown"))
+        assertEquals(listOf(record("two", 0, "codex", null)), agents.records)
+    }
+
+    @Test
+    fun forgettingARecordKeepsTheRecordOfTheAgentThatRunsInTheSameTerminalNow() {
+        val agents = afterRestart(record())
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed("t1")
+        agents.update(listOf(running("t1")))
+        agents.hold("t1")
+        // The agent was found after the wait ended, as the tracker is slow: its own record exists, and forgetting must not remove it.
+        agents.update(listOf(running("t1", harness = claude, sessionId = second)))
+
+        agents.forget("t1")
+
+        assertEquals(listOf(record(sessionId = second)), agents.records)
     }
 
     // The tab that the IDE started is A. The user selected and started B before the plugin attached: A keeps the exception and B does not.

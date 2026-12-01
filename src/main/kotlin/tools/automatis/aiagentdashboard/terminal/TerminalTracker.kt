@@ -536,6 +536,7 @@ class TerminalTracker(
                     // of the session file is dropped with the process.
                     it.session.sessionId.takeIf { harness?.id == AgentTitle.CLAUDE_CODE },
                     it.handle.tabPosition,
+                    it.handle.commandRan,
                 )
             }
         if (entries == published) return

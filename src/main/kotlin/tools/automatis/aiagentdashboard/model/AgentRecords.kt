@@ -42,11 +42,13 @@ internal data class AgentRecord(
  * terminal. A later snapshot never matches by name or by number again: a tab that closes moves the numbers of the tabs of its name, and a
  * record must not follow the number to another tab. A record that has no tab at the listing is dropped. A bound record is dropped when its
  * terminal goes (the tab was closed), when the tab was started by the user (not the one that the IDE started itself, and not one that the restore
- * started, see [hold]), and when a harness runs in it (the record of that agent takes its place). The name and the number are made again
+ * started, see [hold]), and when a harness runs in it (the record of that agent takes its place). The tab that the IDE started itself keeps its
+ * record only until something is run in it: an agent, or a command that ended (see [TerminalEntry.commandRan]); an idle shell after that is
+ * the tab of the user. A restore that sent the line and found no agent drops the record, see [forget]. The name and the number are made again
  * from the terminal only when the record is written for the next start.
  *
  * **What it offers.** After the listing, the bound records of the terminals that are not started, and of the terminal that the IDE started itself
- * while nothing runs in it, as [steps], see [planRestore], in the order of the IDE.
+ * while nothing runs in it and no command ran there, as [steps], see [planRestore], in the order of the IDE.
  *
  * **When it is frozen.** [freeze] stops every change: the processes end because the project or the IDE closes, and that must not remove
  * the records of the agents that ran. Nothing is offered from then on.
@@ -86,7 +88,7 @@ internal class ProjectAgents(
     /**
      * The tabs of the Terminal tool window are listed: the pending records are matched with their tabs, once, and bound. [startedByIde] is the
      * id of the terminal that the IDE started itself when it restored the tabs, the first tab, which it selects and starts without the user,
-     * or null. Its record stays while no agent runs in it. Returns whether something changed.
+     * or null. Its record stays while no agent runs in it and no command ran there. Returns whether something changed.
      */
     fun tabsListed(startedByIde: String?): Boolean {
         if (frozen || listed) return false
@@ -121,6 +123,18 @@ internal class ProjectAgents(
         return settle(tabs())
     }
 
+    /**
+     * The restore sent the line of this terminal and its agent did not come back: the bound record is dropped, and so is its hold, also when
+     * the terminal is the tab that the IDE started itself, so that it is not offered again and not stored for the next start. The record of
+     * an agent that runs in the terminal is not touched. Returns whether something changed.
+     */
+    fun forget(terminalId: String): Boolean {
+        if (frozen || (terminalId !in bound && terminalId !in held)) return false
+        bound = bound - terminalId
+        held = held - terminalId
+        return settle(tabs())
+    }
+
     /** Whether the record of the terminal is bound to it still: it is on offer, or the restore holds it. */
     fun isBound(terminalId: String): Boolean = terminalId in bound
 
@@ -132,11 +146,11 @@ internal class ProjectAgents(
         return changed
     }
 
-    // A terminal that can be restored: its tab is not started, or it is the tab that the IDE started and nothing runs in it. Not one that
-    // runs an agent, which has its own record.
+    // A terminal that can be restored: its tab is not started, or it is the tab that the IDE started and nothing has run in it yet: no agent
+    // runs there and no command ran and ended. Not one that runs an agent, which has its own record.
     private fun isWaiting(terminal: TerminalEntry): Boolean =
         terminal.state == TerminalState.NOT_STARTED ||
-            (terminal.id == startedByIde && terminal.state == TerminalState.RUNNING && terminal.harness == null)
+            (terminal.id == startedByIde && terminal.state == TerminalState.RUNNING && terminal.harness == null && !terminal.commandRan)
 
     // The tabs of the Terminal tool window with their places, in the order of the tabs. The order of [latest] is the order in which the
     // terminals were found, which is another order, and a terminal that was found in the editor area and moved to the tool window stands

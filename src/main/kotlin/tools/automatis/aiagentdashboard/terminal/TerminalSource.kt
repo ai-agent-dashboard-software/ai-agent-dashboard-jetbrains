@@ -83,6 +83,13 @@ interface TerminalHandle {
     val state: TerminalState
 
     /**
+     * Whether a command ran in the shell of the terminal and ended, as the shell integration of the IDE reports it. It is set once and not
+     * cleared while the terminal lives; false for a terminal without a shell integration, for which nothing is known. A change is reported
+     * to [onChanged].
+     */
+    val commandRan: Boolean
+
+    /**
      * The title that the program in the terminal set, apart from the title that the user gave the tab; empty when the program
      * set none, and for a terminal without a view. The text is controlled by the program: it is read each time and never kept,
      * and a reader looks at its first characters only.

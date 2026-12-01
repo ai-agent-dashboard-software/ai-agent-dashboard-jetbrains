@@ -169,6 +169,42 @@ class AiAgentDashboardRestoreFlowTest : BasePlatformTestCase() {
         waitFor("the record to be let go") { expansion.agentRecords(projectId).isEmpty() }
     }
 
+    // The tab that the IDE started itself keeps its record while it is an idle shell, so a resume that found nothing must drop it: the
+    // shell is idle again after the failed command, and the record would be offered at every start.
+    fun testARecordWhoseResumeFoundNoAgentIsDroppedAlsoOnTheTabThatTheIdeStartedItself() {
+        remember(AgentRecord("Local", 0, "claude-code", first), AgentRecord("build", 0, "codex", null))
+        val local = tab("Local", claude).also { it.start("Local") }
+        val build = tab("build", codex)
+        restartedWith(local, build)
+        source.listTabs(local)
+        assertEquals(listOf("claude --resume $first", "codex resume --last"), offeredCommands())
+        detectionFindsAgents = false
+        TerminalServiceParts.timings = TerminalServiceParts.timings.copy(harnessFound = 300.milliseconds)
+
+        model.restoreAgents(projectId)
+        waitFor("the report of the restore") { reports.isNotEmpty() }
+
+        assertEquals(listOf(RestoreOutcome.SENT_NOT_FOUND, RestoreOutcome.SENT_NOT_FOUND), reports.single().results.map { it.outcome })
+        waitFor("the records to be dropped") { expansion.agentRecords(projectId).isEmpty() }
+        assertEquals("nothing is offered again", emptyMap<String, Any>(), model.restorable.value)
+        assertEquals("the stored records are empty", emptyList<AgentRecord>(), expansion.agentRecords(projectId))
+    }
+
+    // A command that ran in the tab that the IDE started, and the shell is idle again: the record is no longer for that tab.
+    fun testTheTabThatTheIdeStartedItselfLosesItsRecordWhenACommandRanThere() {
+        remember(AgentRecord("Local", 0, "claude-code", first), AgentRecord("build", 0, "codex", null))
+        val local = tab("Local", claude).also { it.start("Local") }
+        val build = tab("build", codex)
+        restartedWith(local, build)
+        source.listTabs(local)
+        assertEquals(listOf("claude --resume $first", "codex resume --last"), offeredCommands())
+
+        local.commandRan = true
+
+        waitFor("the record of the tab to leave the offer") { offeredCommands() == listOf("codex resume --last") }
+        assertEquals(listOf(AgentRecord("build", 0, "codex", null)), expansion.agentRecords(projectId))
+    }
+
     fun testAShellThatReportsNoPromptIsLeftAloneAndTheResultHasTheCommandForTheUser() {
         remember(AgentRecord("Local", 0, "claude-code", first))
         val local = tab("Local", claude).also { it.promptReady = false }

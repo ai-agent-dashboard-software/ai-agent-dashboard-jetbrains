@@ -416,6 +416,11 @@ internal class IdeTerminalSource(
         @Volatile override var state = TerminalState.NOT_STARTED
             private set
 
+        // Set by the end of a command that the shell integration reports, and never cleared: the restore of the agents must know that the
+        // idle shell of a tab is no longer the one that the IDE started.
+        @Volatile override var commandRan = false
+            private set
+
         // The title is read from the view each time: the terminal plugin keeps it, and the plugin keeps no copy of text that a
         // program controls.
         override val applicationTitle: String get() = view?.title?.applicationTitle.orEmpty()
@@ -514,7 +519,10 @@ internal class IdeTerminalSource(
                         integration.addCommandExecutionListener(
                             commands,
                             object : TerminalCommandExecutionListener {
-                                override fun commandFinished(event: TerminalCommandFinishedEvent) = updateTitle()
+                                override fun commandFinished(event: TerminalCommandFinishedEvent) {
+                                    update { commandRan = true }
+                                    updateTitle()
+                                }
                             },
                         )
                         if (!Disposer.tryRegister(terminalDisposable, commands)) Disposer.dispose(commands)
