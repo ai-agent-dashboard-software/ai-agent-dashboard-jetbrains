@@ -22,12 +22,16 @@ internal enum class TitleSignal {
  * - Codex starts the title with a braille spinner while it works, and with `[ ! ] Action Required` or `[ . ] Action Required`
  *   when it asks, the two alternating;
  * - Grok starts the title with a braille spinner while it works, and with the spinner followed by ` - Waiting for answers:`
- *   when it asks a question, the spinner still turning.
+ *   when it asks a question, the spinner still turning;
+ * - Antigravity CLI writes the title that the title script of the plugin prints, see [AgyTitles]: its own title tells nothing. A title
+ *   of any other text, and the title of the start, give no signal, so that an Antigravity CLI that the plugin did not start with the
+ *   script looks as it did before.
  */
 internal object AgentTitle {
     const val CLAUDE_CODE = "claude-code"
     private const val CODEX = "codex"
     private const val GROK = "grok"
+    private const val ANTIGRAVITY = "antigravity-cli"
 
     private const val CLAUDE_WORKING_MARKS = "\u25D0\u25D1"
     private val BRAILLE = '\u2800'..'\u28FF'
@@ -44,9 +48,18 @@ internal object AgentTitle {
             CLAUDE_CODE -> if (first in CLAUDE_WORKING_MARKS) TitleSignal.WORKING else TitleSignal.OTHER
             CODEX -> if (CODEX_ASKS.any(title::startsWith)) TitleSignal.ASKS else spinner(first)
             GROK -> if (first in BRAILLE && title.startsWith(GROK_ASKS, 1)) TitleSignal.ASKS else spinner(first)
+            ANTIGRAVITY -> antigravity(title)
             else -> null
         }
     }
+
+    private fun antigravity(title: String): TitleSignal? =
+        when {
+            title.startsWith(AgyTitles.WORKING) -> TitleSignal.WORKING
+            title.startsWith(AgyTitles.ASKS) -> TitleSignal.ASKS
+            title.startsWith(AgyTitles.IDLE) -> TitleSignal.OTHER
+            else -> null
+        }
 
     /**
      * Two numbers that tell whether the program rewrote its title, in one: the length of [title] and its hash, packed in a [Long]. Any

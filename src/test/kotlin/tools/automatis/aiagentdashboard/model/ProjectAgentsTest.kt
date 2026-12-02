@@ -14,7 +14,6 @@ import tools.automatis.aiagentdashboard.harness.Harness
 class ProjectAgentsTest {
     private val claude = Harness("claude-code", "Claude Code")
     private val codex = Harness("codex", "Codex")
-    private val amp = Harness("amp", "Amp")
     private val first = "11111111-1111-1111-1111-111111111111"
     private val second = "22222222-2222-2222-2222-222222222222"
     private val third = "33333333-3333-3333-3333-333333333333"
@@ -27,6 +26,7 @@ class ProjectAgentsTest {
         title: String = name,
         tabPosition: Int = 0,
         commandRan: Boolean = false,
+        conversationStarted: Boolean = true,
     ) = TerminalEntry(
         id,
         title,
@@ -37,6 +37,7 @@ class ProjectAgentsTest {
         sessionId,
         tabPosition,
         commandRan,
+        conversationStarted,
     )
 
     private fun notStarted(
@@ -65,6 +66,62 @@ class ProjectAgentsTest {
 
         assertTrue(changed)
         assertEquals(listOf(record()), agents.records)
+    }
+
+    @Test
+    fun aClaudeCodeSessionThatHadNoTurnHasNoRecordBecauseThereIsNothingToResume() {
+        val agents = ProjectAgents(emptyList())
+
+        val changed = agents.update(listOf(running("t1", harness = claude, sessionId = first, conversationStarted = false)))
+
+        assertFalse(changed)
+        assertEquals(emptyList<AgentRecord>(), agents.records)
+    }
+
+    @Test
+    fun theRecordComesWhenTheSessionHasItsFirstTurnAndGoesWhenTheSessionIsReplacedByOneWithoutTurn() {
+        val agents = ProjectAgents(emptyList())
+        agents.update(listOf(running("t1", harness = claude, sessionId = first, conversationStarted = false)))
+
+        agents.update(listOf(running("t1", harness = claude, sessionId = first)))
+        assertEquals(listOf(record()), agents.records)
+
+        agents.update(listOf(running("t1", harness = claude, sessionId = second, conversationStarted = false)))
+        assertEquals("a cleared session has nothing to resume", emptyList<AgentRecord>(), agents.records)
+    }
+
+    @Test
+    fun aClaudeCodeWithoutAnIdKeepsItsRecordAsBefore() {
+        val agents = ProjectAgents(emptyList())
+
+        agents.update(listOf(running("t1", harness = claude, sessionId = null, conversationStarted = false)))
+
+        assertEquals(listOf(record(sessionId = null)), agents.records)
+    }
+
+    @Test
+    fun anAgentThatTheRestoreResumedKeepsItsRecordBeforeItsFirstTurn() {
+        val agents = afterRestart(record())
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed(null)
+        agents.hold("t1")
+        agents.update(listOf(running("t1")))
+
+        // The id that was stored is a session that had a conversation: the agent that resumed it has one, whatever it did since.
+        agents.update(listOf(running("t1", harness = claude, sessionId = first, conversationStarted = false)))
+
+        assertEquals(listOf(record()), agents.records)
+    }
+
+    @Test
+    fun aStoredIdDoesNotGiveAConversationToAnotherSession() {
+        val agents = afterRestart(record())
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed(null)
+
+        agents.update(listOf(running("t1", harness = claude, sessionId = second, conversationStarted = false)))
+
+        assertEquals(emptyList<AgentRecord>(), agents.records)
     }
 
     @Test
@@ -825,25 +882,15 @@ class ProjectAgentsTest {
         assertEquals((0 until 100).map { "n$it" }, agents.records.map { it.name })
     }
 
-    // ---- the harnesses that are not restored
+    // ---- the harnesses that the plugin no longer knows
 
     @Test
-    fun aTabWithARecordOfAmpIsOfferedAsOneThatIsNotRestored() {
+    fun aTabWithARecordOfAmpIsNotOfferedBecauseAmpIsNoLongerAHarness() {
         val agents = afterRestart(record(harness = "amp", sessionId = null))
         agents.update(listOf(notStarted("t1")))
 
         agents.tabsListed(null)
 
-        assertEquals(listOf(RestoreOutcome.NOT_SUPPORTED), agents.steps.map { it.skip })
-        assertEquals(listOf(null), agents.steps.map { it.commandLine })
-    }
-
-    @Test
-    fun anAmpThatRunsIsRememberedToo() {
-        val agents = ProjectAgents(emptyList())
-
-        agents.update(listOf(running("t1", harness = amp)))
-
-        assertEquals(listOf(record(harness = "amp", sessionId = null)), agents.records)
+        assertEquals(emptyList<RestoreOutcome?>(), agents.steps.map { it.skip })
     }
 }

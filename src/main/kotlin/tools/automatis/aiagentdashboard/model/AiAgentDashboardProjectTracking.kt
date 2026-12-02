@@ -4,6 +4,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.startup.ProjectActivity
+import tools.automatis.aiagentdashboard.hooks.HookOfferService
 import tools.automatis.aiagentdashboard.notification.RestoreAgentsNotifications
 import tools.automatis.aiagentdashboard.notification.WaitingTerminalNotifications
 
@@ -19,6 +20,7 @@ class AiAgentDashboardProjectActivity : ProjectActivity {
         // The notifications follow the model from the first project on, whether a tool window is shown or not.
         service<WaitingTerminalNotifications>()
         service<RestoreAgentsNotifications>()
+        service<HookOfferService>()
     }
 }
 

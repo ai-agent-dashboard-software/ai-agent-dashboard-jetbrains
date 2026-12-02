@@ -19,14 +19,13 @@ class RestoreCommandsTest {
     ) = MatchedAgent(id, name, AgentRecord("Local", 0, harness, sessionId), ideStarted = false)
 
     @Test
-    fun theTableHasTheCommandOfEachHarnessThatContinuesTheLatestSessionAndNoneForAmp() {
+    fun theTableHasTheCommandOfEachHarnessThatContinuesTheLatestSession() {
         assertEquals("claude --continue", RestoreCommands.continueLatest("claude-code"))
         assertEquals("codex resume --last", RestoreCommands.continueLatest("codex"))
         assertEquals("gemini --resume", RestoreCommands.continueLatest("gemini-cli"))
         assertEquals("agy --continue", RestoreCommands.continueLatest("antigravity-cli"))
         assertEquals("kimi --continue", RestoreCommands.continueLatest("kimi-code"))
         assertEquals("grok -c", RestoreCommands.continueLatest("grok"))
-        assertNull(RestoreCommands.continueLatest("amp"))
         assertNull(RestoreCommands.continueLatest("unknown"))
     }
 
@@ -37,7 +36,6 @@ class RestoreCommandsTest {
         assertNull(RestoreCommands.resume("claude-code", "abcdef01-2345-6789-abcd-ef0123456789".uppercase()))
         assertNull(RestoreCommands.resume("claude-code", "$first; rm -rf ~"))
         assertNull(RestoreCommands.resume("codex", first))
-        assertNull(RestoreCommands.resume("amp", first))
     }
 
     @Test
@@ -89,11 +87,10 @@ class RestoreCommandsTest {
     }
 
     @Test
-    fun ampIsNeverRestored() {
-        val steps = planRestore(listOf(matched("amp")))
-
-        assertEquals(listOf(RestoreOutcome.NOT_SUPPORTED), steps.map { it.skip })
-        assertNull(steps.single().commandLine)
+    fun ampIsNoLongerAHarnessSoARecordOfItHasNoStep() {
+        assertTrue(planRestore(listOf(matched("amp"))).isEmpty())
+        assertNull(RestoreCommands.continueLatest("amp"))
+        assertNull(RestoreCommands.resume("amp", first))
     }
 
     @Test
@@ -114,7 +111,7 @@ class RestoreCommandsTest {
                 "kimi --continue",
                 "grok -c",
             )
-        val harnesses = listOf("claude-code", "codex", "gemini-cli", "antigravity-cli", "kimi-code", "grok", "amp", hostile)
+        val harnesses = listOf("claude-code", "codex", "gemini-cli", "antigravity-cli", "kimi-code", "grok", hostile)
         for (harness in harnesses) {
             for (sessionId in listOf(null, hostile, "$first\n$hostile", first)) {
                 val record = AgentRecord(hostile, 0, harness, sessionId)

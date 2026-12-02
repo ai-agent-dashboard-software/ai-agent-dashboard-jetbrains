@@ -3,15 +3,18 @@ package tools.automatis.aiagentdashboard.terminal
 import tools.automatis.aiagentdashboard.agent.AgentObservation
 import tools.automatis.aiagentdashboard.agent.AgentStateMachine
 import tools.automatis.aiagentdashboard.agent.AgentTitle
+import tools.automatis.aiagentdashboard.agent.AgyTitles
 import tools.automatis.aiagentdashboard.agent.ReadMarkers
 import tools.automatis.aiagentdashboard.agent.ReadResult
 import tools.automatis.aiagentdashboard.agent.SessionMemory
 import tools.automatis.aiagentdashboard.agent.SessionStatus
 import tools.automatis.aiagentdashboard.agent.TitleSignal
+import tools.automatis.aiagentdashboard.agy.AgyQuestionSignals
 import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.harness.HarnessMatch
 import tools.automatis.aiagentdashboard.harness.HarnessReading
 import tools.automatis.aiagentdashboard.harness.ProcessId
+import tools.automatis.aiagentdashboard.kimi.KimiSignals
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
@@ -102,17 +105,33 @@ import java.util.UUID
  * The session id of Claude Code is the one that the newest usable read of the session file of its process gave, see [SessionMemory]. It is
  * published with the terminal, and it is the only thing of the file that the tracker keeps besides the status.
  *
+ * The state of Kimi Code does not come from its title but from its hooks, see [KimiSignals]: the hook script of the plugin writes the events of
+ * its turn into a file that the IDE named for the shell, and [kimi] reads them. The signal is that of the Kimi Code process that the terminal
+ * runs, so the end of a process that was killed in the middle of a turn leaves nothing behind. [pollKimi] runs the reading while some terminal
+ * runs Kimi Code, and a change that it finds is a change of the terminal as a change of the title is: observed at once and published after the flush.
+ * A Kimi Code without a hook has no signal and is idle, as before.
+ *
+ * Antigravity keeps its state in the title, see [AgentTitle], and its hook adds one thing the title does not say: that the agent asks the user
+ * a question with its question tool, while the title still says Working. [agy] tells it, by the Antigravity process that the terminal runs, and
+ * a question that is open turns the Working of the title into Asks. It changes nothing else: Asks of the title stays, a title that says the agent
+ * rests ends the question, and an Antigravity without the hook is shown by its title alone. [pollAgy] runs the reading of the hook files like
+ * [pollKimi].
+ *
  * @param sessionStatus the outcome of a read of the session file of each of the Claude Code processes, in their order: the status and
  * the session id, or no status when the file is not usable or no read gave a result in time, with the marker that orders it. It reads files, so the
  * tracker calls it outside the lock, and it suspends the caller and does not block a thread while it waits
  */
-class TerminalTracker(
+class TerminalTracker internal constructor(
     private val source: TerminalSource,
     private val publish: (List<TerminalEntry>) -> Unit,
     private val schedule: (task: suspend () -> Unit) -> AutoCloseable,
     private val poll: (task: suspend () -> Unit) -> AutoCloseable,
     private val harnessesOf: (shellPids: List<Long>) -> Map<Long, HarnessReading>,
     private val sessionStatus: suspend (List<ProcessId>) -> List<ReadResult>,
+    private val kimi: KimiSignals = KimiSignals.None,
+    private val pollKimi: (task: suspend () -> Unit) -> AutoCloseable = { AutoCloseable {} },
+    private val agy: AgyQuestionSignals = AgyQuestionSignals.None,
+    private val pollAgy: (task: suspend () -> Unit) -> AutoCloseable = { AutoCloseable {} },
 ) {
     private class Tracked(
         val id: String,
@@ -193,6 +212,7 @@ class TerminalTracker(
             endSeen = false
             pendingEnd = null
             session.forget()
+            session.markTurn()
         }
     }
 
@@ -219,6 +239,8 @@ class TerminalTracker(
     private var flush: AutoCloseable? = null
     private var endGeneration = 0L
     private var detection: AutoCloseable? = null
+    private val kimiPoll = HookPoll(KIMI_CODE, kimi::refresh, pollKimi)
+    private val agyPoll = HookPoll(ANTIGRAVITY, agy::refresh, pollAgy)
     private var focused: String? = null
     private var published: List<TerminalEntry>? = null
     private var started = false
@@ -270,6 +292,8 @@ class TerminalTracker(
             appearance?.close()
             flush?.close()
             detection?.close()
+            kimiPoll.close()
+            agyPoll.close()
             tracked.forEach { it.registrations.forEach(AutoCloseable::close) }
             tracked.clear()
         }
@@ -342,7 +366,47 @@ class TerminalTracker(
             detection?.close()
             detection = null
         }
+        kimiPoll.update()
+        agyPoll.update()
         publishIfChanged()
+    }
+
+    /**
+     * The reading of the hook files of one harness, which runs while some terminal runs that harness. It reads outside the lock, and a change of
+     * what the hooks say is the change of each terminal that runs the harness.
+     */
+    private inner class HookPoll(
+        private val harnessId: String,
+        private val refreshFiles: () -> Long,
+        private val start: (task: suspend () -> Unit) -> AutoCloseable,
+    ) {
+        private var polling: AutoCloseable? = null
+        private var version = 0L
+
+        // Called under the lock.
+        fun update() {
+            val runs = tracked.any { harnessOf(it)?.id == harnessId }
+            if (runs && polling == null) {
+                polling = start(::read)
+            } else if (!runs) {
+                close()
+            }
+        }
+
+        // Called under the lock.
+        fun close() {
+            polling?.close()
+            polling = null
+        }
+
+        private suspend fun read() {
+            val now = refreshFiles()
+            synchronized(lock) {
+                if (disposed || now == version) return
+                version = now
+                tracked.filter { harnessOf(it)?.id == harnessId }.forEach(::changed)
+            }
+        }
     }
 
     /** One detection pass. It runs on the detection job, never under the lock while it reads the processes. */
@@ -431,8 +495,21 @@ class TerminalTracker(
     // ended, whether the terminal has the keyboard focus, which is whether the user was looking when it ended. The events of the title,
     // the loss of the focus and the looks all observe, so the end is noted by whichever comes first, in the order that things happened.
     private fun observe(terminal: Tracked): TitleSignal? {
+        val harness = harnessOf(terminal)
         val signal =
-            harnessOf(terminal)?.takeUnless { terminal.awaitsTitle }?.let { AgentTitle.classify(it.id, terminal.handle.applicationTitle) }
+            if (harness?.id == KIMI_CODE) {
+                // The hooks of the process are no title: a harness that replaced another has no old title to wait for.
+                terminal.harness?.process?.let { kimi.signalOf(it.pid) }
+            } else {
+                val title =
+                    harness?.takeUnless { terminal.awaitsTitle }?.let {
+                        AgentTitle.classify(
+                            it.id,
+                            terminal.handle.applicationTitle,
+                        )
+                    }
+                if (harness?.id == ANTIGRAVITY) withQuestion(terminal, title) else title
+            }
         if (signal == TitleSignal.WORKING) {
             terminal.newTurn()
         } else if (signal != null && terminal.signal == TitleSignal.WORKING && terminal.id == focused) {
@@ -440,6 +517,21 @@ class TerminalTracker(
         }
         terminal.signal = signal
         return signal
+    }
+
+    // The title of Antigravity says Working while the agent waits for the answer to a question of its question tool. An open question of the
+    // process of the terminal makes that Asks. The title says what else there is to say: a title that shows the agent at rest ends the question
+    // (the turn was stopped, and the hook did not report the end of the tool), and a title that says nothing yet leaves it open.
+    private fun withQuestion(
+        terminal: Tracked,
+        title: TitleSignal?,
+    ): TitleSignal? {
+        val pid = terminal.harness?.process?.pid ?: return title
+        return when {
+            title == TitleSignal.WORKING && agy.isAsking(pid) -> TitleSignal.ASKS
+            title == TitleSignal.OTHER -> title.also { agy.clear(pid) }
+            else -> title
+        }
     }
 
     // Feeds the state machine with what the look found for the terminal, and whether the user looked at it. [settledFloor] is the
@@ -527,7 +619,7 @@ class TerminalTracker(
                 val harness = harnessOf(it)
                 TerminalEntry(
                     it.id,
-                    it.handle.title,
+                    titleOf(it, harness),
                     it.handle.state,
                     harness,
                     if (harness == null) AgentState.NONE else it.agent.state,
@@ -537,11 +629,28 @@ class TerminalTracker(
                     it.session.sessionId.takeIf { harness?.id == AgentTitle.CLAUDE_CODE },
                     it.handle.tabPosition,
                     it.handle.commandRan,
+                    harness?.id == AgentTitle.CLAUDE_CODE && it.session.hasConversation,
                 )
             }
         if (entries == published) return
         published = entries
         publish(entries)
+    }
+
+    // The title of Antigravity says Working while its question tool waits for the answer, and the row must say what the state of the row
+    // says. An open question made the signal Asks, so the row shows the Asks title of Antigravity. Only that one title is replaced.
+    private fun titleOf(
+        terminal: Tracked,
+        harness: Harness?,
+    ): String {
+        val title = terminal.handle.title
+        return if (harness?.id == ANTIGRAVITY && terminal.signal == TitleSignal.ASKS &&
+            title == AgyTitles.WORKING
+        ) {
+            AgyTitles.ASKS
+        } else {
+            title
+        }
     }
 
     /** The harness is published only while the terminal runs the shell that it was read under. */
@@ -551,5 +660,10 @@ class TerminalTracker(
             terminal.handle.state == TerminalState.RUNNING && pid != null &&
                 pid == terminal.harnessShellPid
         }
+    }
+
+    private companion object {
+        const val KIMI_CODE = "kimi-code"
+        const val ANTIGRAVITY = "antigravity-cli"
     }
 }

@@ -8,6 +8,9 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -20,12 +23,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import tools.automatis.aiagentdashboard.agent.BoundedSessionReader
 import tools.automatis.aiagentdashboard.agent.ClaudeSessionFile
+import tools.automatis.aiagentdashboard.agy.AgyHookState
+import tools.automatis.aiagentdashboard.agy.AgyQuestionSignals
 import tools.automatis.aiagentdashboard.harness.HarnessDetector
 import tools.automatis.aiagentdashboard.harness.HarnessReading
 import tools.automatis.aiagentdashboard.harness.ProcessTreeReader
+import tools.automatis.aiagentdashboard.kimi.KimiHookState
+import tools.automatis.aiagentdashboard.kimi.KimiSignals
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.RestoreResult
 import tools.automatis.aiagentdashboard.model.RestoreStep
+import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import java.awt.Component
 import java.nio.file.Path
 import kotlin.time.Duration
@@ -56,6 +64,18 @@ internal object TerminalServiceParts {
 
     /** The time between two readings of the processes under the shells: a harness that starts or exits shows within it. */
     var detectionPeriod: Duration = 3.seconds
+
+    /** What the hooks of Kimi Code say: the state files of the IDE. */
+    var kimiSignals: () -> KimiSignals = { service<KimiHookState>().files }
+
+    /** The time between two readings of the state files of Kimi Code, while a terminal runs it. */
+    var kimiPeriod: Duration = 400.milliseconds
+
+    /** What the hook of Antigravity says: the state files of the IDE. */
+    var agySignals: () -> AgyQuestionSignals = { service<AgyHookState>().files }
+
+    /** The time between two readings of the state files of Antigravity, while a terminal runs it. */
+    var agyPeriod: Duration = 400.milliseconds
 }
 
 /**
@@ -72,18 +92,24 @@ internal object TerminalServiceParts {
  * nor a flush, and holds none of the threads that the IDE shares or that another project reads on. The flush that follows a title change runs on the background
  * dispatcher, and waits for such a file without blocking it.
  *
+ * The state of Kimi Code comes from its hooks, which the plugin adds to its settings on the user's request, see [KimiHookState]: while some terminal
+ * of the project runs Kimi Code, a job reads the state files of the IDE every [TerminalServiceParts.kimiPeriod]. The hook of Antigravity tells
+ * that it asks a question, which its title does not say, see [AgyHookState]: a job reads its state files every [TerminalServiceParts.agyPeriod]
+ * while some terminal runs Antigravity.
+ *
  * The service also runs the restore of the agents of the project after an IDE restart, see [restore], and tells the model when the tabs of
  * the Terminal tool window are listed. The restore is a job of the scope of the service, so the platform cancels it when the project
  * closes or the plugin is unloaded, and [dispose] cancels it as well.
  */
 @Service(Service.Level.PROJECT)
 class AiAgentDashboardTerminalService(
-    project: Project,
+    private val project: Project,
     private val scope: CoroutineScope,
 ) : Disposable {
     private val projectId = AiAgentDashboardModel.idOf(project)
     private var focusFollowing: Job? = null
     private var tabsListening: AutoCloseable? = null
+    private var focusFrame: TerminalFocusFrame? = null
     private val sessionReader =
         BoundedSessionReader(ClaudeSessionFile(Path.of(System.getProperty("user.home"), ".claude", "sessions"))::read)
     private val source = TerminalServiceParts.source(project, scope, this)
@@ -113,6 +139,28 @@ class AiAgentDashboardTerminalService(
             },
             harnessesOf = { pids -> TerminalServiceParts.harnessesOf(pids) },
             sessionStatus = sessionReader::statusOf,
+            kimi = TerminalServiceParts.kimiSignals(),
+            pollKimi = { task ->
+                val job =
+                    scope.launch(Dispatchers.IO) {
+                        while (isActive) {
+                            task()
+                            delay(TerminalServiceParts.kimiPeriod)
+                        }
+                    }
+                AutoCloseable { job.cancel() }
+            },
+            agy = TerminalServiceParts.agySignals(),
+            pollAgy = { task ->
+                val job =
+                    scope.launch(Dispatchers.IO) {
+                        while (isActive) {
+                            task()
+                            delay(TerminalServiceParts.agyPeriod)
+                        }
+                    }
+                AutoCloseable { job.cancel() }
+            },
         )
 
     /**
@@ -121,6 +169,7 @@ class AiAgentDashboardTerminalService(
      */
     fun start() {
         tracker.start()
+        startFocusFrame()
         // The tabs that the IDE restores come when the tool window is first shown: from then on the model knows which records have no tab.
         tabsListening =
             tabsListening ?: source.onTabsListed { selected ->
@@ -134,6 +183,29 @@ class AiAgentDashboardTerminalService(
                     }
                 }
         }
+    }
+
+    // The frame around the terminal with the keyboard focus, while the Terminal tool window is split, see [TerminalFocusFrame]. The tool
+    // window shown or hidden changes which terminals are in the window, and the frame follows it.
+    private fun startFocusFrame() {
+        if (focusFrame != null || project.isDisposed || synchronized(this) { disposed }) return
+        val frame = TerminalFocusFrame(source, LayeredPaneFrame(this), this)
+        focusFrame = frame
+        frame.start()
+        // Turning the frame off or on on the settings page shows at once.
+        service<AiAgentDashboardSettings>().onChanged(frame) { frame.refreshLater() }
+        project.messageBus.connect(this).subscribe(
+            ToolWindowManagerListener.TOPIC,
+            object : ToolWindowManagerListener {
+                override fun stateChanged(
+                    toolWindowManager: ToolWindowManager,
+                    toolWindow: ToolWindow,
+                    changeType: ToolWindowManagerListener.ToolWindowManagerEventType,
+                ) = frame.refreshLater()
+
+                override fun toolWindowShown(toolWindow: ToolWindow) = frame.refreshLater()
+            },
+        )
     }
 
     /** The live terminal of the project with that id, or null when there is none, for example after it closed. */
@@ -164,6 +236,8 @@ class AiAgentDashboardTerminalService(
                             results =
                                 AgentRestorer(source, TerminalServiceParts.timings, guard, ::harnessFound)
                                     .restore(steps.map { AgentRestorer.Target(it, tracker.terminal(it.terminalId)) })
+                            // Only harness ids and outcomes: no name, title or id of a session, so that a restore can be traced afterwards.
+                            LOG.info("Restore of agents: " + results.joinToString { "${it.step.harness.id}=${it.outcome}" })
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

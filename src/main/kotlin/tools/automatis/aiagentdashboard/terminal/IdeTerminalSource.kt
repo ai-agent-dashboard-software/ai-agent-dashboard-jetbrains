@@ -759,6 +759,8 @@ internal class IdeTerminalSource(
             view?.title?.change { userDefinedTitle = name }
         }
 
+        override val viewComponent: Component? get() = view?.component
+
         override fun holds(component: Component): Boolean = view?.let { SwingUtilities.isDescendingFrom(component, it.component) } == true
 
         override fun onChanged(listener: () -> Unit): AutoCloseable {

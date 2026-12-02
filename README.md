@@ -2,7 +2,7 @@
 
 ![See which agent needs you](tools/listing-images/output/1-see.gif)
 
-Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.
+Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity.
 
 - Terminal tabs of all projects in one panel
 - Focus Mode shows only the agents that wait for you
@@ -24,6 +24,7 @@ By [Mykola Maksymenko](https://www.linkedin.com/in/nick-maximenko/). Apache-2.0.
 
 - [The panel](#the-panel)
 - [Agents and their states](#agents-and-their-states)
+- [Agent hooks](#agent-hooks)
 - [Layout](#layout)
 - [Focus Mode](#focus-mode)
 - [Order of projects and terminals](#order-of-projects-and-terminals)
@@ -99,7 +100,7 @@ under the pointer. The colours of the text and of the icon of the row do not cha
 A terminal row shows the AI coding harness that runs in the terminal as a small mark: two letters drawn with separate square dots,
 like a dot-matrix print, in a grey that has a contrast of at least 4.5 to 1 against the background of the row, and otherwise in the colour of the name of
 the row if that has the better contrast, all of them the colours as they are painted. The harnesses and their letters
-are Claude Code `CC`, Codex `CX`, Gemini CLI `GM`, Grok `GK`, Kimi Code `KM`, Antigravity `AG` and Amp `AM`; the tooltip of the
+are Claude Code `CC`, Codex `CX`, Gemini CLI `GM`, Grok `GK`, Kimi Code `KM` and Antigravity `AG`; the tooltip of the
 row gives the full name of the harness. The mark stands at the right edge of the row, centred under the arrows of
 the project rows, so that the marks of a column form one line; the name of the terminal takes all the room up to the mark, so it
 stays readable in a narrow column. A terminal without a harness has no mark, and its name ends at the same place as the names of
@@ -117,7 +118,7 @@ plugin reads the path and the arguments of these processes only to recognise a p
 them. The process id of the shell comes from the terminal plugin of the IDE. The plugin is not affiliated with the
 vendors of these products. Four limits: a harness that runs over ssh, inside tmux or in a container is not shown,
 a node script whose path starts with `/`, that has the
-launcher name of Gemini CLI or Amp and a directory named `bin` or `.bin` is reported as that product even when it
+launcher name of Gemini CLI and a directory named `bin` or `.bin` is reported as that product even when it
 is another script, on Windows a product that runs as a script of node is recognised only when the script path holds
 its package directory (npm starts it through its shim with that path), and the Java runtime of the IDE may not
 report the arguments of a process, so it is not recognised there at all, and a terminal that shows no harness may
@@ -165,13 +166,14 @@ Focus Mode on, the row shows the summary of the terminals that the mode does not
 project row: it switches to the first terminal, as a click on the name does. A change of the state of one terminal recomputes
 the summary of its project only, a summary that did not change causes no repaint, and nothing is reordered, expanded or scrolled.
 
-Claude Code, Codex and Grok show their state in the title that they set for the terminal, and the plugin compares
-the first characters of that title with fixed patterns. The states of Codex and Grok come from the title alone, and any program
+Claude Code, Codex, Grok and Antigravity show their state in the title that they set for the terminal, and the plugin compares
+the first characters of that title with fixed patterns. The states of Codex, Grok and Antigravity come from the title alone, and any program
 in that terminal can set the title, so such a state is a hint and not a verified fact, and the plugin takes no action on it: Claude Code starts the title with `◐` or `◑` while it works;
 Codex starts it with a braille spinner while it works and with `[ ! ] Action Required` or `[ . ] Action Required` when
 it asks; Grok starts it with a braille spinner while it works, and with the spinner and ` - Waiting for answers:`
-when it asks. Gemini CLI, Kimi Code, Antigravity and Amp give no signal that the plugin can observe, so their rows
-show the idle icon and the mark of the harness. The title of Claude Code does not say that it asks for a permission.
+when it asks. Antigravity sets no such title of its own; its title comes from the plugin, see Antigravity below. Kimi Code reports its state through a hook that the plugin adds on request, see
+[Agent hooks](#agent-hooks); without the hook its row shows the idle icon and the mark of the harness. Gemini CLI gives no signal that the plugin can observe, so its row
+shows the idle icon and the mark of the harness. The title of Claude Code does not say that it asks for a permission.
 For that the plugin reads two fields of the session file that Claude Code keeps for each of its processes,
 `~/.claude/sessions/<pid>.json`: the field `status`, and only whether its value is `waiting` (a question or a permission),
 `shell` (a background shell runs) or another string, which is taken as a harness that does not ask, so that `busy`, `idle` and
@@ -210,6 +212,118 @@ Claude Code is then shown as Asks, because nothing tells a question from a finis
 harness works again or a usable file says that it does not wait. The format of the file is not documented by its
 maker and can change.
 
+### Antigravity
+
+Antigravity CLI (`agy`) does not set a title that tells its state, so the plugin asks it to. Only the terminals of the IDE are
+changed, and no file of the user is. When the IDE starts a terminal with zsh, bash or fish on this machine, the terminal sources a
+small script of the plugin after the start files of the user. If `agy` is installed (a program on the path, and not an alias or a
+function of the user), the script defines a shell function `agy` that runs the program as `agy --settings <file of the plugin> ...`.
+The flag `--settings` is for one session and is never saved; Antigravity CLI merges it with the settings of the user, key by key (checked
+with version 1.5.20), so a setting of the user stays unless it is the key `title`. The file of the plugin holds one key, `title`, a
+command that is a script of the plugin. The CLI runs it when its state changes and gives it the state as JSON on the standard
+input; it prints one line, `Antigravity · working`, `Antigravity · asks` or `Antigravity · idle`, which becomes the title of the terminal, and the
+plugin reads that title. The script needs only `sh`, `grep`, `sed`, `tr` and `head`, reads only the agent state and whether a tool
+waits for a confirmation, writes no file and logs nothing. The row shows Working while the agent works or runs a tool, Asks while a tool waits for
+the confirmation of the user, and Finished (with a notification) when a turn ends and the user has not looked; the sign-in and the load of the CLI give no state.
+
+The files are in the directory `ai-agent-dashboard/agy` in the system directory of the IDE, and the plugin keeps them current.
+The function stays out of the way: with no `agy` on the path, with your own alias or function named `agy`, with another shell
+(PowerShell, `sh`, Nushell), in a terminal on a remote machine, in WSL or in a container, and on Windows, nothing is defined and the
+terminal starts as before, and the row of Antigravity shows the idle icon. The IDE sources one script for a terminal, so when another plugin has
+asked for one (a virtual environment, for example), the terminal is left to that plugin. To opt out, run `agy` with your own `--settings`
+(the function then passes the arguments untouched), run the program by its path or as `command agy`, or define your own `agy` in
+your start file, which the script does not replace. A setting of your own `title` is replaced by the plugin's in these terminals only. An `agy`
+that runs outside the IDE terminal is not affected. The plugin has no setting for this.
+
+Antigravity shows Working while it waits for the answer to a question of its question tool, because its state says only that it works. For that
+case the plugin has a hook, which it installs only when you agree, see [Agent hooks](#agent-hooks): while a question is open in that terminal the row shows Asks (with
+the usual notification), and when it is answered, or the turn ends, the state of the title applies again. Without the hook that case shows Working.
+
+## Agent hooks
+
+Kimi Code and Antigravity do not show everything about their state in the title of the terminal. Each can run a command when an event happens, a hook, and
+only its own files can add one. So the dashboard asks first. When it sees one of these agents run in an IDE terminal, and an installed agent has no hook yet,
+**one** notification asks for all of them: "AI Agent Dashboard can show when Kimi Code and Antigravity work, ask and finish. For this, it adds a hook to each of
+them." It names only the agents that are installed and have no hook, and has the actions Add hook (Add hooks for several) and Don't ask again. It comes once for
+each run of the IDE, and closing it is "not now". Nothing is changed without Add hook. An agent that is not installed is never named, never offered and never touched,
+and nothing is asked when no such agent is installed or all have their hook. Windows has no hooks (the scripts are POSIX shell).
+
+Add hook is the agreement for all of them, also for an agent that you install later: such an agent gets its hook without a new question, when the IDE starts or when it
+runs in a terminal, and a notification tells so. A hook that you removed on the settings page stays removed. After Don't ask again nothing is asked, and the settings
+page still adds a hook.
+
+**Settings | Tools | AI Agent Dashboard** has the section Agent hooks with one row for each agent: its name, the status (Added, Not added or Not installed) and one
+button, Add or Remove (no button when the agent is not installed). The button acts at once and the result is told in a notification. The hooks of the IDE are brought up to date
+when the IDE starts (an update of the plugin can bring a newer script). Disabling or uninstalling the plugin in a running IDE removes the hooks of all agents; an update of the
+plugin keeps them, with or without a restart (a plugin that is loaded again within ten minutes of such a removal puts back the hooks that the removal took out, so a plugin that you
+turn off and on again at once keeps them too). A removal that waits for a restart of the IDE cannot take them out; see the sections of the agents for what to delete by hand.
+
+How the state gets to the IDE is the same for both: the IDE gives each terminal it starts a variable with the path of a file of its own in the system directory of the IDE
+(readable by the user only, deleted when the IDE starts), `AI_AGENT_DASHBOARD_KIMI_STATE` or `AI_AGENT_DASHBOARD_AGY_STATE`. The hook script appends one short line for an
+event to that file and copies nothing else of the event: the event also holds the prompt, commands, questions and tool output, and none of that is read, kept or written. An
+agent that runs outside an IDE terminal has no variable, and the script then writes nothing.
+
+### Kimi Code hook
+
+What Add hook changes, and nothing else:
+
+- In the directory of Kimi Code (`~/.kimi-code`, or the directory that the variable `KIMI_CODE_HOME` names in the environment of the IDE):
+  the file `config.toml` gets one block of `[[hooks]]` entries at its end, between the line `# BEGIN AI Agent Dashboard ...` and the line
+  `# END AI Agent Dashboard`. The entries of the user are not touched. The file is written as a whole and moved into place, with its mode, so a
+  crash leaves no half file; a link to the file stays a link. The plugin does not write when it is unsure: a file that is not UTF-8
+  text, one that defines `hooks` in another form than `[[hooks]]`, a damaged block, a read-only file and a file that changed while it was
+  edited are left as they are, and the notification says why.
+- In the same directory: the script `ai-agent-dashboard/state-hook.sh`, which is the same text as the resource `kimi/state-hook.sh` of the plugin.
+- The directory of Kimi Code is never created: Kimi Code is installed when the directory exists, and with no Kimi Code nothing is written.
+
+What the hook does: for the events that start and end a turn, a permission request and its answer, the question and plan tools, subagents and the
+end of a session, the script appends one line to the file of the IDE: the process id of Kimi Code, the name of the event, the number of the turn and,
+for the question and plan tools, the name of the tool. The script prints nothing and always exits
+with 0, so it cannot block or change anything in Kimi Code. The cost is one short process for each of these events (the hook of a tool call is limited to the two tools that ask the user,
+so ordinary tool calls start none). The files are deleted a minute after their Kimi Code process ends.
+
+How the state is decided: the turn works from its start until it ends; it asks from a permission request until its answer, and from the start to the end of a call of the
+question tool or of the plan tool; it ends with the end of the turn, with an interrupt (Escape) or with a model error, and then it is Finished unless the user was looking at the terminal. The hooks run
+as separate processes, so their lines can come out of order: a turn that has ended is final, and a late line of it is ignored. A subagent has a
+turn and an end of its own: they are ignored between its start and its end. The state counts only for the Kimi Code process that the terminal runs, so a
+Kimi Code that was killed in the middle of a turn leaves no stale state, and a Kimi Code that exits shows no state. Limits: a subagent that fails and never reports its end
+keeps the turn Working until the interrupt or the end of the process; a Kimi Code that runs in a terminal tab that was open before the plugin loaded has no variable, so it
+shows no state (open a new tab); the plan tool was not exercised.
+
+The hook applies to new Kimi Code sessions, and to a running one after `/reload`. Remove on the settings page deletes exactly the block and the script, and no other line of
+`config.toml`. A removal that waits for a restart of the IDE leaves the block and a script that does nothing outside the IDE: delete the block, and the directory
+`ai-agent-dashboard`, by hand. Several IDEs can share one Kimi Code: the block is the same for all, so adding it twice changes nothing, and removing it in one
+IDE removes it for the others. An unload of the plugin in one IDE (disable, uninstall, an update on the Plugins page) may remove the hook, and an IDE where Kimi
+Code runs in a terminal puts it back within seconds, unless you removed it on the settings page or chose Don't ask again.
+
+### Antigravity hook
+
+Antigravity reads hooks from a workspace file (`.agents/hooks.json`), from `~/.gemini/config/hooks.json` and from an installed plugin of its own, and not from its
+settings, and the flag `--settings` that the title route uses does not carry them. So the hook is an Antigravity plugin, and the plugin of the dashboard installs it with the
+command that Antigravity documents, `agy plugin install <directory>`, and removes it with `agy plugin uninstall ai-agent-dashboard`. Antigravity is installed when the program `agy`
+is found: on the path that the IDE took from your login shell (so a program in `~/.local/bin` is found also when the IDE was started from the desktop on macOS), and in `~/.local/bin`,
+`~/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+
+What Add hook changes, and nothing else: Antigravity puts one plugin, `ai-agent-dashboard`, into `~/.gemini/config/plugins/ai-agent-dashboard`. It has no skill, rule or agent: a
+manifest, a `hooks.json` and the script `scripts/state-hook.sh`, which is the resource `agy/state-hook.sh` of the plugin. The files of the plugin are written to a temporary
+directory, which is deleted when the command ends, and no file of Antigravity is written by the dashboard itself. A plugin of yours that has the same name is never replaced or removed.
+`agy plugin list` shows the plugin, and `agy plugin uninstall ai-agent-dashboard` removes it by hand.
+
+What the hook does: `hooks.json` has two hooks, for the question tool only (the matcher is `^ask_question$`, so no other tool starts it): the one before the tool and the one after it.
+The script reads the payload, prints the answer that Antigravity requires (`{"decision":"allow"}` before the tool, which hands the decision to the other hooks and to your policy, and
+`{}` after it), and appends one line to the file of the IDE: the process ids of its parent and of the processes above it (up to seven, which tells the IDE which Antigravity runs it),
+the name of the event, the id of the tool call and the time. The question itself is never copied, and nothing is logged. The script always exits with 0. The cost is one short process
+before and one after each question.
+
+How the state is decided: a question is open from the event before the tool until the event after it of the same call. While it is open, and the title of the terminal says Working,
+the row shows Asks, with the usual notification. A title that says the agent rests ends the question, so a turn that was stopped without the second event leaves nothing behind, and
+a question counts only for the Antigravity process that the terminal runs. The approval of a tool still comes from the title, as before.
+
+Limits: hooks do not run before the sign-in of Antigravity; a running Antigravity may need a restart to load a plugin that was installed meanwhile (new sessions have it); the hook
+needs the variable of the IDE terminal, which a hook of Antigravity must inherit from the terminal (if it does not, the script writes nothing and the row shows Working during a
+question, as without the hook); a terminal tab that was open before the plugin loaded has no variable. The hook for the end of a turn is not used, so that the plugin never takes part in
+the decision of Antigravity to stop.
+
 ## Layout
 
 The projects stand in columns, which are the only layout of the tool window: a tool window that is narrow has one column, which is
@@ -234,7 +348,7 @@ is the same; the arrow has no context menu.
 Focus Mode is a button in the title of the tool window, and an action in Find Action. It is on at first, in every project window. A user who switches it off finds it off after an IDE restart. With it on, a terminal is not listed while its agent works, and a terminal without an
 agent is not listed. Every other terminal is listed: where an agent asks a question or a permission (Asks), where it
 has finished (Finished), where it waits for a background shell, and where it is idle. The harnesses that give the plugin
-no signal about their work (Kimi Code, Antigravity, Gemini CLI and Amp) are idle for the plugin, so their terminals are
+no signal about their work (Gemini CLI, and Kimi Code while its hook is not added) are idle for the plugin, so their terminals are
 listed. The terminal that has the keyboard focus is listed too, also while its agent works and also when it has no agent,
 and its row stays while the keyboard focus is in the panel itself, in any project window, so that a click, a drag or the context menu on the row works (a press on a row moves the focus from the terminal into the panel), while a menu that the panel opened is open, and while the IDE is not the active application, until a component gets the focus; it goes when the focus goes to another terminal, to the editor or to another tool window; a click on a project row
 then goes to the first listed terminal, which can be that one. A terminal that the user looked at after it finished stays
@@ -329,9 +443,10 @@ name that a command changes while it runs is the name that is stored when the te
 ## Notifications
 
 The plugin tells the user when an agent waits for them, which is when the state of a terminal is Asks (the agent asks a
-question or a permission) or Finished (the agent has finished and the user has not looked at the terminal). Only Claude Code, Codex and Grok have these states, so only they notify; Gemini CLI, Kimi Code, Antigravity and Amp are listed with their mark and never notify. Each such terminal
-gets one notification of the IDE. It names the project, as its title, and the terminal (`Agent asks: <terminal>` or
-`Agent finished: <terminal>`), has the action Switch to terminal, which runs the same code as the command of that name,
+question or a permission) or Finished (the agent has finished and the user has not looked at the terminal). Only Claude Code, Codex, Grok, Antigravity and Kimi Code with its hook added have these states, so only they notify; Gemini CLI, and Kimi Code without the hook, are listed with their mark and never notify. Each such terminal
+gets one notification of the IDE. It names the project, as its title, and the agent and the terminal (`<agent> asks: <terminal>` or
+`<agent> finished: <terminal>`, for example `Claude Code asks: fix tests`; when the name of the terminal already holds the name of the
+agent, only `<agent> asks` or `<agent> finished`), has the mark of the agent (the two letters of its row) as its icon, has the action Switch to terminal, which runs the same code as the command of that name,
 and is shown in the IDE window that the user is in, not in the window of the project of the terminal. When a dialog such as
 Settings is in front, or another application is active, the notification waits in the window that the user was in last. It goes
 away when the agent works or rests again, when the terminal gets the keyboard focus, when the action is used, when the terminal
@@ -400,6 +515,13 @@ for each project, and they are one more choice of a project for the limit of 200
 too. The IDE saves that file when the IDE window loses the focus, after a period without input, and when the IDE closes; after a crash the
 plugin has what the IDE saved last, and a change that was made after that is lost.
 
+**A session without a conversation has no record.** Claude Code names its session when it starts, but it keeps no transcript before the first
+message, and `claude --resume` of such a session says that it found no conversation. So the plugin records the session of a Claude Code only
+after the agent worked in that session (the title of the terminal showed the mark of work), as the tracker saw it, and a session that you
+replaced with `/clear` or `/resume` has no record until the agent works in it again. An agent that a restore resumed keeps its record before
+its first turn, because the session that was stored had a conversation. A terminal that runs Claude Code with no turn yet therefore is not offered
+after a restart: there is nothing in it to restore.
+
 **When a record goes.** A record is removed when the agent of that terminal ends while the IDE runs, because you quit it or closed the tab.
 The records stay when the project or the IDE closes: the plugin stops changing a project's records when its closing starts, before the end
 of the processes that follows is seen, so that the end of the processes is not taken for the end of the agents.
@@ -445,11 +567,10 @@ other text is typed:
 | Antigravity | `agy --continue` |
 | Kimi Code | `kimi --continue` |
 | Grok | `grok -c` |
-| Amp | not restored |
 
 The commands without a session id continue the latest session of the directory of the tab, and they are used only when the terminal is the
 only one of that agent in the project, because two terminals would open the same session. Two or more terminals of one agent other than Claude
-Code, a Claude Code without an id beside another Claude Code, and Amp, which has no documented command, are not restored. An agent that was
+Code, and a Claude Code without an id beside another Claude Code, are not restored. An agent that was
 started through a wrapper, an alias or with extra flags is restored with the plain command of the table. The session id is typed only when it is a
 canonical lower-case UUID. The command is typed into the shell of the terminal as you would type it, so the shell finds the program as it
 finds it when you start the agent by hand in that terminal, in the same directory and with the same `PATH`, aliases and functions: a project

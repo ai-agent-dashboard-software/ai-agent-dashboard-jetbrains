@@ -18,7 +18,6 @@ class HarnessDetectorTest {
     private val grok = Harness("grok", "Grok")
     private val kimiCode = Harness("kimi-code", "Kimi Code")
     private val antigravityCli = Harness("antigravity-cli", "Antigravity")
-    private val amp = Harness("amp", "Amp")
 
     private fun process(
         pid: Long,
@@ -107,15 +106,14 @@ class HarnessDetectorTest {
     }
 
     @Test
-    fun ampIsRecognisedFromTheScriptOfNode() {
-        assertEquals(amp, detectAlone("/opt/homebrew/Cellar/node/24.0.0/bin/node", "/opt/homebrew/bin/amp"))
-    }
+    fun ampIsNoLongerRecognised() {
+        val node = "C:\\Program Files\\nodejs\\node.exe"
+        val npm = "C:\\Users\\someone\\AppData\\Roaming\\npm"
 
-    @Test
-    fun ampIsRecognisedFromTheScriptInsideItsPackage() {
-        val script = "/opt/homebrew/lib/node_modules/@sourcegraph/amp/dist/main.js"
-
-        assertEquals(amp, detectAlone("/opt/homebrew/bin/node", script))
+        assertNull(detectAlone("/opt/homebrew/Cellar/node/24.0.0/bin/node", "/opt/homebrew/bin/amp"))
+        assertNull(detectAlone("/opt/homebrew/bin/node", "/opt/homebrew/lib/node_modules/@sourcegraph/amp/dist/main.js"))
+        assertNull(detectOnWindows(node, "$npm\\node_modules\\@sourcegraph\\amp\\dist\\main.js"))
+        assertNull(detectAlone("/Users/someone/.local/bin/amp"))
     }
 
     @Test
@@ -138,26 +136,26 @@ class HarnessDetectorTest {
 
     @Test
     fun aValueOfANodeOptionNamedAfterAHarnessIsNotTheScript() {
-        assertNull(detectAlone("/usr/local/bin/node", "-r", "./amp", "app.js"))
+        assertNull(detectAlone("/usr/local/bin/node", "-r", "./gemini", "app.js"))
         assertNull(detectAlone("/usr/local/bin/node", "--import", "gemini", "/Users/someone/projects/tool/app.js"))
     }
 
     @Test
     fun theValueOfAnotherNodeOptionIsNotTheScript() {
-        assertNull(detectAlone("/usr/local/bin/node", "--conditions", "amp", "server.js"))
+        assertNull(detectAlone("/usr/local/bin/node", "--conditions", "gemini", "server.js"))
         assertNull(detectAlone("/usr/local/bin/node", "-C", "gemini", "/Users/someone/projects/tool/server.js"))
-        assertNull(detectAlone("/usr/local/bin/node", "--input-type", "module", "--env-file", "amp", "server.js"))
+        assertNull(detectAlone("/usr/local/bin/node", "--input-type", "module", "--env-file", "gemini", "server.js"))
     }
 
     @Test
     fun theLettersOfAnAttachedOptionValueDoNotMakeEvalFlags() {
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "-r=./preload.cjs", "/usr/local/bin/amp"))
-        assertNull(detectAlone("/usr/local/bin/node", "-pe=1", "/usr/local/bin/amp"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "-r=./preload.cjs", "/usr/local/bin/gemini"))
+        assertNull(detectAlone("/usr/local/bin/node", "-pe=1", "/usr/local/bin/gemini"))
     }
 
     @Test
     fun theProgramFromTheStandardInputIsNotAScript() {
-        assertNull(detectAlone("/usr/local/bin/node", "-", "amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "-", "gemini"))
         assertNull(detectAlone("/usr/local/bin/node", "-", "/Users/someone/bin/gemini"))
     }
 
@@ -169,20 +167,19 @@ class HarnessDetectorTest {
 
     @Test
     fun aTaskOfBunWithoutADirectoryIsNotAScript() {
-        assertNull(detectAlone("/Users/someone/.bun/bin/bun", "run", "amp"))
         assertNull(detectAlone("/Users/someone/.bun/bin/bun", "run", "gemini"))
-        assertEquals(amp, detectAlone("/Users/someone/.bun/bin/bun", "run", "/Users/someone/.bun/bin/amp"))
+        assertEquals(geminiCli, detectAlone("/Users/someone/.bun/bin/bun", "run", "/Users/someone/.bun/bin/gemini"))
     }
 
     @Test
     fun nodeThatEvaluatesCodeRunsNoScript() {
         assertNull(detectAlone("/usr/local/bin/node", "-e", "require('x')", "/Users/someone/bin/gemini"))
-        assertNull(detectAlone("/usr/local/bin/node", "--print", "1", "/Users/someone/bin/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "--print", "1", "/Users/someone/bin/gemini"))
         assertNull(detectAlone("/usr/local/bin/node", "--eval", "/Users/someone/bin/gemini"))
         assertNull(detectAlone("/usr/local/bin/node", "--eval=0", "/Users/someone/bin/gemini"))
-        assertNull(detectAlone("/usr/local/bin/node", "--print=1", "/Users/someone/bin/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "--print=1", "/Users/someone/bin/gemini"))
         assertNull(detectAlone("/usr/local/bin/node", "-pe", "1", "/Users/someone/bin/gemini"))
-        assertNull(detectAlone("/usr/local/bin/node", "-p", "/Users/someone/bin/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "-p", "/Users/someone/bin/gemini"))
     }
 
     @Test
@@ -195,7 +192,7 @@ class HarnessDetectorTest {
 
     @Test
     fun theLauncherOfHomebrewAndOfNvmIsRecognisedByItsNameAndItsBinDirectory() {
-        assertEquals(amp, detectAlone("/opt/homebrew/Cellar/node/24.0.0/bin/node", "/opt/homebrew/bin/amp"))
+        assertEquals(geminiCli, detectAlone("/opt/homebrew/Cellar/node/24.0.0/bin/node", "/opt/homebrew/bin/gemini"))
         assertEquals(
             geminiCli,
             detectAlone("/Users/someone/.nvm/versions/node/v26.5.1/bin/node", "/Users/someone/.nvm/versions/node/v26.5.1/bin/gemini"),
@@ -204,22 +201,22 @@ class HarnessDetectorTest {
 
     @Test
     fun aRelativeScriptWithTheNameOfALauncherIsNotThatProduct() {
-        assertNull(detectAlone("/usr/local/bin/node", "./amp"))
-        assertNull(detectAlone("/usr/local/bin/node", "amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "./gemini"))
+        assertNull(detectAlone("/usr/local/bin/node", "gemini"))
         assertNull(detectAlone("/usr/local/bin/node", "bin/gemini"))
-        assertNull(detectAlone("/usr/local/bin/node", "../bin/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "../bin/gemini"))
     }
 
     @Test
     fun anAbsoluteScriptWhoseDirectoryIsNotBinIsNotThatProduct() {
-        assertNull(detectAlone("/usr/local/bin/node", "/Users/someone/work/tools/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "/Users/someone/work/tools/gemini"))
         assertNull(detectAlone("/usr/local/bin/node", "/usr/local/sbin/gemini"))
-        assertNull(detectAlone("/usr/local/bin/node", "/Users/someone/bin/tools/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "/Users/someone/bin/tools/gemini"))
     }
 
     @Test
     fun aScriptInABinDirectoryWithAnotherFileNameIsNotAProduct() {
-        assertNull(detectAlone("/usr/local/bin/node", "/usr/local/bin/ampere"))
+        assertNull(detectAlone("/usr/local/bin/node", "/usr/local/bin/geminix"))
         assertNull(detectAlone("/usr/local/bin/node", "/usr/local/bin/gemini-tools"))
         assertNull(detectAlone("/usr/local/bin/node", "/usr/local/bin/server.js"))
     }
@@ -230,21 +227,21 @@ class HarnessDetectorTest {
     fun aWindowsPathIsNotRecognisedByTheLauncherName() {
         val node = "C:\\Program Files\\nodejs\\node.exe"
 
-        assertNull(detectOnWindows(node, "C:\\Users\\someone\\bin\\amp"))
+        assertNull(detectOnWindows(node, "C:\\Users\\someone\\bin\\gemini"))
         assertNull(detectOnWindows(node, "C:/Users/someone/.bin/gemini"))
-        assertNull(detectOnWindows("\\\\server\\tools\\node.exe", "\\\\server\\tools\\bin\\amp"))
-        assertNull(detectOnWindows(node, "\\workspace\\bin\\amp"))
-        assertNull(detectOnWindows(node, "/usr/local/bin/amp"))
+        assertNull(detectOnWindows("\\\\server\\tools\\node.exe", "\\\\server\\tools\\bin\\gemini"))
+        assertNull(detectOnWindows(node, "\\workspace\\bin\\gemini"))
+        assertNull(detectOnWindows(node, "/usr/local/bin/gemini"))
     }
 
     @Test
     fun aPathOfAnotherSystemThanWindowsIsReadWithTheSlashAsTheOnlySeparator() {
-        assertNull(detectAlone("/usr/bin/node", "\\fixtures/bin/amp"))
+        assertNull(detectAlone("/usr/bin/node", "\\fixtures/bin/gemini"))
         assertNull(detectAlone("/usr/bin/node", "C:/fixtures/.bin/gemini"))
-        assertNull(detectAlone("/usr/bin/node", "/work/@sourcegraph\\amp\\server.js"))
+        assertNull(detectAlone("/usr/bin/node", "/work/@google\\gemini-cli\\server.js"))
         assertNull(detectAlone("/usr/bin/node", "/work/node_modules/@google\\gemini-cli/bundle/gemini.js"))
-        assertNull(detectAlone("/usr/local/bin/node", "/usr/local\\bin/amp"))
-        assertEquals(amp, detectAlone("/usr/bin/node", "/work/node_modules/@sourcegraph/amp/dist/main.js"))
+        assertNull(detectAlone("/usr/local/bin/node", "/usr/local\\bin/gemini"))
+        assertEquals(geminiCli, detectAlone("/usr/bin/node", "/work/node_modules/@google/gemini-cli/dist/main.js"))
     }
 
     @Test
@@ -252,11 +249,11 @@ class HarnessDetectorTest {
         val node = "C:\\Program Files\\nodejs\\node.exe"
         val npm = "C:\\Users\\someone\\AppData\\Roaming\\npm"
 
-        assertEquals(amp, detectOnWindows(node, "$npm\\node_modules\\@sourcegraph\\amp\\dist\\main.js"))
         assertEquals(geminiCli, detectOnWindows(node, "$npm\\node_modules\\@google\\gemini-cli\\bundle\\gemini.js"))
-        assertEquals(amp, detectOnWindows(node, "C:/Users/someone/AppData/Roaming/npm/node_modules/@sourcegraph/amp/dist/main.js"))
-        assertEquals(amp, detectOnWindows("\\\\server\\tools\\node.exe", "//server/share/node_modules\\@sourcegraph\\amp\\dist\\main.js"))
-        assertEquals(amp, detectOnWindows(node, "\\\\server\\share\\node_modules\\@sourcegraph\\amp\\dist\\main.js"))
+        assertEquals(geminiCli, detectOnWindows(node, "C:/Users/someone/AppData/Roaming/npm/node_modules/@google/gemini-cli/dist/main.js"))
+        val shareNode = "\\\\server\\tools\\node.exe"
+        assertEquals(geminiCli, detectOnWindows(shareNode, "//server/share/node_modules\\@google\\gemini-cli\\dist\\main.js"))
+        assertEquals(geminiCli, detectOnWindows(node, "\\\\server\\share\\node_modules\\@google\\gemini-cli\\dist\\main.js"))
     }
 
     @Test
@@ -336,14 +333,14 @@ class HarnessDetectorTest {
 
     @Test
     fun aPathThatLeavesTheBinDirectoryThroughDoubleDotsIsNotThatProduct() {
-        assertNull(detectAlone("/usr/local/bin/node", "/usr/local/bin/../tools/amp"))
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "/usr/local/lib/../bin/amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "/usr/local/bin/../tools/gemini"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/usr/local/lib/../bin/gemini"))
     }
 
     @Test
     fun aPathThatLeavesThePackageThroughDoubleDotsIsNotThatProduct() {
-        assertNull(detectAlone("/usr/local/bin/node", "/work/node_modules/@sourcegraph/amp/../../../server.js"))
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "/work/node_modules/x/../@sourcegraph/amp/./dist/main.js"))
+        assertNull(detectAlone("/usr/local/bin/node", "/work/node_modules/@google/gemini-cli/../../../server.js"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/work/node_modules/x/../@google/gemini-cli/./dist/main.js"))
     }
 
     @Test
@@ -357,21 +354,21 @@ class HarnessDetectorTest {
 
     @Test
     fun repeatedSeparatorsDoNotChangeWhetherAPathIsAbsolute() {
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "/usr/local/bin//amp"))
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "/usr//local/./bin/amp"))
-        assertNull(detectAlone("/usr/local/bin/node", "tools/..//bin/amp"))
-        assertNull(detectAlone("/usr/local/bin/node", "./bin//amp"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/usr/local/bin//gemini"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/usr//local/./bin/gemini"))
+        assertNull(detectAlone("/usr/local/bin/node", "tools/..//bin/gemini"))
+        assertNull(detectAlone("/usr/local/bin/node", "./bin//gemini"))
     }
 
     @Test
     fun theProductOfThePackageDirectoryWinsOverTheLauncherName() {
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "/work/node_modules/@sourcegraph/amp/bin/gemini"))
-        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/work/node_modules/@google/gemini-cli/bin/amp"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/work/node_modules/@google/gemini-cli/bin/gemini"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/work/node_modules/@google/gemini-cli/bin/tool"))
     }
 
     @Test
     fun aScriptInsideThePackageIsRecognisedWhateverItsNameAndDirectory() {
-        assertEquals(amp, detectAlone("/usr/local/bin/node", "/usr/local/lib/node_modules/@sourcegraph/amp/dist/main.js"))
+        assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/usr/local/lib/node_modules/@google/gemini-cli/dist/main.js"))
         assertEquals(geminiCli, detectAlone("/usr/local/bin/node", "/x/node_modules/@google/gemini-cli/bundle/gemini.js"))
     }
 
@@ -435,7 +432,7 @@ class HarnessDetectorTest {
     @Test
     fun aHarnessNameAfterTheScriptIsAnArgumentAndNotTheScript() {
         assertNull(detectAlone("/usr/local/bin/node", "/Users/someone/projects/tool/server.js", "/Users/someone/bin/gemini"))
-        assertNull(detectAlone("/usr/local/bin/node", "--inspect", "/Users/someone/projects/tool/server.js", "amp"))
+        assertNull(detectAlone("/usr/local/bin/node", "--inspect", "/Users/someone/projects/tool/server.js", "gemini"))
     }
 
     @Test

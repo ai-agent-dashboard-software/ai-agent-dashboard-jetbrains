@@ -159,7 +159,8 @@ internal class WaitingTerminalNotifier(
             for (terminal in project.terminals) {
                 if (!terminal.agentState.waitsForUser()) continue
                 val map = found ?: LinkedHashMap<TerminalTarget, WaitingAlert>().also { found = it }
-                map[TerminalTarget(project.id, terminal.id)] = WaitingAlert(project.name, terminal.title, terminal.agentState)
+                map[TerminalTarget(project.id, terminal.id)] =
+                    WaitingAlert(project.name, terminal.title, terminal.agentState, terminal.harness)
             }
         }
         return found ?: emptyMap()

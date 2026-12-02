@@ -73,10 +73,35 @@ class AgentTitleTest {
     }
 
     @Test
-    fun theOtherHarnessesHaveNoSignal() {
-        val withoutSignal = harnessCatalogue.map { it.harness.id } - setOf("claude-code", "codex", "grok")
+    fun antigravityWorksAsksAndRestsWithTheTitlesOfThePluginScript() {
+        assertEquals(TitleSignal.WORKING, classify("antigravity-cli", "Antigravity · working"))
+        assertEquals(TitleSignal.ASKS, classify("antigravity-cli", "Antigravity · asks"))
+        assertEquals(TitleSignal.OTHER, classify("antigravity-cli", "Antigravity · idle"))
+    }
 
-        assertEquals(setOf("gemini-cli", "kimi-code", "antigravity-cli", "amp"), withoutSignal.toSet())
+    @Test
+    fun antigravityTitlesAreTheOnesThatThePluginScriptPrints() {
+        assertEquals(TitleSignal.WORKING, classify("antigravity-cli", AgyTitles.WORKING))
+        assertEquals(TitleSignal.ASKS, classify("antigravity-cli", AgyTitles.ASKS))
+        assertEquals(TitleSignal.OTHER, classify("antigravity-cli", AgyTitles.IDLE))
+    }
+
+    @Test
+    fun antigravityTellsNothingWhileItStartsOrWhenTheTitleIsNotFromThePluginScript() {
+        assertNull(classify("antigravity-cli", AgyTitles.STARTING))
+        assertNull(classify("antigravity-cli", ""))
+        assertNull(classify("antigravity-cli", "Antigravity"))
+        assertNull(classify("antigravity-cli", "agy"))
+        assertNull(classify("antigravity-cli", "⠋ working"))
+        assertNull(classify("antigravity-cli", " Antigravity · working"))
+        assertNull(classify("antigravity-cli", "project Antigravity · asks"))
+    }
+
+    @Test
+    fun theOtherHarnessesHaveNoSignal() {
+        val withoutSignal = harnessCatalogue.map { it.harness.id } - setOf("claude-code", "codex", "grok", "antigravity-cli")
+
+        assertEquals(setOf("gemini-cli", "kimi-code"), withoutSignal.toSet())
         for (id in withoutSignal + "unknown") {
             assertNull(id, classify(id, "◐ working"))
             assertNull(id, classify(id, "⠋ working"))
@@ -87,7 +112,7 @@ class AgentTitleTest {
     fun theHarnessesThatTheClassifierKnowsAreInTheCatalogue() {
         val ids = harnessCatalogue.map { it.harness.id }
 
-        assertTrue(listOf(AgentTitle.CLAUDE_CODE, "codex", "grok").all { it in ids })
+        assertTrue(listOf(AgentTitle.CLAUDE_CODE, "codex", "grok", "antigravity-cli").all { it in ids })
     }
 
     @Test

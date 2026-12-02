@@ -54,7 +54,7 @@ class RowPresentationTest : TestCase() {
     }
 
     fun testFocusModeListsAHarnessThatGivesNoSignalAsIdleBecauseThePluginCannotKnowThatItWorks() {
-        // Kimi Code, Antigravity, Gemini CLI and Amp: the state machine gives a harness without an observation the state idle.
+        // Kimi Code, Antigravity and Gemini CLI: the state machine gives a harness without an observation the state idle.
         val silent = TerminalEntry("t9", "gemini", TerminalState.RUNNING, Harness("gemini-cli", "Gemini CLI"), AgentState.IDLE)
 
         assertEquals(listOf(silent), RowPresentation.shownTerminals(project(shell, silent), focusMode = true, focused = null))

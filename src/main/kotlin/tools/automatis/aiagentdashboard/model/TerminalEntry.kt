@@ -82,6 +82,9 @@ internal fun summaryOf(
  * @property commandRan whether a command ran in the shell of the terminal and ended, as its shell integration reports, see
  * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.commandRan]. False for a shell that has not reported one. The restore of the
  * agents uses it: an idle shell that ran a command is no longer the tab that a stored record was made for
+ * @property conversationStarted whether the harness worked in the session that [sessionId] names, as the tracker saw. Claude Code keeps no
+ * transcript before the first message, so the id of a session without a turn cannot be resumed and no record is made for it, see
+ * [tools.automatis.aiagentdashboard.model.ProjectAgents]. False for a harness that has no id
  */
 data class TerminalEntry(
     val id: String,
@@ -93,14 +96,15 @@ data class TerminalEntry(
     val sessionId: String? = null,
     val tabPosition: Int = 0,
     val commandRan: Boolean = false,
+    val conversationStarted: Boolean = false,
 ) {
     /** Whether the terminal is a tab of the Terminal tool window, which is whether it has a place among the tabs. */
     val inToolWindow: Boolean get() = tabPosition >= 0
 
     /**
      * Whether Focus Mode lists the terminal by its agent, the usual rule: an agent runs in it and does not work. A terminal without a
-     * harness is not listed by it, and neither is one whose agent works. A harness that gives no signal, as Kimi Code, Antigravity,
-     * Gemini CLI and Amp, is Idle, which is listed, because the plugin cannot know that it works. The terminal that has the keyboard
+     * harness is not listed by it, and neither is one whose agent works. A harness that gives no signal, as Antigravity
+     * and Gemini CLI, and Kimi Code while its hook is not added, is Idle, which is listed, because the plugin cannot know that it works. The terminal that has the keyboard
      * focus is listed also when this is false, see [RowPresentation.isListed]; the summary of the project, see
      * [ProjectEntry.focusSummary], counts the terminals that this rule does not list, whether they have the focus or not.
      */

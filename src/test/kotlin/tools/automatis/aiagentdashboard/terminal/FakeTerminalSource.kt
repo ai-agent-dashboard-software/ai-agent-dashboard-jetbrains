@@ -233,6 +233,8 @@ class FakeTerminal(
     /** The view of the terminal, or null while it has none. */
     var view: JComponent? = null
 
+    override val viewComponent: Component? get() = view
+
     override fun holds(component: Component): Boolean = view?.let { SwingUtilities.isDescendingFrom(component, it) } == true
 
     /** A pending tab gets its terminal view: the same handle now runs a shell. */

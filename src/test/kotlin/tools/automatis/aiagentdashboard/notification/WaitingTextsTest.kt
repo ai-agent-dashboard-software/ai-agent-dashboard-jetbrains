@@ -1,6 +1,7 @@
 package tools.automatis.aiagentdashboard.notification
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.model.AgentState
 
 /** The names of the notifications: bounded, on one line, and escaped for the IDE only. */
@@ -9,7 +10,8 @@ class WaitingTextsTest : BasePlatformTestCase() {
         terminal: String,
         project: String = "alpha",
         kind: AgentState = AgentState.YOUR_TURN,
-    ) = WaitingAlert(project, terminal, kind)
+        agent: String? = null,
+    ) = WaitingAlert(project, terminal, kind, agent?.let { Harness(it.lowercase().replace(" ", "-"), it) })
 
     fun testAShortNameIsKept() {
         assertEquals("claude (dev)", WaitingTexts.plainName("claude (dev)"))
@@ -82,5 +84,40 @@ class WaitingTextsTest : BasePlatformTestCase() {
 
     fun testAStateThatDoesNotWaitHasNoText() {
         assertThrows(IllegalArgumentException::class.java) { WaitingTexts.plainContent(alert("t", kind = AgentState.IDLE)) }
+    }
+
+    fun testTheTextNamesTheAgentOfTheTerminal() {
+        assertEquals(
+            "Kimi Code finished: Local",
+            WaitingTexts.plainContent(alert("Local", kind = AgentState.FINISHED, agent = "Kimi Code")),
+        )
+        assertEquals("Claude Code asks: fix tests", WaitingTexts.plainContent(alert("fix tests", agent = "Claude Code")))
+        assertEquals("Codex asks: fix tests", WaitingTexts.htmlContent(alert("fix tests", agent = "Codex")))
+    }
+
+    fun testATerminalWithoutAKnownAgentSaysAgent() {
+        assertEquals("Agent asks: tab", WaitingTexts.plainContent(alert("tab")))
+        assertEquals("Agent asks: tab", WaitingTexts.plainContent(alert("tab", agent = null)))
+    }
+
+    fun testTheAgentIsNotSaidTwiceWhenTheTitleHoldsItsName() {
+        assertEquals("Antigravity asks", WaitingTexts.plainContent(alert("Antigravity · asks", agent = "Antigravity")))
+        assertEquals(
+            "Claude Code finished",
+            WaitingTexts.plainContent(alert("✳ Claude Code", kind = AgentState.FINISHED, agent = "Claude Code")),
+        )
+        assertEquals(
+            "Claude Code finished",
+            WaitingTexts.htmlContent(alert("✳ claude code", kind = AgentState.FINISHED, agent = "Claude Code")),
+        )
+    }
+
+    fun testAnEmptyTitleIsNotShownAfterAColon() {
+        assertEquals("Codex asks", WaitingTexts.plainContent(alert("  ", agent = "Codex")))
+    }
+
+    fun testTheNameOfTheAgentIsEscapedInTheIdeTextOnly() {
+        assertEquals("<A> asks: t", WaitingTexts.plainContent(alert("t", agent = "<A>")))
+        assertEquals("&lt;A&gt; asks: t", WaitingTexts.htmlContent(alert("t", agent = "<A>")))
     }
 }

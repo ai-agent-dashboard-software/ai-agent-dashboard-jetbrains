@@ -32,7 +32,7 @@ internal data class AgentRecord(
  * window only, see [TerminalEntry.inToolWindow]; the agents of the terminals in the editor area are not recorded.
  *
  * **What the records are.** The agents that run now: each terminal that runs a harness has a record at its place, with the session id that
- * the tracker read last, made again from every snapshot, so a record goes when its agent ends while the IDE runs: the user quit the agent or
+ * the tracker read last (a Claude Code whose session has had no turn has no record: there is nothing to resume), made again from every snapshot, so a record goes when its agent ends while the IDE runs: the user quit the agent or
  * closed the tab. Besides them, the records that the run before stored.
  *
  * **When a record meets its tab: once.** The tabs of the Terminal tool window are restored when the tool window is first shown. Until
@@ -63,6 +63,10 @@ internal class ProjectAgents(
     /** The terminals that can be restored now, with what the restore does with each. It is replaced, never changed. */
     var steps: List<RestoreStep> = emptyList()
         private set
+
+    // The session ids of the records of the run before. A record is stored only for a session that had a conversation, so such an id is one that
+    // can be resumed, and the agent that the restore started with it is recorded again before it works.
+    private val resumable: Set<String> = records.mapNotNullTo(HashSet()) { it.sessionId }
 
     // The records of the run before until the tabs are listed, and none after.
     private var pending: List<AgentRecord> = records
@@ -248,6 +252,9 @@ internal class ProjectAgents(
     ): AgentRecord? {
         val harness = terminal.harness?.takeIf { terminal.state == TerminalState.RUNNING } ?: return null
         val sessionId = terminal.sessionId.takeIf { harness.id == AgentTitle.CLAUDE_CODE }
+        // Claude Code keeps no transcript before the first message: the id of a session that has had no turn cannot be resumed, and there is
+        // nothing to restore in such a terminal, so it has no record. An agent without an id (its file could not be read) keeps one.
+        if (sessionId != null && !terminal.conversationStarted && sessionId !in resumable) return null
         return AgentRecord(place.first, place.second, harness.id, sessionId)
     }
 }

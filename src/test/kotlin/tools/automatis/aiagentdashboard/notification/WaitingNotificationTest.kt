@@ -7,11 +7,17 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
+import tools.automatis.aiagentdashboard.AiAgentDashboardIcons
+import tools.automatis.aiagentdashboard.HarnessMarkIcon
+import tools.automatis.aiagentdashboard.HarnessMarks
+import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.model.AgentState
 
 /** The real notification group of `plugin.xml` and the real notification that is made from it. Nothing is shown. */
 class WaitingNotificationTest : BasePlatformTestCase() {
     private val alerts = IdeWaitAlerts()
+    private val claude = Harness("claude-code", "Claude Code")
+    private val kimi = Harness("kimi-code", "Kimi Code")
 
     private fun alert(
         kind: AgentState = AgentState.YOUR_TURN,
@@ -50,10 +56,35 @@ class WaitingNotificationTest : BasePlatformTestCase() {
         assertEquals(1, switched)
     }
 
+    fun testTheBalloonOfATerminalWithAHarnessHasTheMarkOfTheHarnessAndOtherwiseTheIconOfThePlugin() {
+        for ((harness, letters) in listOf(claude to "CC", kimi to "KM", Harness("antigravity-cli", "Antigravity") to "AG")) {
+            val icon = alerts.createNotification(WaitingAlert("alpha", "t", AgentState.YOUR_TURN, harness)) {}.icon
+
+            assertTrue("$harness", icon is HarnessMarkIcon)
+            assertEquals(letters, (icon as HarnessMarkIcon).mark.letters)
+            assertEquals(HarnessMarkIcon(HarnessMarks.icon(harness)), icon)
+        }
+        val withoutHarness = alerts.createNotification(alert(terminal = "t")) {}
+
+        assertSame(AiAgentDashboardIcons.ToolWindow, withoutHarness.icon)
+    }
+
     fun testTheContentOfAFinishedAgent() {
         val notification = alerts.createNotification(alert(kind = AgentState.FINISHED, terminal = "codex")) {}
 
         assertEquals("Agent finished: codex", notification.content)
+    }
+
+    fun testTheBalloonNamesTheAgentAndDoesNotRepeatItsNameFromTheTitle() {
+        val named = alerts.createNotification(WaitingAlert("alpha", "Local", AgentState.FINISHED, kimi)) {}
+        val repeated =
+            alerts.createNotification(
+                WaitingAlert("alpha", "Antigravity · asks", AgentState.YOUR_TURN, Harness("antigravity-cli", "Antigravity")),
+            ) {
+            }
+
+        assertEquals("Kimi Code finished: Local", named.content)
+        assertEquals("Antigravity asks", repeated.content)
     }
 
     fun testTheMarkupOfANameCannotReachTheBalloon() {

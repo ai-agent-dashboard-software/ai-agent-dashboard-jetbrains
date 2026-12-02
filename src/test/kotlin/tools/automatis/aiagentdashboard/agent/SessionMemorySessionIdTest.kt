@@ -1,7 +1,9 @@
 package tools.automatis.aiagentdashboard.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The session id that the memory of a session file keeps: the newest usable result gives it, whatever else happens to the status. */
@@ -72,5 +74,61 @@ class SessionMemorySessionIdTest {
 
         assertNull(memory.status)
         assertEquals(second, memory.sessionId)
+    }
+
+    @Test
+    fun aSessionHasNoConversationUntilTheHarnessWorksInIt() {
+        assertFalse(memory.hasConversation)
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, first))
+        assertFalse("the id says nothing of a conversation", memory.hasConversation)
+
+        memory.markTurn()
+
+        assertTrue(memory.hasConversation)
+    }
+
+    @Test
+    fun aTurnBeforeAnyIdWasReadGivesTheFirstIdThatIsReadAConversation() {
+        memory.markTurn()
+        assertFalse("there is no id to name the session yet", memory.hasConversation)
+
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, first))
+
+        assertTrue(memory.hasConversation)
+    }
+
+    @Test
+    fun aFailedReadDoesNotUseUpTheTurnThatWaitsForAnId() {
+        memory.markTurn()
+        memory.finishRead(ReadResult(ReadMarkers.next(), null))
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, null))
+        assertFalse(memory.hasConversation)
+
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, first))
+
+        assertTrue(memory.hasConversation)
+    }
+
+    @Test
+    fun anotherIdIsAnotherSessionAndHasNoConversationUntilTheHarnessWorksInIt() {
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, first))
+        memory.markTurn()
+
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, second))
+        assertFalse(memory.hasConversation)
+
+        memory.markTurn()
+        assertTrue(memory.hasConversation)
+    }
+
+    @Test
+    fun theConversationSurvivesTheEndOfATurn() {
+        memory.finishRead(ReadResult(ReadMarkers.next(), SessionStatus.OTHER, first))
+        memory.markTurn()
+
+        memory.forget()
+        memory.fallBackToAsking()
+
+        assertTrue(memory.hasConversation)
     }
 }

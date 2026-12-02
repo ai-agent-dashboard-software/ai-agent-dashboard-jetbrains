@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.0.4"
+version = "1.1.14"
 
 repositories {
     mavenCentral()
@@ -295,6 +295,29 @@ class TestSummaryListener : TestListener {
 }
 
 tasks.test {
+    // No test may read or write the files of the Kimi Code or the Antigravity of the person who runs it: the directories and the program below
+    // do not exist, so neither is "installed" for any test, and the tests of the hooks use directories and programs of their own.
+    systemProperty(
+        "aiAgentDashboard.antigravityHome",
+        layout.buildDirectory
+            .dir("no-antigravity")
+            .get()
+            .asFile.path,
+    )
+    systemProperty(
+        "aiAgentDashboard.agyExecutable",
+        layout.buildDirectory
+            .file("no-antigravity/agy")
+            .get()
+            .asFile.path,
+    )
+    systemProperty(
+        "aiAgentDashboard.kimiCodeHome",
+        layout.buildDirectory
+            .dir("no-kimi-code")
+            .get()
+            .asFile.path,
+    )
     testLogging {
         events(TestLogEvent.SKIPPED)
     }

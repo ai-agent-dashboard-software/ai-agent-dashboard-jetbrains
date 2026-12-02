@@ -29,7 +29,6 @@ internal class HarnessMarksTest : BasePlatformTestCase() {
             "grok" to "GK",
             "kimi-code" to "KM",
             "antigravity-cli" to "AG",
-            "amp" to "AM",
         )
 
     private val catalogue = harnessCatalogue.map { it.harness }

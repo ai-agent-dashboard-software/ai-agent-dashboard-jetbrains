@@ -25,7 +25,6 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
     private lateinit var beta: NamedProject
     private val claude = Harness("claude-code", "Claude Code")
     private val codex = Harness("codex", "Codex")
-    private val amp = Harness("amp", "Amp")
     private val first = "11111111-1111-1111-1111-111111111111"
     private val second = "22222222-2222-2222-2222-222222222222"
     private val expansion get() = service<AiAgentDashboardExpansionState>()
@@ -52,7 +51,32 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
         name: String,
         harness: Harness?,
         sessionId: String? = null,
-    ) = TerminalEntry(id, name, TerminalState.RUNNING, harness, if (harness == null) AgentState.NONE else AgentState.IDLE, name, sessionId)
+    ) = TerminalEntry(
+        id,
+        name,
+        TerminalState.RUNNING,
+        harness,
+        if (harness == null) AgentState.NONE else AgentState.IDLE,
+        name,
+        sessionId,
+        conversationStarted = sessionId != null,
+    )
+
+    private fun claudeAt(
+        id: String,
+        sessionId: String,
+        tabPosition: Int,
+    ) = TerminalEntry(
+        id,
+        "Local",
+        TerminalState.RUNNING,
+        claude,
+        AgentState.IDLE,
+        "Local",
+        sessionId,
+        tabPosition,
+        conversationStarted = true,
+    )
 
     private fun notStarted(
         id: String,
@@ -348,8 +372,8 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
         run.setTerminals(
             alpha,
             listOf(
-                TerminalEntry("moved", "Local", TerminalState.RUNNING, claude, AgentState.IDLE, "Local", first, tabPosition = 1),
-                TerminalEntry("front", "Local", TerminalState.RUNNING, claude, AgentState.IDLE, "Local", second, tabPosition = 0),
+                claudeAt("moved", first, tabPosition = 1),
+                claudeAt("front", second, tabPosition = 0),
             ),
         )
         assertEquals(listOf(AgentRecord("Local", 0, "claude-code", second), AgentRecord("Local", 1, "claude-code", first)), stored())
@@ -363,6 +387,25 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
             listOf("x1" to "claude --resume $second", "x2" to "claude --resume $first"),
             stepsOf(restart).map { it.terminalId to it.commandLine },
         )
+    }
+
+    fun testAClaudeCodeThatHadNoTurnIsNotStoredAndNothingIsOfferedForItAfterARestart() {
+        val run = newModel()
+        run.setTerminals(
+            alpha,
+            listOf(
+                running("a", "Local", claude, first).copy(conversationStarted = false),
+                running("b", "build", claude, second),
+            ),
+        )
+        assertEquals(listOf(AgentRecord("build", 0, "claude-code", second)), stored())
+        closeProject(run)
+
+        val restart = newModel()
+        restart.setTerminals(alpha, listOf(notStarted("x1", "Local"), notStarted("x2", "build")))
+        restart.tabsListed(alphaId, null)
+
+        assertEquals(listOf("x2" to "claude --resume $second"), stepsOf(restart).map { it.terminalId to it.commandLine })
     }
 
     fun testTheTabThatTheIdeStartsItselfIsStillOffered() {
@@ -389,22 +432,21 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
                 running("b", "two", codex),
                 running("c", "three", claude, first),
                 running("d", "four", claude, second),
-                running("e", "five", amp),
             ),
         )
         closeProject(run)
         val restart = newModel()
-        restart.setTerminals(alpha, listOf("one", "two", "three", "four", "five").mapIndexed { index, name -> notStarted("x$index", name) })
+        restart.setTerminals(alpha, listOf("one", "two", "three", "four").mapIndexed { index, name -> notStarted("x$index", name) })
         restart.tabsListed(alphaId, null)
 
         val steps = stepsOf(restart)
 
         assertEquals(
-            listOf(null, null, "claude --resume $first", "claude --resume $second", null),
+            listOf(null, null, "claude --resume $first", "claude --resume $second"),
             steps.map { it.commandLine },
         )
         assertEquals(
-            listOf(RestoreOutcome.SEVERAL_TERMINALS, RestoreOutcome.SEVERAL_TERMINALS, null, null, RestoreOutcome.NOT_SUPPORTED),
+            listOf(RestoreOutcome.SEVERAL_TERMINALS, RestoreOutcome.SEVERAL_TERMINALS, null, null),
             steps.map { it.skip },
         )
     }

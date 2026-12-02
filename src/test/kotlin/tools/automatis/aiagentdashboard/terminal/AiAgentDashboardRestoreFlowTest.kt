@@ -278,24 +278,14 @@ class AiAgentDashboardRestoreFlowTest : BasePlatformTestCase() {
         )
     }
 
-    // The menu offers Restore Agent for a terminal that the plugin cannot restore, and the answer is the reason.
-    fun testARestoreOfOneTerminalThatHasNoCommandReportsWhyWithoutStartingAnything() {
+    // A record of Amp, which the plugin no longer knows, is not offered, and nothing is started for it.
+    fun testARecordOfAmpOffersNothingAndStartsNothing() {
         remember(AgentRecord("Local", 0, "amp", null))
         val local = tab("Local")
         restartedWith(local)
         source.listTabs()
-        val target =
-            TerminalTarget(
-                projectId,
-                model.restorable.value
-                    .getValue(projectId)
-                    .single()
-                    .terminalId,
-            )
 
-        model.restoreAgent(target)
-
-        assertEquals(listOf(RestoreOutcome.NOT_SUPPORTED), reports.single().results.map { it.outcome })
+        assertEquals(emptyMap<String, Any>(), model.restorable.value)
         assertEquals(emptyList<String>(), journal)
         assertEquals(emptyList<String>(), source.restoreEvents)
     }

@@ -41,7 +41,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertEquals("C-2, C-3, C-5", emptyList<String>(), firstSentenceProblems(description.text))
     }
 
-    fun testTheSevenAgentsAreNamedInOneSentenceAfterTheFirst() {
+    fun testTheSixAgentsAreNamedInOneSentenceAfterTheFirst() {
         assertEquals("C-5", emptyList<String>(), agentsProblems(description.text))
     }
 
@@ -81,7 +81,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     // forbids, claims no state for an agent that has none, and names an agent only in the opening of the description, by its full name.
     fun testTheDescriptionAndTheChangeNotesMakeNoUnsupportedClaim() {
         assertEquals("the description", emptyList<String>(), claimProblems(description))
-        assertEquals("the change notes", emptyList<String>(), claimProblems(notes))
+        assertEquals("the change notes", emptyList<String>(), claimProblems(notes, notes = true))
     }
 
     // S-11, K-4: Focus Mode is a headline feature, the second item, under its own name.
@@ -279,7 +279,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     }
 
     fun testTheCheckOfTheAgentsRejectsAMissingOrMisorderedName() {
-        val names = "Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp"
+        val names = "Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity"
 
         assertEquals("Watches the agents you run in the IDE terminal: $names.", AGENTS_SENTENCE)
         assertEquals(emptyList<String>(), agentsProblems("Open. Watches the agents you run in the IDE terminal: $names. Then."))
@@ -287,20 +287,20 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertTrue(
             "a missing name",
             agentsProblems(
-                "Open. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Amp. Then.",
+                "Open. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok and Antigravity. Then.",
             ).isNotEmpty(),
         )
         assertTrue(
             "another order",
             agentsProblems(
-                "Open. Watches the agents you run in the IDE terminal: Codex, Claude Code, Gemini CLI, Grok, Kimi Code, Antigravity and Amp. Then.",
+                "Open. Watches the agents you run in the IDE terminal: Codex, Claude Code, Gemini CLI, Grok, Kimi Code and Antigravity. Then.",
             ).isNotEmpty(),
         )
         assertTrue("no agent", agentsProblems("Open. Nothing here. Then.").isNotEmpty())
         assertTrue(
             "two sentences",
             agentsProblems(
-                "Open. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI. And Grok, Kimi Code, Antigravity and Amp.",
+                "Open. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI. And Grok, Kimi Code and Antigravity.",
             ).isNotEmpty(),
         )
         assertTrue(
@@ -312,7 +312,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertTrue(
             "an alias inside the list",
             agentsProblems(
-                "Open. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Gemini Pro, Grok, Kimi Code, Antigravity and Amp. Then.",
+                "Open. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Gemini Pro, Grok, Kimi Code and Antigravity. Then.",
             ).isNotEmpty(),
         )
     }
@@ -362,7 +362,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertEquals(emptyList<String>(), problems("One click", "A notification when an agent asks"))
         assertEquals(listOf("item 2 names Gemini CLI"), problems("One click", "Shows whether Gemini CLI is working"))
         assertEquals(listOf("item 1 names Claude Code"), problems("Claude Code shows whether it works"))
-        assertEquals(listOf("item 1 names Amp"), problems("Amp <b>asks</b> you"))
+        assertEquals(listOf("item 1 names Antigravity"), problems("Antigravity <b>asks</b> you"))
         assertEquals("a word that only contains a name", emptyList<String>(), problems("An example of a campaign"))
         assertEquals("a name in a comment", emptyList<String>(), problems("One click<!-- Grok -->"))
     }
@@ -389,7 +389,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
             new: String,
         ): List<String> {
             assertTrue("the fixture changes the notes: $old", realNotes.contains(old))
-            return claimProblems(read(realNotes.replace(old, new)))
+            return claimProblems(read(realNotes.replace(old, new)), notes = true)
         }
 
         assertEquals("the real description is the baseline", emptyList<String>(), problems(read(real)))
@@ -397,7 +397,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         // (a) a bullet that claims a state without the full name of an agent
         for (claim in listOf(
             "Shows whether every agent is working",
-            "Shows the state of all seven agents",
+            "Shows the state of all six agents",
             "Shows what each agent does",
             "States for all your agents",
             "States for Gemini and Kimi",
@@ -409,20 +409,20 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         for (claim in listOf(
             "Watches the agents you run in the IDE terminal: all agents.",
             "Shows the state of all agents.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp and every agent.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity, Amp and Gemini.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp, and shows the state of Gemini CLI.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp, and shows what each agent does.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Amp.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity and every agent.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Gemini.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity, and shows the state of Gemini CLI.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity, and shows what each agent does.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok and Antigravity.",
         )) {
             assertTrue("the second sentence: $claim", inDescription(agentsClaim, claim).isNotEmpty())
         }
         // The sentence of the agents is a pure list: an alias or a clause after or inside it is a claim of its own.
         for (changed in listOf(
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp, reports when Antigravity AI is working.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp, reports when Antigravity AI starts.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Gemini Pro, Grok, Kimi Code, Antigravity and Amp.",
-            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp and Claude Opus.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity, reports when Antigravity AI is working.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity, reports when Antigravity AI starts.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Gemini Pro, Grok, Kimi Code and Antigravity.",
+            "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity and Claude Opus.",
         )) {
             assertTrue("an insertion: $changed", inDescription(agentsClaim, changed).isNotEmpty())
             val onlyTheClaimCheck = claimProblems(read(real.replace(agentsClaim, changed)))
@@ -431,16 +431,18 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         // (c) a third sentence
         assertTrue("a third sentence", inDescription(agentsClaim, "$agentsClaim Nothing is missed.").isNotEmpty())
         assertTrue("a third sentence with a promise", inDescription(agentsClaim, "$agentsClaim It shows every agent.").isNotEmpty())
-        assertTrue("a third sentence with a state", inDescription(agentsClaim, "$agentsClaim Amp shows its state.").isNotEmpty())
+        assertTrue("a third sentence with a state", inDescription(agentsClaim, "$agentsClaim Antigravity shows its state.").isNotEmpty())
         // (d) the change notes
         for (claim in listOf("States for all agents", "States for Gemini CLI", "Never miss an agent", "Fewer interruptions from agents")) {
             assertTrue("the change notes: $claim", inNotes(NOTES_ITEM, claim).isNotEmpty())
         }
+        assertEquals("a full name in an item of the notes", emptyList<String>(), inNotes(NOTES_ITEM, "Shows when Antigravity asks"))
         // (e) a short name or another spelling of an agent, in each part
         for (name in listOf("Gemini", "Kimi", "Claude", "Claude-Code", "GeminiCLI", "ClaudeCode", "Antigravity AI", "grok", "codex")) {
             assertTrue("a bullet: $name", inDescription(bullet, "States for $name").isNotEmpty())
             assertTrue("the opening: $name", inDescription("that need you.", "that need $name.").isNotEmpty())
-            assertTrue("the change notes: $name", inNotes(NOTES_ITEM, "States for $name").isNotEmpty())
+            // "Antigravity AI" is left after the full name is taken out of the notes, so only the description tells it from the name.
+            if (name != "Antigravity AI") assertTrue("the change notes: $name", inNotes(NOTES_ITEM, "States for $name").isNotEmpty())
         }
         assertEquals("a plain bullet is fine", emptyList<String>(), inDescription(bullet, "One click to the terminal"))
     }
@@ -494,7 +496,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertEquals(
             emptyList<String>(),
             problems(
-                "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.",
+                "Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity.",
                 "x",
             ),
         )
@@ -502,7 +504,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
             emptyList<String>(),
             problems("Open.", "Shows what Claude Code, Codex and Grok do", "A notification when an agent asks"),
         )
-        for (agent in listOf("Gemini CLI", "Kimi Code", "Antigravity", "Amp")) {
+        for (agent in listOf("Gemini CLI", "Kimi Code", "Antigravity")) {
             assertEquals(
                 "in the opening",
                 1,
@@ -593,7 +595,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private fun agentsSentence(text: String): String? = sentences(text).firstOrNull { s -> AGENTS.any { s.contains(it) } }
 
     /**
-     * What is wrong with the naming of the seven agents in [text]: the first sentence that names an agent is the list and nothing else,
+     * What is wrong with the naming of the six agents in [text]: the first sentence that names an agent is the list and nothing else,
      * [AGENTS_SENTENCE], so an alias, a clause or a claim in it is a difference (C-5).
      */
     private fun agentsProblems(text: String): List<String> {
@@ -636,14 +638,24 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
      * What is wrong with the claims in the whole visible text of [listing] (the description or the change notes): none of the promises that
      * the design forbids (S-3, S-5, S-7: "every", "always", "never", "all your", all, each or every agent, fewer interruptions), no short name
      * or other spelling of an agent anywhere but in the one sentence that lists the agents, [AGENTS_SENTENCE] (an alias that stands in it
-     * makes it another sentence, which is not taken out), and no agent named in an item (C-5).
+     * makes it another sentence, which is not taken out), and no agent named in an item (C-5). The change notes ([notes]) are the one place
+     * where an item names an agent by its full name, so that the reader knows which one the change is about; the state of Antigravity and of
+     * Kimi Code (with its hook) may be claimed there, and a short name or another spelling is still a problem.
      */
-    private fun claimProblems(listing: Listing): List<String> {
+    private fun claimProblems(
+        listing: Listing,
+        notes: Boolean = false,
+    ): List<String> {
         val problems = mutableListOf<String>()
         for (promise in PROMISES) promise.findAll(listing.text).forEach { problems += "a promise: '${it.value}'" }
-        val rest = listing.text.replace(AGENTS_SENTENCE, " ")
+        var rest = listing.text.replace(AGENTS_SENTENCE, " ")
+        if (notes) for (name in AGENTS) rest = rest.replace(Regex("(?<![\\w-])${Regex.escape(name)}(?![\\w-])"), " ")
         for (name in AGENT_STEMS) if (rest.contains(name, ignoreCase = true)) problems += "'$name' is not the full name of an agent"
-        return problems + stateProblems(listing) + itemNamesProblems(listing)
+        return if (notes) {
+            problems + stateProblems(listing, NOTES_STATE_AGENTS)
+        } else {
+            problems + stateProblems(listing) + itemNamesProblems(listing)
+        }
     }
 
     /** What is wrong with the items of [listing]: none names an agent, because the names stand once, in the opening (C-5). */
@@ -687,12 +699,15 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
 
     /**
      * What is wrong with the states in [listing]: no sentence of the opening and no item that speaks of a state (what the agent does, asks,
-     * waits for, has finished) names an agent that has none: Gemini CLI, Kimi Code, Antigravity or Amp (S-4, S-5).
+     * waits for, has finished) names an agent that has none: Gemini CLI, Kimi Code or Antigravity (S-4, S-5).
      */
-    private fun stateProblems(listing: Listing): List<String> =
+    private fun stateProblems(
+        listing: Listing,
+        stateAgents: List<String> = STATE_AGENTS,
+    ): List<String> =
         (sentences(listing.opening) + listing.items.map { it.text })
             .filter { it.contains(STATE_WORDS) }
-            .flatMap { block -> AGENTS.filter { it !in STATE_AGENTS && block.contains(it) }.map { "a state is claimed for $it: $block" } }
+            .flatMap { block -> AGENTS.filter { it !in stateAgents && block.contains(it) }.map { "a state is claimed for $it: $block" } }
 
     /** What is wrong with the item: one plain clause of at most 10 words, with no bold lead-in and no dash (B-4). */
     private fun itemProblems(item: Item): List<String> {
@@ -812,12 +827,13 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "Works in IDE 2026.1 and 2026.2 too"
+        const val NOTES_ITEM = "Notifications name the agent"
         const val NOTES_OPENING = "Changes since the first release."
-        val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity", "Amp")
+        val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")
+        val NOTES_STATE_AGENTS = STATE_AGENTS + listOf("Antigravity", "Kimi Code")
 
-        // The one sentence that names the agents: nothing but the seven names, in this order (C-5).
+        // The one sentence that names the agents: nothing but the six names, in this order (C-5).
         val AGENTS_SENTENCE = "Watches the agents you run in the IDE terminal: ${AGENTS.dropLast(
             1,
         ).joinToString(", ")} and ${AGENTS.last()}."
@@ -827,8 +843,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
                 RegexOption.IGNORE_CASE,
             )
 
-        // What is left of an agent name after the full names are taken out: a short name, a joined name, a name in another case. Not "amp",
-        // which is part of other words; a bare "Amp" is caught by the full name.
+        // What is left of an agent name after the full names are taken out: a short name, a joined name, a name in another case.
         val AGENT_STEMS = listOf("claude", "codex", "gemini", "grok", "kimi", "antigravity")
 
         // The promises of S-3 and S-7 that the text never makes, in any part of the description and of the change notes.
@@ -836,7 +851,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
             listOf(
                 "\\b(every|always|never|instantly)\\b",
                 "\\ball your\\b",
-                "\\b(all|each)(\\s+(of|your|the|seven))*\\s+(seven|agents?)\\b",
+                "\\b(all|each)(\\s+(of|your|the|six))*\\s+(six|agents?)\\b",
                 "\\b(fewer (interruptions|prompts)|approve faster)\\b",
             ).map { Regex(it, RegexOption.IGNORE_CASE) }
 

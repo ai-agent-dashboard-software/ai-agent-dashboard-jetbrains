@@ -76,13 +76,4 @@ internal val harnessCatalogue =
             Harness("antigravity-cli", "Antigravity"),
             executables = setOf("agy"),
         ),
-        // A script of node. A process shows the launcher that npm or Homebrew created (`node /opt/homebrew/bin/amp`),
-        // so a script with this name in a directory named `bin` or `.bin` is reported as this harness, also when it is
-        // another script that has the same name. Not verified on a running process: the launcher shape was checked on an
-        // installed package.
-        HarnessSignature(
-            Harness("amp", "Amp"),
-            scripts = setOf("amp"),
-            packages = listOf("/@sourcegraph/amp/"),
-        ),
     )

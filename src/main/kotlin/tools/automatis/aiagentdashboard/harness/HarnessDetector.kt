@@ -84,7 +84,7 @@ object HarnessDetector {
         val directories = names.joinToString("/", prefix = "/")
         harnessCatalogue.firstOrNull { signature -> signature.packages.any { it in directories } }?.let { return it.harness }
         // Without the package directory, a process shows only the launcher that npm, Homebrew or nvm created in a
-        // `bin` directory, or that npx put in `node_modules/.bin` (`node /opt/homebrew/bin/amp`), so the launcher name
+        // `bin` directory, or that npx put in `node_modules/.bin` (`node /opt/homebrew/bin/gemini`), so the launcher name
         // in a path that starts with `/` and has such a parent directory is accepted. A relative path is not: the
         // working directory of the process is not known. The rule is for systems other than Windows, where a
         // product is started through the shim above and there is no launcher link to name.
@@ -160,8 +160,8 @@ object HarnessDetector {
 
     private val launcherDirectories = setOf("bin", ".bin")
 
-    // The names of a path without empty parts, `.` and `..`: `/work/node_modules/@sourcegraph/amp/../../../server.js`
-    // runs `/work/server.js`, not the package, and `tools/..//bin/amp` is still relative.
+    // The names of a path without empty parts, `.` and `..`: `/work/node_modules/@google/gemini-cli/../../../server.js`
+    // runs `/work/server.js`, not the package, and `tools/..//bin/gemini` is still relative.
     private fun nameComponents(path: String): List<String> {
         val names = mutableListOf<String>()
         for (part in path.split('/')) {

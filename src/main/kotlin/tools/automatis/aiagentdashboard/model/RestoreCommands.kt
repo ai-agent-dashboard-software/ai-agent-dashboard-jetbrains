@@ -13,8 +13,7 @@ import tools.automatis.aiagentdashboard.harness.harnessCatalogue
 internal object RestoreCommands {
     private const val RESUME = "claude --resume "
 
-    // The command of each harness that continues the latest session of the directory in which the shell runs. Amp has none: it is not
-    // restored.
+    // The command of each harness that continues the latest session of the directory in which the shell runs.
     private val continueLatest =
         mapOf(
             AgentTitle.CLAUDE_CODE to "claude --continue",
@@ -43,7 +42,7 @@ enum class RestoreOutcome {
     /** The terminal is one of several of the project whose agents are of one harness: each would continue the same session. */
     SEVERAL_TERMINALS,
 
-    /** The harness has no command that restores a session, as Amp. */
+    /** The harness has no command that restores a session. */
     NOT_SUPPORTED,
 
     /** The tab did not start its shell in time. */

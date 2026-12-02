@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tools.automatis.aiagentdashboard.TerminalTarget
+import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 
@@ -53,6 +54,24 @@ class WaitingTerminalNotifierTest {
     ) {
         fixture.update(alpha(from))
         fixture.update(alpha(to))
+    }
+
+    @Test
+    fun theAlertCarriesTheProductNameOfTheHarnessOfTheTerminal() {
+        val kimi = Harness("kimi-code", "Kimi Code")
+        val withHarness = { state: AgentState ->
+            project("/work/alpha", "alpha", terminal("t1", state).copy(harness = kimi))
+        }
+        fixture.update(withHarness(AgentState.WORKING))
+        fixture.update(withHarness(AgentState.FINISHED))
+
+        assertEquals(
+            "Kimi Code",
+            alerts.balloons
+                .single()
+                .alert.agentName,
+        )
+        assertEquals("Kimi Code", alerts.systems.single().agentName)
     }
 
     @Test

@@ -11,7 +11,7 @@ import tools.automatis.aiagentdashboard.model.RestoreStep
 /** The texts of the offer and of the result of the restore of agents, as the user reads them. */
 class RestoreTextsTest : BasePlatformTestCase() {
     private val codex = Harness("codex", "Codex")
-    private val amp = Harness("amp", "Amp")
+    private val kimi = Harness("kimi-code", "Kimi Code")
 
     private fun result(
         title: String,
@@ -62,7 +62,7 @@ class RestoreTextsTest : BasePlatformTestCase() {
             RestoreTexts.skippedLines(
                 listOf(
                     result("a", RestoreOutcome.SEVERAL_TERMINALS),
-                    result("b", RestoreOutcome.NOT_SUPPORTED, amp),
+                    result("b", RestoreOutcome.NOT_SUPPORTED, kimi),
                     withLine("c", RestoreOutcome.DID_NOT_START, "grok -c"),
                     withLine("d", RestoreOutcome.BUSY, "codex resume --last"),
                     withLine("e", RestoreOutcome.FAILED, "grok -c"),
@@ -75,7 +75,7 @@ class RestoreTextsTest : BasePlatformTestCase() {
         assertEquals(
             listOf(
                 "a: several terminals run Codex",
-                "b: Amp cannot be restored",
+                "b: Kimi Code cannot be restored",
                 "c: tab did not start. Run by hand: grok -c",
                 "d: terminal was busy. Run by hand: codex resume --last",
                 "e: IDE error",

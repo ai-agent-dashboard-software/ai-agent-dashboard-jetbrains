@@ -11,6 +11,10 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.ui.SystemNotifications
 import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
+import tools.automatis.aiagentdashboard.AiAgentDashboardIcons
+import tools.automatis.aiagentdashboard.HarnessMarkIcon
+import tools.automatis.aiagentdashboard.HarnessMarks
+import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.storedNameOf
 import java.lang.reflect.InvocationTargetException
@@ -25,12 +29,21 @@ internal const val NOTIFICATION_GROUP_ID = "AiAgentDashboard.AgentWaits"
 /** The most UTF-16 units of the name of a terminal or of a project that a notification shows. The rest of a long name is replaced by an ellipsis. */
 internal const val MAX_NOTIFIED_NAME_LENGTH = 60
 
-/** One terminal that started to wait, as the user is told about it. The names are not cut yet, see [WaitingTexts]. */
+/**
+ * One terminal that started to wait, as the user is told about it. The names are not cut yet, see [WaitingTexts].
+ *
+ * @param harness the harness that runs in the terminal, or null when the terminal has none: the texts then say "Agent" and the
+ * notification has the icon of the plugin; otherwise they name its product and the icon is its mark
+ */
 internal data class WaitingAlert(
     val projectName: String,
     val terminalTitle: String,
     val kind: AgentState,
-)
+    val harness: Harness? = null,
+) {
+    /** The product name of the harness, or null. */
+    val agentName: String? get() = harness?.productName
+}
 
 /** A notification of the IDE that is on the screen or in the log. */
 internal fun interface ShownNotification {
@@ -91,20 +104,40 @@ internal object WaitingTexts {
     /** The title as plain text: the name of the project. */
     fun plainTitle(alert: WaitingAlert): String = plainName(alert.projectName)
 
-    /** The content as plain text: the name of the terminal and what the agent does. */
-    fun plainContent(alert: WaitingAlert): String = AiAgentDashboardBundle.message(contentKey(alert.kind), plainName(alert.terminalTitle))
+    /**
+     * The content as plain text: the name of the agent, what it does and the name of the terminal. A terminal name that already holds
+     * the name of the agent (the title "Antigravity · asks", "✳ Claude Code") is not repeated: the content is then the agent and what it does.
+     */
+    fun plainContent(alert: WaitingAlert): String = content(alert) { it }
 
     /** The title as the HTML of a notification of the IDE. */
     fun htmlTitle(alert: WaitingAlert): String = StringUtil.escapeXmlEntities(plainTitle(alert))
 
-    /** The content as the HTML of a notification of the IDE: only the name is escaped, the text around it is ours. */
-    fun htmlContent(alert: WaitingAlert): String =
-        AiAgentDashboardBundle.message(contentKey(alert.kind), StringUtil.escapeXmlEntities(plainName(alert.terminalTitle)))
+    /** The content as the HTML of a notification of the IDE: only the names are escaped, the text around them is ours. */
+    fun htmlContent(alert: WaitingAlert): String = content(alert, StringUtil::escapeXmlEntities)
 
-    private fun contentKey(kind: AgentState): String =
+    private fun content(
+        alert: WaitingAlert,
+        escape: (String) -> String,
+    ): String {
+        val product = plainName(alert.agentName ?: "")
+        val agent = escape(product.ifEmpty { AiAgentDashboardBundle.message("notification.agentWaits.genericAgent") })
+        val terminal = plainName(alert.terminalTitle)
+        val repeats = terminal.isEmpty() || (product.isNotEmpty() && terminal.contains(product, ignoreCase = true))
+        return if (repeats) {
+            AiAgentDashboardBundle.message(contentKey(alert.kind, withTerminal = false), agent)
+        } else {
+            AiAgentDashboardBundle.message(contentKey(alert.kind, withTerminal = true), agent, escape(terminal))
+        }
+    }
+
+    private fun contentKey(
+        kind: AgentState,
+        withTerminal: Boolean,
+    ): String =
         when (kind) {
-            AgentState.YOUR_TURN -> "notification.agentWaits.yourTurn"
-            AgentState.FINISHED -> "notification.agentWaits.finished"
+            AgentState.YOUR_TURN -> if (withTerminal) "notification.agentWaits.yourTurn" else "notification.agentWaits.yourTurn.agentOnly"
+            AgentState.FINISHED -> if (withTerminal) "notification.agentWaits.finished" else "notification.agentWaits.finished.agentOnly"
             else -> throw IllegalArgumentException("$kind is not a state that waits for the user")
         }
 
@@ -143,6 +176,7 @@ internal class IdeWaitAlerts(
             .getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(WaitingTexts.htmlTitle(alert), WaitingTexts.htmlContent(alert), NotificationType.INFORMATION)
+            .setIcon(alert.harness?.let { HarnessMarkIcon(HarnessMarks.icon(it)) } ?: AiAgentDashboardIcons.ToolWindow)
             .addAction(NotificationAction.createSimple(AiAgentDashboardBundle.message("notification.agentWaits.switch"), onSwitch))
 
     override fun showBalloon(

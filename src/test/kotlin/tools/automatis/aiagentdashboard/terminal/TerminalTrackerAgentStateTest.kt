@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tools.automatis.aiagentdashboard.InlineTasks
+import tools.automatis.aiagentdashboard.agent.AgyTitles
 import tools.automatis.aiagentdashboard.agent.BoundedSessionReader
 import tools.automatis.aiagentdashboard.agent.ReadMarkers
 import tools.automatis.aiagentdashboard.agent.ReadResult
@@ -34,6 +35,7 @@ class TerminalTrackerAgentStateTest {
     private val codex = Harness("codex", "Codex")
     private val grok = Harness("grok", "Grok")
     private val kimi = Harness("kimi-code", "Kimi Code")
+    private val antigravity = Harness("antigravity-cli", "Antigravity")
 
     private val source = FakeTerminalSource()
     private val published = mutableListOf<List<TerminalEntry>>()
@@ -190,6 +192,39 @@ class TerminalTrackerAgentStateTest {
 
         title(terminal, "session - grok")
         assertEquals(AgentState.FINISHED, stateOf())
+    }
+
+    @Test
+    fun antigravityWorksAsksAndFinishesWithTheTitlesOfThePluginScript() {
+        val terminal = terminal(antigravity)
+
+        title(terminal, AgyTitles.STARTING)
+        assertEquals(AgentState.IDLE, stateOf())
+
+        title(terminal, AgyTitles.IDLE)
+        assertEquals(AgentState.IDLE, stateOf())
+
+        title(terminal, AgyTitles.WORKING)
+        assertEquals(AgentState.WORKING, stateOf())
+
+        title(terminal, AgyTitles.ASKS)
+        assertEquals(AgentState.YOUR_TURN, stateOf())
+
+        title(terminal, AgyTitles.WORKING)
+        assertEquals(AgentState.WORKING, stateOf())
+
+        title(terminal, AgyTitles.IDLE)
+        assertEquals(AgentState.FINISHED, stateOf())
+    }
+
+    @Test
+    fun antigravityWithATitleThatIsNotFromThePluginScriptIsIdleAsBefore() {
+        val terminal = terminal(antigravity)
+
+        title(terminal, "$spinner working")
+        title(terminal, "Antigravity")
+
+        assertEquals(AgentState.IDLE, stateOf())
     }
 
     @Test

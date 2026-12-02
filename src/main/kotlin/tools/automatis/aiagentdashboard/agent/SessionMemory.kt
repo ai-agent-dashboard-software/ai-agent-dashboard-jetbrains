@@ -22,6 +22,11 @@ package tools.automatis.aiagentdashboard.agent
  * The [sessionId] is kept apart from all of this: it is the id in the newest usable result, ordered by marker alone, and neither the
  * floor nor [forget] touch it, because the id says nothing of a turn. A usable result replaces it, also with no id, so the last value
  * that a read gave wins, and a failed attempt changes nothing.
+ *
+ * The id says nothing of a conversation either. Claude Code names its session when it starts and keeps no transcript before the first
+ * message, so `claude --resume <id>` of a session that never had a turn says that it found no conversation. [markTurn] notes that the
+ * harness worked in the session that the memory holds, and [hasConversation] tells whether the present id is the one of such a session. The
+ * id that a read gives after another one (`/clear`, `/resume`) is not, until the harness works in it.
  */
 internal class SessionMemory {
     /** A status and the marker of the read that gave it, or of the moment that the fallback set it. */
@@ -34,9 +39,23 @@ internal class SessionMemory {
     private var floor = 0L
     private var sessionIdMarker = 0L
 
+    // The id of the session in which the harness worked, and whether it worked before any id was read, so that the first id read after it is
+    // the one of that session.
+    private var conversationId: String? = null
+    private var workedBeforeAnId = false
+
     /** The session id that the newest usable result gave, or null when that result had none or no read was usable yet. */
     var sessionId: String? = null
         private set
+
+    /** Whether the harness worked in the session that [sessionId] names, which is whether the session has a conversation to resume. */
+    val hasConversation: Boolean get() = sessionId != null && sessionId == conversationId
+
+    /** The harness works now: the session that the memory holds has a conversation, or the first id that is read next names it. */
+    fun markTurn() {
+        val id = sessionId
+        if (id != null) conversationId = id else workedBeforeAnId = true
+    }
 
     // The markers of the latest failed attempts that are later than the newest usable result, oldest first; two are enough.
     private val failed = ArrayDeque<Long>()
@@ -50,6 +69,10 @@ internal class SessionMemory {
         if (outcome.status != null && outcome.marker > sessionIdMarker) {
             sessionIdMarker = outcome.marker
             sessionId = outcome.sessionId
+            if (workedBeforeAnId && outcome.sessionId != null) {
+                conversationId = outcome.sessionId
+                workedBeforeAnId = false
+            }
         }
         val newest = known?.marker ?: 0L
         if (outcome.marker <= maxOf(floor, newest)) return

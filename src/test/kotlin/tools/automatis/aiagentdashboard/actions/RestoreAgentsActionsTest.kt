@@ -44,14 +44,18 @@ class RestoreAgentsActionsTest : BasePlatformTestCase() {
 
     private fun contextOf(target: TerminalTarget?) = SimpleDataContext.builder().add(AiAgentDashboardPanel.TARGET_TERMINAL, target).build()
 
-    // The model of the application, because the actions use it: the project has one agent that can be restored, and one that cannot.
+    // The model of the application, because the actions use it: the project has one agent that can be restored, and two of one harness that cannot.
     private fun modelWithAnOffer(): AiAgentDashboardModel {
         TestTerminalService.install(project, testRootDisposable)
         val model = newTestModelOfTheApplication()
         val id = AiAgentDashboardModel.idOf(project)
         service<AiAgentDashboardExpansionState>().setAgentRecords(
             id,
-            listOf(AgentRecord("one", 0, "claude-code", first), AgentRecord("two", 0, "amp", null)),
+            listOf(
+                AgentRecord("one", 0, "claude-code", first),
+                AgentRecord("two", 0, "codex", null),
+                AgentRecord("four", 0, "codex", null),
+            ),
         )
         model.projectClosed(project)
         model.projectOpened(project)
@@ -61,6 +65,7 @@ class RestoreAgentsActionsTest : BasePlatformTestCase() {
                 TerminalEntry("t1", "one", TerminalState.NOT_STARTED),
                 TerminalEntry("t2", "two", TerminalState.NOT_STARTED),
                 TerminalEntry("t3", "three", TerminalState.RUNNING, codex, AgentState.IDLE),
+                TerminalEntry("t4", "four", TerminalState.NOT_STARTED),
             ),
         )
         model.tabsListed(id, null)
@@ -124,7 +129,7 @@ class RestoreAgentsActionsTest : BasePlatformTestCase() {
 
         assertTrue(updated(restoreAgent, contextOf(TerminalTarget(id, "t1"))).isVisible)
         assertTrue(
-            "a terminal that cannot be restored is told why in the result",
+            "a terminal that is not restored is told why in the result",
             updated(restoreAgent, contextOf(TerminalTarget(id, "t2"))).isVisible,
         )
         assertFalse("a terminal that runs", updated(restoreAgent, contextOf(TerminalTarget(id, "t3"))).isVisible)

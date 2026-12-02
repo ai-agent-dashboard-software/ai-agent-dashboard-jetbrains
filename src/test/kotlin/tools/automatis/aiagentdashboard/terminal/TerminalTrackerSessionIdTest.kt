@@ -1,7 +1,9 @@
 package tools.automatis.aiagentdashboard.terminal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tools.automatis.aiagentdashboard.InlineTasks
 import tools.automatis.aiagentdashboard.agent.ReadMarkers
@@ -116,6 +118,97 @@ class TerminalTrackerSessionIdTest {
         runDetection()
 
         assertNull("the id of the process that is gone is not the id of the one that replaced it", latest.single().sessionId)
+    }
+
+    @Test
+    fun aSessionThatHasHadNoTurnHasNoConversation() {
+        terminal(claude)
+        fileSays[101] = SessionStatus.OTHER to first
+
+        runDetection()
+
+        assertEquals("the id is known: Claude Code names its session when it starts", first, latest.single().sessionId)
+        assertFalse("it keeps no transcript before the first message, so there is nothing to resume", latest.single().conversationStarted)
+    }
+
+    @Test
+    fun aTurnInTheSessionGivesItAConversation() {
+        val terminal = terminal(claude)
+        fileSays[101] = SessionStatus.OTHER to first
+        runDetection()
+
+        terminal.applicationTitle = "\u25D0 Claude Code"
+        runDetection()
+
+        assertTrue(latest.single().conversationStarted)
+        assertEquals(first, latest.single().sessionId)
+    }
+
+    @Test
+    fun aTurnBeforeTheFirstReadOfTheIdGivesTheFirstIdAConversation() {
+        val terminal = terminal(claude)
+        fileSays[101] = SessionStatus.OTHER to first
+        // The file is not read while the harness works, so the id is not known at the first turn: it is read when the turn ends.
+        terminal.applicationTitle = "\u25D0 Claude Code"
+        runDetection()
+        assertNull(latest.single().sessionId)
+
+        terminal.applicationTitle = "\u2733 Claude Code"
+        runDetection()
+
+        assertEquals(first, latest.single().sessionId)
+        assertTrue(latest.single().conversationStarted)
+    }
+
+    @Test
+    fun aSessionThatTheClearOrTheResumeOfTheHarnessStartsHasNoConversationUntilItWorks() {
+        val terminal = terminal(claude)
+        fileSays[101] = SessionStatus.OTHER to first
+        runDetection()
+        terminal.applicationTitle = "\u25D0 Claude Code"
+        runDetection()
+        terminal.applicationTitle = "\u2733 Claude Code"
+        runDetection()
+        assertEquals(first, latest.single().sessionId)
+        assertTrue(latest.single().conversationStarted)
+
+        fileSays[101] = SessionStatus.OTHER to second
+        runDetection()
+        assertEquals(second, latest.single().sessionId)
+        assertFalse("the new session has had no turn", latest.single().conversationStarted)
+
+        terminal.applicationTitle = "\u25D1 Claude Code"
+        runDetection()
+        assertTrue(latest.single().conversationStarted)
+    }
+
+    @Test
+    fun aNewProcessHasNoConversationOfTheOneBefore() {
+        val terminal = terminal(claude)
+        fileSays[101] = SessionStatus.OTHER to first
+        runDetection()
+        terminal.applicationTitle = "\u25D0 Claude Code"
+        runDetection()
+        terminal.applicationTitle = "\u2733 Claude Code"
+        runDetection()
+        assertTrue(latest.single().conversationStarted)
+
+        processVersion[100] = 1
+        fileSays.remove(101)
+        fileSays[101] = SessionStatus.OTHER to first
+        runDetection()
+
+        assertFalse(latest.single().conversationStarted)
+    }
+
+    @Test
+    fun theOtherHarnessesHaveNoConversationFlag() {
+        val terminal = terminal(codex)
+        terminal.applicationTitle = "\u280B working"
+
+        runDetection()
+
+        assertFalse(latest.single().conversationStarted)
     }
 
     @Test

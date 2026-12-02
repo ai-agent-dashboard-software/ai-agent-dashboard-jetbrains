@@ -3,7 +3,7 @@
     <name>AI Agent Dashboard</name>
     <vendor url="https://www.linkedin.com/in/nick-maximenko/">Mykola Maksymenko</vendor>
     <description><![CDATA[
-    <p>Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code, Antigravity and Amp.</p>
+    <p>Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity.</p>
     <ul>
     <li>Terminal tabs of all projects in one panel</li>
     <li>Focus Mode shows only the agents that wait for you</li>
@@ -15,7 +15,9 @@
     <change-notes><![CDATA[
     <p>Changes since the first release.</p>
     <ul>
-    <li>Works in IDE 2026.1 and 2026.2 too</li>
+    <li>Shows when Antigravity and Kimi Code work, ask and finish</li>
+    <li>Notifications name the agent</li>
+    <li>Frames the terminal you type in when the terminal is split</li>
     </ul>
     ]]></change-notes>
 
@@ -30,12 +32,27 @@
         <toolWindow id="AI Agent Dashboard" anchor="left" secondary="true"
                     icon="tools.automatis.aiagentdashboard.AiAgentDashboardIcons.ToolWindow"
                     factoryClass="tools.automatis.aiagentdashboard.AiAgentDashboardToolWindowFactory"/>
+        <applicationConfigurable parentId="tools" id="AiAgentDashboard.Settings"
+                                 instance="tools.automatis.aiagentdashboard.settings.AiAgentDashboardConfigurable"
+                                 bundle="messages.AiAgentDashboardBundle" key="settings.displayName"/>
         <postStartupActivity
                 implementation="tools.automatis.aiagentdashboard.model.AiAgentDashboardProjectActivity"/>
         <notificationGroup id="AiAgentDashboard.AgentWaits" displayType="BALLOON" isLogByDefault="true"
                            bundle="messages.AiAgentDashboardBundle" key="notification.group.agentWaits"/>
         <notificationGroup id="AiAgentDashboard.RestoreAgents" displayType="BALLOON" isLogByDefault="true"
                            bundle="messages.AiAgentDashboardBundle" key="notification.group.restoreAgents"/>
+        <notificationGroup id="AiAgentDashboard.AgentHooks" displayType="BALLOON" isLogByDefault="true"
+                           bundle="messages.AiAgentDashboardBundle" key="notification.group.agentHooks"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
+        <shellExecOptionsCustomizer implementation="tools.automatis.aiagentdashboard.kimi.KimiStateEnvironment"/>
+        <shellExecOptionsCustomizer implementation="tools.automatis.aiagentdashboard.agy.AgyStateEnvironment"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
+        <shellExecOptionsCustomizer
+                implementation="tools.automatis.aiagentdashboard.agy.AgyShellExecOptionsCustomizer"/>
     </extensions>
 
     <actions>
@@ -67,5 +84,7 @@
     <applicationListeners>
         <listener class="tools.automatis.aiagentdashboard.model.AiAgentDashboardProjectCloseListener"
                   topic="com.intellij.openapi.project.ProjectCloseListener"/>
+        <listener class="tools.automatis.aiagentdashboard.hooks.HookPluginListener"
+                  topic="com.intellij.ide.plugins.DynamicPluginListener"/>
     </applicationListeners>
 </idea-plugin>

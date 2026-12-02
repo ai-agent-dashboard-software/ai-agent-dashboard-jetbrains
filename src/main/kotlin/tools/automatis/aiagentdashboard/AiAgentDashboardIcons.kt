@@ -1,5 +1,6 @@
 package tools.automatis.aiagentdashboard
 
+import com.intellij.notification.Notification
 import com.intellij.openapi.util.IconLoader
 import com.intellij.ui.AnimatedIcon
 import com.intellij.util.IconUtil
@@ -92,3 +93,6 @@ private class TerminalSizedIcon(
 
     override fun getIconHeight(): Int = frame.iconHeight
 }
+
+/** Gives the notification the icon of the plugin, the one of its tool window, instead of the default one of its type. Returns the notification. */
+internal fun Notification.withPluginIcon(): Notification = setIcon(AiAgentDashboardIcons.ToolWindow)

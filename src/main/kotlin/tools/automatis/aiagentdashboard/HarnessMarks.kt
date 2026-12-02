@@ -5,9 +5,11 @@ import com.intellij.ui.scale.JBUIScale
 import tools.automatis.aiagentdashboard.harness.Harness
 import java.awt.Color
 import java.awt.Component
+import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.geom.Path2D
+import javax.swing.Icon
 import javax.swing.JComponent
 import kotlin.math.ceil
 import kotlin.math.pow
@@ -84,7 +86,6 @@ internal object HarnessMarks {
             "grok" to HarnessMark("GK"),
             "kimi-code" to HarnessMark("KM"),
             "antigravity-cli" to HarnessMark("AG"),
-            "amp" to HarnessMark("AM"),
         )
 
     // The mark of a harness that the table does not know, which the catalogue never gives: two question marks.
@@ -119,6 +120,16 @@ internal object HarnessMarks {
         // The dots of each mark at this grid, made when a mark is painted with it for the first time. They live as long as the grid does,
         // so the one policy that keeps the last scales keeps the dots too, and a grid that is dropped drops its dots.
         private val paths = HashMap<HarnessMark, Path2D.Float>()
+
+        /**
+         * The distance from the top of a box that is [boxHeight] pixels of the user space high to the top of the mark that is centred in
+         * it, in pixels of the user space: a whole number of device pixels, rounded down, so that the dots stay on the pixels of the
+         * screen. It is 0 when the mark fills the box or is higher.
+         */
+        fun topInset(boxHeight: Int): Float {
+            val boxDevice = Math.round(boxHeight * systemScale)
+            return maxOf(0, (boxDevice - deviceHeight) / 2) / systemScale
+        }
 
         /** The dots of [mark] in pixels of the user space: the same object for the same mark as long as this grid is kept. */
         fun dots(mark: HarnessMark): Path2D.Float = paths.getOrPut(mark) { dotsOf(mark) }
@@ -319,7 +330,8 @@ internal class HarnessMark(
     /**
      * Paints the mark in [ink] with its top left corner at [x] and [y], sized for a screen with the scale [systemScale], which is the
      * scale that the row was measured with. When the graphics has another scale, for example an image that is not on a screen, the mark
-     * is still the size of its box and in it, and only the dots are not on whole pixels of that graphics.
+     * is still the size of its box and in it, and only the dots are not on whole pixels of that graphics. [top] moves the mark down
+     * inside a box that is higher than the mark, see [HarnessMarks.Grid.topInset].
      */
     fun paintWith(
         g: Graphics2D,
@@ -327,6 +339,7 @@ internal class HarnessMark(
         y: Int,
         systemScale: Float,
         ink: Color = HarnessMarks.INK,
+        top: Float = 0f,
     ) {
         val path = HarnessMarks.grid(systemScale).dots(this)
         val oldAntialiasing = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING)
@@ -334,14 +347,54 @@ internal class HarnessMark(
         // A dot that is a whole number of device pixels, at a whole pixel, is exact without smoothing, and smoothing would blur it
         // where the screen has a scale that the grid does not follow.
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
-        g.translate(x, y)
+        g.translate(x.toDouble(), y + top.toDouble())
         try {
             g.color = ink
             g.fill(path)
         } finally {
-            g.translate(-x, -y)
+            g.translate(-x.toDouble(), -(y + top.toDouble()))
             g.color = oldColor
             if (oldAntialiasing != null) g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, oldAntialiasing)
         }
+    }
+}
+
+/**
+ * The mark of a harness as an [Icon], for a place that wants an icon, such as a notification: it paints the mark of the rows, with
+ * the grey of the theme, in the width that [HarnessMarks.width] gives for the scale of the screen. The box is as high as a standard
+ * icon, [STANDARD_HEIGHT] pixels, and the mark is painted at the left edge of it and centred vertically: the balloon of a notification
+ * puts the top of its icon at the top of the line of its title, which is as high as a standard icon, so a box that is as high as the
+ * mark would put the mark above the middle of the title. Two icons of the same mark are equal.
+ */
+internal class HarnessMarkIcon(
+    val mark: HarnessMark,
+) : Icon {
+    override fun getIconWidth(): Int = HarnessMarks.width()
+
+    override fun getIconHeight(): Int = maxOf(JBUIScale.scale(STANDARD_HEIGHT), HarnessMarks.height())
+
+    override fun paintIcon(
+        c: Component?,
+        g: Graphics,
+        x: Int,
+        y: Int,
+    ) {
+        val scale = if (c != null) JBUIScale.sysScale(c) else JBUIScale.sysScale()
+        val graphics = g.create() as Graphics2D
+        try {
+            val top = HarnessMarks.grid(scale).topInset(iconHeight)
+            mark.paintWith(graphics, x, y, scale, top = top)
+        } finally {
+            graphics.dispose()
+        }
+    }
+
+    override fun equals(other: Any?): Boolean = other is HarnessMarkIcon && other.mark.letters == mark.letters
+
+    override fun hashCode(): Int = mark.letters.hashCode()
+
+    companion object {
+        /** The height of a standard icon of the platform, before the scale of the IDE: the one of the default icons of a notification. */
+        const val STANDARD_HEIGHT = 16
     }
 }

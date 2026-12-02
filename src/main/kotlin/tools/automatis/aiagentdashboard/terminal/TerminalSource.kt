@@ -103,6 +103,13 @@ interface TerminalHandle {
     val shellPid: Long?
 
     /**
+     * The component of the view of the terminal, or null for a terminal without a view. The component is in the hierarchy of the window
+     * only while the terminal is shown: the tab of a terminal that is not the selected one of its tab row is not. Must be called on the
+     * event dispatch thread.
+     */
+    val viewComponent: Component?
+
+    /**
      * Whether [component] is the view of the terminal or inside it, so that the terminal has the keyboard focus when the
      * component has it. False for a terminal without a view. Must be called on the event dispatch thread.
      */

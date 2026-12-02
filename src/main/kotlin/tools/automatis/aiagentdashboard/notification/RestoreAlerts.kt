@@ -12,6 +12,7 @@ import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.RestoreOutcome
 import tools.automatis.aiagentdashboard.model.RestoreReport
 import tools.automatis.aiagentdashboard.model.RestoreResult
+import tools.automatis.aiagentdashboard.withPluginIcon
 
 /** The id of the notification group of the restore of agents in `plugin.xml`. The user's choices for the group (balloon, sticky, log) are stored under it. */
 internal const val RESTORE_NOTIFICATION_GROUP_ID = "AiAgentDashboard.RestoreAgents"
@@ -136,7 +137,8 @@ internal class IdeRestoreAlerts : RestoreAlerts {
                     StringUtil.escapeXmlEntities(WaitingTexts.plainName(projectName)),
                     RestoreTexts.offerContent(count),
                     NotificationType.INFORMATION,
-                ).addAction(
+                ).withPluginIcon()
+                .addAction(
                     NotificationAction.createSimple(AiAgentDashboardBundle.message("notification.restore.offer.action"), onRestore),
                 )
         notification.notify(projectOf(projectId))
@@ -148,11 +150,12 @@ internal class IdeRestoreAlerts : RestoreAlerts {
             listOf(RestoreTexts.resultSummary(report.results).let(StringUtil::escapeXmlEntities)) +
                 RestoreTexts.skippedLines(report.results).map(StringUtil::escapeXmlEntities)
         val notification: Notification =
-            group().createNotification(
-                StringUtil.escapeXmlEntities(WaitingTexts.plainName(report.projectName)),
-                lines.joinToString("<br>"),
-                NotificationType.INFORMATION,
-            )
+            group()
+                .createNotification(
+                    StringUtil.escapeXmlEntities(WaitingTexts.plainName(report.projectName)),
+                    lines.joinToString("<br>"),
+                    NotificationType.INFORMATION,
+                ).withPluginIcon()
         notification.notify(projectOf(report.projectId))
         return ShownNotification { notification.expire() }
     }
