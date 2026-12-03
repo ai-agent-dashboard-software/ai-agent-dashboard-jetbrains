@@ -87,10 +87,10 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
         }
     }
 
-    fun testPluginVersionIsOneOneFourteen() {
+    fun testPluginVersionIsOneOneFifteen() {
         val plugin = PluginManagerCore.getPlugin(PluginId.getId(PLUGIN_ID))!!
 
-        assertEquals("1.1.14", plugin.version)
+        assertEquals("1.1.15", plugin.version)
     }
 
     private fun readResource(path: String): String {

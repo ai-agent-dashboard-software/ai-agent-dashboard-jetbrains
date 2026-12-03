@@ -197,9 +197,9 @@ class AiAgentDashboardTerminalService(
         project.messageBus.connect(this).subscribe(
             ToolWindowManagerListener.TOPIC,
             object : ToolWindowManagerListener {
+                // Not the overload with the tool window: it is internal API, and JetBrains Marketplace rejects a plugin that uses it.
                 override fun stateChanged(
                     toolWindowManager: ToolWindowManager,
-                    toolWindow: ToolWindow,
                     changeType: ToolWindowManagerListener.ToolWindowManagerEventType,
                 ) = frame.refreshLater()
 

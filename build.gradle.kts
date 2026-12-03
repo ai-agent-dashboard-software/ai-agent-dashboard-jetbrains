@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.1.14"
+version = "1.1.15"
 
 repositories {
     mavenCentral()
@@ -140,11 +140,13 @@ intellijPlatform {
         token = providers.environmentVariable("PUBLISH_TOKEN")
     }
     pluginVerification {
-        // Fail the release check on an incompatible build and on a build that would need an IDE restart.
+        // Fail the release check on an incompatible build, on a build that would need an IDE restart and on a use of the
+        // internal API of the platform: JetBrains Marketplace rejects an update that uses the internal API.
         failureLevel =
             listOf(
                 FailureLevel.COMPATIBILITY_PROBLEMS,
                 FailureLevel.NOT_DYNAMIC,
+                FailureLevel.INTERNAL_API_USAGES,
             )
         // The IDEs are listed in verifierIdes above. With no property set, all of them are verified.
         // -PverifyIdes=GO,WS:263 limits the run to the named ones (CI verifies one IDE per job).
