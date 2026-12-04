@@ -25,15 +25,15 @@ class WaitingNotificationTest : BasePlatformTestCase() {
         terminal: String = "claude",
     ) = WaitingAlert(project, terminal, kind)
 
-    fun testTheGroupIsDeclaredByThePluginAsAnOrdinaryLoggedBalloonWithTheNameOfTheOwner() {
+    fun testTheGroupIsDeclaredByThePluginAsALoggedStickyBalloonWithTheNameOfThePlugin() {
         val group = NotificationGroupManager.getInstance().getNotificationGroup(NOTIFICATION_GROUP_ID)
 
         assertNotNull(group)
         assertEquals("AiAgentDashboard.AgentWaits", group.displayId)
-        assertEquals("BALLOON", group.displayType.name)
+        assertEquals("STICKY_BALLOON", group.displayType.name)
         assertTrue(group.isLogByDefault)
         assertFalse(group.isHideFromSettings)
-        assertEquals("Agents that ask or finish", AiAgentDashboardBundle.message("notification.group.agentWaits"))
+        assertEquals("AI Agent Dashboard: agents that ask or finish", AiAgentDashboardBundle.message("notification.group.agentWaits"))
     }
 
     fun testTheNotificationHasTheGroupTheTitleTheContentAndOneActionThatSwitches() {

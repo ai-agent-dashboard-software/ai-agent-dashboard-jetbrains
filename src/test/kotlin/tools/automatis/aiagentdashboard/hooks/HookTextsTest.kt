@@ -64,7 +64,7 @@ class HookTextsTest : BasePlatformTestCase() {
     }
 
     fun testTheSettingsPageUsesShortStatusWords() {
-        assertEquals("Agent hooks", AiAgentDashboardBundle.message("settings.hooks.title"))
+        assertEquals("Agents", AiAgentDashboardBundle.message("settings.agents.title"))
         assertEquals("Added", AiAgentDashboardBundle.message("settings.hooks.status.ADDED"))
         assertEquals("Not added", AiAgentDashboardBundle.message("settings.hooks.status.NOT_ADDED"))
         assertEquals("Not installed", AiAgentDashboardBundle.message("settings.hooks.status.NOT_INSTALLED"))

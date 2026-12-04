@@ -20,14 +20,18 @@ class RestoreAgentsNotifications(
 ) : Disposable {
     init {
         val model = service<AiAgentDashboardModel>()
+        StickyBalloonDefaults.migrate()
+        val alerts = IdeRestoreAlerts()
         val notifier =
             RestoreOfferNotifier(
                 restorable = model.restorable,
                 reports = model.restoreReports,
                 projects = model.projects,
-                alerts = IdeRestoreAlerts(),
+                alerts = alerts,
                 restore = model::restoreAgents,
             )
+        // The alerts are a child of this service, so that their timer for the result ends with it.
+        Disposer.register(this, alerts)
         Disposer.register(this, notifier)
         notifier.start(scope)
     }

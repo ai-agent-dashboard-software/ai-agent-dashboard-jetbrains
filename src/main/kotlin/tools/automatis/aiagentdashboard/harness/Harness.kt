@@ -15,6 +15,8 @@ data class Harness(
  * How the processes of one [harness] look in a [ProcessSnapshot]. All text is lower case with `/` as separator;
  * [HarnessDetector] normalises a process the same way before it compares.
  *
+ * @param command the name of the program that starts the harness: what the plugin types in a terminal when it starts or resumes an agent
+ * and no program of the user stands in its place, and what the search for the program looks for
  * @param executables file names of the executable, without `.exe`
  * @param directories directories that hold only the program of the harness: any executable inside one is the harness
  * @param scripts file names of the script that an interpreter runs, for a harness that is a script: the launcher that
@@ -25,6 +27,7 @@ data class Harness(
  */
 internal class HarnessSignature(
     val harness: Harness,
+    val command: String,
     val executables: Set<String> = emptySet(),
     val directories: List<String> = emptyList(),
     val scripts: Set<String> = emptySet(),
@@ -40,12 +43,14 @@ internal val harnessCatalogue =
         // The launcher is a link into the versions directory; a system that resolves links reports the version file.
         HarnessSignature(
             Harness("claude-code", "Claude Code"),
+            "claude",
             executables = setOf("claude"),
             directories = listOf("/.local/share/claude/versions/"),
         ),
         // The launcher links to a release directory that also holds the helper programs of the harness.
         HarnessSignature(
             Harness("codex", "Codex"),
+            "codex",
             executables = setOf("codex"),
             directories = listOf("/.codex/packages/"),
         ),
@@ -55,6 +60,7 @@ internal val harnessCatalogue =
         // on a running process: the launcher shape was checked on an installed package.
         HarnessSignature(
             Harness("gemini-cli", "Gemini CLI"),
+            "gemini",
             scripts = setOf("gemini"),
             packages = listOf("/@google/gemini-cli/"),
         ),
@@ -62,6 +68,7 @@ internal val harnessCatalogue =
         // as a single executable without arguments under the shell.
         HarnessSignature(
             Harness("grok", "Grok"),
+            "grok",
             executables = setOf("grok"),
             directories = listOf("/.grok/bin/", "/.grok/downloads/"),
         ),
@@ -69,11 +76,13 @@ internal val harnessCatalogue =
         // Seen on a real process as a single executable without arguments under the shell.
         HarnessSignature(
             Harness("kimi-code", "Kimi Code"),
+            "kimi",
             executables = setOf("kimi"),
         ),
         // Seen on a real process: the executable under the shell, with node and dart helper processes below it.
         HarnessSignature(
             Harness("antigravity-cli", "Antigravity"),
+            "agy",
             executables = setOf("agy"),
         ),
     )

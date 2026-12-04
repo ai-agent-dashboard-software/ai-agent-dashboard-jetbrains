@@ -27,6 +27,7 @@ class ProjectAgentsTest {
         tabPosition: Int = 0,
         commandRan: Boolean = false,
         conversationStarted: Boolean = true,
+        resuming: Pair<String, String>? = null,
     ) = TerminalEntry(
         id,
         title,
@@ -38,6 +39,7 @@ class ProjectAgentsTest {
         tabPosition,
         commandRan,
         conversationStarted,
+        resuming,
     )
 
     private fun notStarted(
@@ -227,12 +229,46 @@ class ProjectAgentsTest {
     }
 
     @Test
-    fun onlyClaudeCodeHasASessionIdInARecord() {
+    fun testRecordKeepsSessionIdOfAnyHarness() {
         val agents = ProjectAgents(emptyList())
+        val kimi = Harness("kimi-code", "Kimi Code")
 
-        agents.update(listOf(running("t1", harness = codex, sessionId = first)))
+        agents.update(
+            listOf(
+                running("t1", name = "one", harness = codex, sessionId = first),
+                running("t2", name = "two", harness = kimi, sessionId = "session_$second"),
+            ),
+        )
 
-        assertEquals(listOf(record(harness = "codex", sessionId = null)), agents.records)
+        assertEquals(
+            listOf(record("one", 0, "codex", first), record("two", 0, "kimi-code", "session_$second")),
+            agents.records,
+        )
+    }
+
+    @Test
+    fun anIdThatIsNotOfTheShapeOfItsHarnessIsNotKept() {
+        val agents = ProjectAgents(emptyList())
+        val kimi = Harness("kimi-code", "Kimi Code")
+
+        agents.update(
+            listOf(
+                running("t1", name = "one", harness = kimi, sessionId = first),
+                running("t2", name = "two", harness = codex, sessionId = "$first; rm -rf ~"),
+            ),
+        )
+
+        assertEquals(listOf(record("one", 0, "kimi-code", null), record("two", 0, "codex", null)), agents.records)
+    }
+
+    @Test
+    fun aRestoreResumesTheSessionOfAnyHarnessByItsId() {
+        val agents = afterRestart(record("one", 0, "codex", first), record("two", 0, "grok", second))
+
+        agents.update(listOf(notStarted("a", "one", 0), notStarted("b", "two", 1)))
+        agents.tabsListed(null)
+
+        assertEquals(listOf("codex resume $first", "grok -r $second"), agents.steps.map { it.commandLine })
     }
 
     @Test
@@ -892,5 +928,80 @@ class ProjectAgentsTest {
         agents.tabsListed(null)
 
         assertEquals(emptyList<RestoreOutcome?>(), agents.steps.map { it.skip })
+    }
+
+    // ---- a session that runs in another terminal
+
+    @Test
+    fun aRecordWhoseSessionRunsInAnotherTerminalIsNotOfferedAndNotStored() {
+        // The user opened the session from the history in a new tab: it runs there, and the tab of the old record must not resume it again.
+        val agents = afterRestart(record("Local", 0, "claude-code", first), record("build", 0, "codex", second))
+        agents.update(
+            listOf(
+                notStarted("a", "Local", 0),
+                notStarted("b", "build", 1),
+                running("c", name = "opened", harness = claude, sessionId = first, tabPosition = 2),
+            ),
+        )
+
+        agents.tabsListed(null)
+
+        assertEquals(listOf("b" to "codex resume $second"), agents.steps.map { it.terminalId to it.commandLine })
+        assertEquals(
+            "the session is stored once, with the terminal that runs it",
+            listOf(record("build", 0, "codex", second), record("opened", 0, "claude-code", first)),
+            agents.records,
+        )
+    }
+
+    @Test
+    fun theRecordIsOfferedAgainWhenTheOtherTerminalOfTheSessionIsGone() {
+        val agents = afterRestart(record("Local", 0, "claude-code", first))
+        val a = notStarted("a", "Local", 0)
+        agents.update(listOf(a, running("c", name = "opened", harness = claude, sessionId = first, tabPosition = 1)))
+        agents.tabsListed(null)
+        assertEquals(emptyList<String>(), agents.steps.map { it.terminalId })
+
+        agents.update(listOf(a))
+
+        assertEquals(listOf("a"), agents.steps.map { it.terminalId })
+    }
+
+    @Test
+    fun twoRecordsOfOneSessionAreOfferedOnce() {
+        val agents = afterRestart(record("Local", 0, "codex", first), record("build", 0, "codex", first))
+        agents.update(listOf(notStarted("a", "Local", 0), notStarted("b", "build", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(listOf("a"), agents.steps.map { it.terminalId })
+        assertEquals(listOf(record("Local", 0, "codex", first)), agents.records)
+    }
+
+    @Test
+    fun aRecordIsNotLostBecauseItsOwnTerminalResumesItsSession() {
+        // The restore resumed the session of the record in that very terminal: the record is its own, not another terminal's.
+        val agents = afterRestart(record("Local", 0, "codex", first))
+        val a = notStarted("a", "Local", 0)
+        agents.update(listOf(a))
+        agents.tabsListed(null)
+        agents.hold("a")
+
+        agents.update(listOf(running("a", name = "Local", resuming = "codex" to first)))
+
+        assertEquals(listOf(record("Local", 0, "codex", first)), agents.records)
+    }
+
+    @Test
+    fun aRecordWhoseSessionIsBeingResumedInAnotherTerminalIsNotOffered() {
+        val agents = afterRestart(record("Local", 0, "codex", first))
+        agents.update(listOf(notStarted("a", "Local", 0)))
+        agents.tabsListed(null)
+
+        agents.update(
+            listOf(notStarted("a", "Local", 0), running("c", name = "opened", tabPosition = 1, resuming = "codex" to first)),
+        )
+
+        assertEquals(emptyList<String>(), agents.steps.map { it.terminalId })
     }
 }

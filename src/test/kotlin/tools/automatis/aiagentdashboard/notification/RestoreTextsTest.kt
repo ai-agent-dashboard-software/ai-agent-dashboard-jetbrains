@@ -100,6 +100,31 @@ class RestoreTextsTest : BasePlatformTestCase() {
         )
     }
 
+    fun testRunByHandShowsTheLineOfTheResultWhichHasTheProgramThatTheUserChose() {
+        val step = RestoreStep("id", "x", codex, "codex resume --last", null, ideStarted = false)
+
+        val line =
+            RestoreTexts
+                .skippedLines(listOf(RestoreResult(step, RestoreOutcome.PROMPT_NOT_VERIFIED, byHand = "'/Users/a b/codex' resume --last")))
+                .single()
+        val none = RestoreTexts.skippedLines(listOf(RestoreResult(step, RestoreOutcome.PROMPT_NOT_VERIFIED, byHand = null))).single()
+
+        assertEquals("x: prompt not verified, nothing typed. Run by hand: '/Users/a b/codex' resume --last", line)
+        assertEquals(
+            "a chosen program that cannot be written for an unknown shell gives no line",
+            "x: prompt not verified, nothing typed",
+            none,
+        )
+    }
+
+    fun testAnAgentThatRunsHasItsOwnReasonAndNoLineToRunByHand() {
+        val step = RestoreStep("id", "x", codex, "codex resume --last", null, ideStarted = false)
+
+        val line = RestoreTexts.skippedLines(listOf(RestoreResult(step, RestoreOutcome.AGENT_RUNNING))).single()
+
+        assertEquals("x: Codex runs in this project, its latest session is not resumed twice", line)
+    }
+
     fun testOnlyTheFirstTerminalsAreNamedAndTheOthersAreCounted() {
         val results = List(MAX_NAMED_SKIPPED + 3) { result("t$it", RestoreOutcome.BUSY) }
 
@@ -123,6 +148,6 @@ class RestoreTextsTest : BasePlatformTestCase() {
         assertNotNull(groups.getNotificationGroup(RESTORE_NOTIFICATION_GROUP_ID))
         assertNotNull(groups.getNotificationGroup(NOTIFICATION_GROUP_ID))
         assertEquals("AiAgentDashboard.RestoreAgents", RESTORE_NOTIFICATION_GROUP_ID)
-        assertEquals("Agent restore", AiAgentDashboardBundle.message("notification.group.restoreAgents"))
+        assertEquals("AI Agent Dashboard: session restore", AiAgentDashboardBundle.message("notification.group.restoreAgents"))
     }
 }

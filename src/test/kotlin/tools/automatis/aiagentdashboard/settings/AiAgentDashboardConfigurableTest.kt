@@ -1,17 +1,24 @@
 package tools.automatis.aiagentdashboard.settings
 
 import com.intellij.openapi.components.service
+import com.intellij.openapi.options.ConfigurationException
+import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
+import tools.automatis.aiagentdashboard.harness.ProgramCache
+import tools.automatis.aiagentdashboard.harness.harnessCatalogue
 import tools.automatis.aiagentdashboard.hooks.FakeInstaller
 import tools.automatis.aiagentdashboard.hooks.HookAgent
 import tools.automatis.aiagentdashboard.hooks.HookCommands
 import tools.automatis.aiagentdashboard.hooks.HookStatus
 import tools.automatis.aiagentdashboard.hooks.MemoryConsent
 import tools.automatis.aiagentdashboard.hooks.RecordingAlerts
+import java.nio.file.Files
+import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -22,15 +29,22 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
     private val consent = MemoryConsent()
     private val kimi = FakeInstaller(HookAgent.KIMI_CODE, HookStatus.NOT_INSTALLED)
     private val agy = FakeInstaller(HookAgent.ANTIGRAVITY, HookStatus.NOT_INSTALLED)
+    private val overrides = AgentProgramSettings()
+    private val automatic = mutableMapOf<String, Path>()
+    private val programs = ProgramCache(configured = { overrides.path(it) }, search = { automatic[it] }, background = { it.run() })
 
     override fun setUp() {
         super.setUp()
-        Disposer.register(testRootDisposable) { settings.frameFocusedTerminal = true }
+        Disposer.register(testRootDisposable) {
+            settings.frameFocusedTerminal = true
+            settings.panelInAllWindows = true
+        }
         settings.frameFocusedTerminal = true
+        settings.panelInAllWindows = true
     }
 
     private fun page(): Pair<AiAgentDashboardConfigurable, JComponent> {
-        val configurable = AiAgentDashboardConfigurable(listOf(kimi, agy), HookCommands(alerts, consent)) { it.run() }
+        val configurable = AiAgentDashboardConfigurable(listOf(kimi, agy), HookCommands(alerts, consent), overrides, programs) { it.run() }
         Disposer.register(testRootDisposable) { configurable.disposeUIResources() }
         val component = configurable.createComponent()!!
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
@@ -76,6 +90,23 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         assertTrue(settings.frameFocusedTerminal)
     }
 
+    fun testThePanelInAllWindowsCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
+        val (configurable, component) = page()
+        val box =
+            UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
+                it.text ==
+                    "Open and close the panel in all project windows"
+            }
+        assertTrue(box.isSelected)
+
+        box.isSelected = false
+        assertTrue(configurable.isModified)
+        assertTrue(settings.panelInAllWindows)
+
+        configurable.apply()
+        assertFalse(settings.panelInAllWindows)
+    }
+
     fun testResetTakesTheCheckboxBackToTheSetting() {
         val (configurable, component) = page()
         val box = frameBox(component)
@@ -86,12 +117,132 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         assertTrue(box.isSelected)
     }
 
-    fun testThePageHasOneSectionWithOneRowForEachAgent() {
+    fun testThePageHasOneSectionWithOneRowForEachAgentAndAHookButtonOnlyForTheAgentsWithAHook() {
         val (_, component) = page()
 
-        assertTrue(labels(component).contains("Kimi Code:"))
-        assertTrue(labels(component).contains("Antigravity:"))
-        assertEquals(2, UIUtil.findComponentsOfType(component, JButton::class.java).size)
+        for (signature in harnessCatalogue) {
+            assertTrue(
+                signature.harness.productName,
+                labels(component).contains(signature.harness.productName + ":"),
+            )
+        }
+        assertEquals(6, programFields(component).size)
+        val buttons = UIUtil.findComponentsOfType(component, JButton::class.java).filter { it.name?.startsWith("hook-button-") == true }
+        assertEquals(2, buttons.size)
+    }
+
+    fun testTheAgentsSectionSaysWhatAHookIsFor() {
+        val (_, component) = page()
+
+        val texts = UIUtil.findComponentsOfType(component, javax.swing.JEditorPane::class.java).map { it.text.orEmpty() }
+        assertTrue(
+            texts.toString(),
+            texts.any { it.contains("A hook lets AI Agent Dashboard show when an agent works, asks and finishes.") },
+        )
+    }
+
+    private fun programFields(component: JComponent) =
+        UIUtil.findComponentsOfType(component, TextFieldWithBrowseButton::class.java).filter {
+            it.name?.startsWith(AiAgentDashboardConfigurable.programFieldName("")) == true
+        }
+
+    private fun programField(
+        component: JComponent,
+        agentId: String,
+    ) = programFields(component).single { it.name == AiAgentDashboardConfigurable.programFieldName(agentId) }
+
+    private fun hint(field: TextFieldWithBrowseButton) = (field.textField as JBTextField).emptyText.text
+
+    private fun executable(name: String): Path {
+        val file = Files.createTempFile(name, "")
+        file.toFile().setExecutable(true)
+        file.toFile().deleteOnExit()
+        return file
+    }
+
+    fun testEveryFieldIsEmptyWhichMeansAutomaticAndSaysWhatTheSearchFoundOrNotFound() {
+        val codex = executable("codex")
+        automatic["codex"] = codex
+
+        val (_, component) = page()
+
+        assertTrue(programFields(component).all { it.text.isEmpty() })
+        assertEquals(codex.toString(), hint(programField(component, "codex")))
+        assertEquals("Not found", hint(programField(component, "grok")))
+    }
+
+    fun testAFieldShowsTheProgramThatWasChosenBefore() {
+        overrides.setPath("claude-code", "/opt/tools/claude")
+
+        val (configurable, component) = page()
+
+        assertEquals("/opt/tools/claude", programField(component, "claude-code").text)
+        assertFalse(configurable.isModified)
+    }
+
+    fun testAPathChangesTheSettingsOnlyOnApplyAndAnEmptyFieldRemovesTheChoice() {
+        val own = executable("my-grok")
+        val (configurable, component) = page()
+        val field = programField(component, "grok")
+
+        field.text = " $own "
+        assertTrue(configurable.isModified)
+        assertNull(overrides.path("grok"))
+
+        configurable.apply()
+        assertEquals(own.toString(), overrides.path("grok"))
+        assertFalse(configurable.isModified)
+
+        field.text = ""
+        configurable.apply()
+        assertNull(overrides.path("grok"))
+    }
+
+    fun testApplyRenewsTheListOfInstalledAgents() {
+        val own = executable("my-kimi")
+        val (configurable, component) = page()
+        assertEquals(emptyList<String>(), programs.installed().map { it.id })
+
+        programField(component, "kimi-code").text = own.toString()
+        configurable.apply()
+
+        assertEquals(listOf("kimi-code"), programs.installed().map { it.id })
+    }
+
+    fun testAPathThatIsNotAnExecutableFileIsRefusedAndNothingIsStored() {
+        val (configurable, component) = page()
+
+        for (bad in listOf("claude", "~/bin/claude", "/definitely/not/here/claude", System.getProperty("java.io.tmpdir"))) {
+            programField(component, "claude-code").text = bad
+            try {
+                configurable.apply()
+                fail("<$bad> was accepted")
+            } catch (_: ConfigurationException) {
+            }
+            assertNull(bad, overrides.path("claude-code"))
+        }
+    }
+
+    fun testResetTakesAFieldBackToTheStoredChoice() {
+        overrides.setPath("codex", "/opt/tools/codex")
+        val (configurable, component) = page()
+        val field = programField(component, "codex")
+        field.text = "/something/else"
+
+        configurable.reset()
+
+        assertEquals("/opt/tools/codex", field.text)
+    }
+
+    fun testTheHintFollowsTheSearchWhenThePageIsReset() {
+        val (configurable, component) = page()
+        assertEquals("Not found", hint(programField(component, "gemini-cli")))
+        automatic["gemini"] = executable("gemini")
+
+        configurable.reset()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertEquals(automatic["gemini"].toString(), hint(programField(component, "gemini-cli")))
     }
 
     fun testAnAgentThatIsNotInstalledSaysSoAndHasNoButton() {

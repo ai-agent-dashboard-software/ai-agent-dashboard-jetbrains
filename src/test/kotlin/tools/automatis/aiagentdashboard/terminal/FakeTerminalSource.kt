@@ -2,8 +2,10 @@ package tools.automatis.aiagentdashboard.terminal
 
 import kotlinx.coroutines.CompletableDeferred
 import tools.automatis.aiagentdashboard.agent.AgentTitle
+import tools.automatis.aiagentdashboard.harness.ShellKind
 import tools.automatis.aiagentdashboard.model.TerminalState
 import java.awt.Component
+import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
 import kotlin.time.Duration
@@ -37,6 +39,20 @@ class FakeTerminalSource : TerminalSource {
         } finally {
             restoreEvents += "selection kept"
         }
+    }
+
+    /** The tabs that were opened by [openTab], as the directory and the name that were asked for, in order. */
+    val openedTabs = mutableListOf<Pair<Path, String>>()
+
+    /** What [openTab] gives: the terminal of the new tab, or null for a source that has none. */
+    var tabToOpen: (Path, String) -> FakeTerminal? = { _, name -> FakeTerminal(name) }
+
+    override fun openTab(
+        directory: Path,
+        name: String,
+    ): TerminalHandle? {
+        openedTabs += directory to name
+        return tabToOpen(directory, name)?.also { appear(it) }
     }
 
     /** The IDE restored the tabs of the Terminal tool window: the listeners are told, with the terminal that the IDE selected and started. */
@@ -105,6 +121,12 @@ class FakeTerminal(
             changed()
         }
 
+    /** The kind of the shell of the terminal, which decides how a path is quoted in the line that is sent. */
+    override var shellKind: ShellKind = ShellKind.UNKNOWN
+
+    /** When set, the shell kind becomes known only when the shell reports its prompt, as the start options of the real terminal do. */
+    var shellKindWhenPromptReported: ShellKind? = null
+
     /** Whether the tab starts its shell when the restore selects it. A tab that does not start is waited for to the limit. */
     var startsWhenSelected = true
 
@@ -164,6 +186,7 @@ class FakeTerminal(
         limitsAsked += limit
         whileWaitingForPrompt()
         askedForPromptAt = System.nanoTime()
+        if (promptReady) shellKindWhenPromptReported?.let { shellKind = it }
         return promptReady
     }
 

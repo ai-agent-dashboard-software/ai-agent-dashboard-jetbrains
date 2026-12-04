@@ -7,6 +7,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -16,7 +17,11 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tools.automatis.aiagentdashboard.TerminalTarget
+import tools.automatis.aiagentdashboard.history.AgentSession
+import tools.automatis.aiagentdashboard.history.ProjectSessionHistory
+import tools.automatis.aiagentdashboard.history.SessionHistory
 import tools.automatis.aiagentdashboard.terminal.AiAgentDashboardTerminalService
 import tools.automatis.aiagentdashboard.terminal.RestoreGuard
 import tools.automatis.aiagentdashboard.terminal.TerminalHandle
@@ -24,7 +29,9 @@ import tools.automatis.aiagentdashboard.window.ProjectWindows
 import java.awt.Component
 import java.awt.KeyboardFocusManager
 import java.beans.PropertyChangeListener
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JComponent
 import javax.swing.JPopupMenu
 import javax.swing.JRootPane
@@ -309,6 +316,9 @@ class AiAgentDashboardModel(
             if (project.isOpen) {
                 registry.setMinimized(idOf(project), windows.isMinimized(project))
                 project.service<AiAgentDashboardTerminalService>().start()
+                // The first look at the sessions starts now, in the background, so that it is done long before the first menu of the project
+                // opens: a menu that opens before it shows the sessions as loading.
+                refreshSessionHistory(idOf(project))
             }
         }
     }
@@ -544,6 +554,98 @@ class AiAgentDashboardModel(
     }
 
     /**
+     * The session history of the open project with that id, see [ProjectSessionHistory], or null when the project is not listed or not
+     * open. It is the history of the project that the menu was opened on, which can be the project of another window.
+     */
+    internal fun sessionHistoryOf(projectId: String): SessionHistory? =
+        listedOpenProject(projectId)?.service<ProjectSessionHistory>()?.history
+
+    /**
+     * Asks the session history of the project to look at the stores of the agents in the background, see [SessionHistory.refresh], and the
+     * search for the programs of the agents to look again, see [AgentPrograms.refresh]: the same moments serve both, and a menu that opens
+     * after them lists the agents that are installed now.
+     */
+    internal fun refreshSessionHistory(projectId: String) {
+        service<AgentPrograms>().refresh()
+        sessionHistoryOf(projectId)?.refresh()
+    }
+
+    /**
+     * Calls [then] once the first look at the sessions of the project and the first search for the programs of the agents have both ended,
+     * on the thread that ended the later one, or at once when both have ended or the project is not listed or not open, see
+     * [SessionHistory.afterFirstLook] and [AgentPrograms.afterSearched].
+     */
+    internal fun afterSessionsLooked(
+        projectId: String,
+        then: () -> Unit,
+    ) {
+        val pending = AtomicInteger(2)
+        val one = { if (pending.decrementAndGet() == 0) then() }
+        service<AgentPrograms>().afterSearched(one)
+        sessionHistoryOf(projectId)?.afterFirstLook(one) ?: one()
+    }
+
+    /**
+     * The state of the session at this moment, for the click on it: the menu shows the state of the last look, which can be old. The stores of
+     * the agent are read again off the event dispatch thread, see [SessionHistory.runningNow]. The session itself is returned when the project
+     * is not listed or not open, or when the check fails.
+     */
+    internal suspend fun recheckSession(
+        projectId: String,
+        session: AgentSession,
+    ): AgentSession =
+        withContext(Dispatchers.IO) {
+            try {
+                sessionHistoryOf(projectId)?.runningNow(session) ?: session
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                session
+            }
+        }
+
+    /**
+     * Opens the session in a new tab of the Terminal tool window of the project with that id and resumes it there, after the window of the
+     * project was brought to the front: the project can be the one of another window. Returns whether the resume command was sent, see
+     * [AiAgentDashboardTerminalService.openSession]; false when the project is not listed or not open. Call it on the event dispatch thread,
+     * in the context of no modal dialog.
+     */
+    internal suspend fun openSession(
+        projectId: String,
+        session: AgentSession,
+    ): Boolean {
+        val project = listedOpenProject(projectId) ?: return false
+        raiseWindow(project)
+        return project.service<AiAgentDashboardTerminalService>().openSession(
+            session.harnessId,
+            session.sessionId,
+            session.directory,
+            session.title,
+        )
+    }
+
+    /**
+     * Starts a new session of the agent of the harness [harnessId] in a new tab of the Terminal tool window of the project with that id, in the
+     * folder of the project, after the window of the project was brought to the front. The tab is named after the agent. Returns whether the
+     * line was sent, see [AiAgentDashboardTerminalService.openNewSession]; false when the project is not listed or not open, has no folder, or
+     * the harness is not one that the plugin starts. Call it on the event dispatch thread, in the context of no modal dialog.
+     */
+    internal suspend fun openNewSession(
+        projectId: String,
+        harnessId: String,
+    ): Boolean {
+        val project = listedOpenProject(projectId) ?: return false
+        val directory = project.basePath?.let { Path.of(it) } ?: return false
+        if (RestoreCommands.newSession(harnessId) == null) return false
+        raiseWindow(project)
+        return project.service<AiAgentDashboardTerminalService>().openNewSession(
+            harnessId,
+            directory,
+            AgentCommand.productNameOf(harnessId),
+        )
+    }
+
+    /**
      * The name that renaming the terminal starts from, the one that the Rename action of its tab offers, see
      * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.nameToEdit]. Null when the project is not listed or not open, when the
      * terminal is gone, and when it has no view yet. Call it on the event dispatch thread.
@@ -613,7 +715,8 @@ class AiAgentDashboardModel(
     /**
      * Restores the agents of the project that can be restored, see [restorable]: starts the tabs one after another, in their order, and
      * types the command of each agent in its shell. The restore reports to [restoreReports] when it ends, except when it was cancelled.
-     * Does nothing when nothing can be restored, when a restore of the project runs, and when the project is not listed or not open.
+     * Does nothing when nothing can be restored and when the project is not listed or not open. A restore that is asked for while one of the
+     * project runs is queued, and runs after it with what is still on offer, see [AiAgentDashboardTerminalService.restore].
      * Call it on the event dispatch thread.
      */
     fun restoreAgents(projectId: String) = restore(projectId) { it }
@@ -644,6 +747,10 @@ class AiAgentDashboardModel(
 
                     override fun hold(step: RestoreStep) = changeHold(projectId) { it.hold(step.terminalId) }
 
+                    // A step without a session id continues the latest session of the folder, which can be the session that an agent of the
+                    // harness runs now, in a terminal or in a tab that is being opened: asked at the turn, which is the moment of the click for one agent.
+                    override fun mayContinueLatest(step: RestoreStep) = !agentRuns(projectId, project, step.harness.id)
+
                     override fun mayType(step: RestoreStep) =
                         synchronized(lock) {
                             projectAgents[projectId]?.isBound(step.terminalId) ==
@@ -661,6 +768,19 @@ class AiAgentDashboardModel(
             },
         )
     }
+
+    // Whether an agent of the harness runs in a terminal of the project, or is being opened in a new tab of it now.
+    private fun agentRuns(
+        projectId: String,
+        project: Project,
+        harnessId: String,
+    ): Boolean =
+        projects.value
+            .firstOrNull { it.id == projectId }
+            ?.terminals
+            .orEmpty()
+            .any { it.harness?.id == harnessId && it.state == TerminalState.RUNNING } ||
+            project.service<AiAgentDashboardTerminalService>().isOpening(harnessId)
 
     // Whether the terminal has a step with a command line on offer now.
     private fun isOffered(

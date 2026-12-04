@@ -19,6 +19,7 @@ class WaitingTerminalNotifications(
     scope: CoroutineScope,
 ) : Disposable {
     init {
+        StickyBalloonDefaults.migrate()
         val model = service<AiAgentDashboardModel>()
         val notifier =
             WaitingTerminalNotifier(

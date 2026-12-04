@@ -84,8 +84,8 @@ class RestoreAgentsActionsTest : BasePlatformTestCase() {
     fun testTheActionsAreRegisteredWithTheirTextsAndUpdateInTheBackground() {
         assertInstanceOf(restoreAgents, RestoreAgentsAction::class.java)
         assertInstanceOf(restoreAgent, RestoreAgentAction::class.java)
-        assertEquals("Restore Agents", restoreAgents.templatePresentation.text)
-        assertEquals("Restore Agent", restoreAgent.templatePresentation.text)
+        assertEquals("Restore Previous Sessions", restoreAgents.templatePresentation.text)
+        assertEquals("Restore Previous Session", restoreAgent.templatePresentation.text)
         assertEquals(ActionUpdateThread.BGT, restoreAgents.actionUpdateThread)
         assertEquals(ActionUpdateThread.BGT, restoreAgent.actionUpdateThread)
     }
@@ -94,7 +94,8 @@ class RestoreAgentsActionsTest : BasePlatformTestCase() {
         val popup = manager.getAction("AiAgentDashboard.TreePopup") as com.intellij.openapi.actionSystem.ActionGroup
         val children = popup.getChildren(null).map { manager.getId(it) }
 
-        assertTrue("AiAgentDashboard.RestoreAgents" in children)
+        // Restore All, in the first part of the menu of a project, does the work of Restore Agents there.
+        assertFalse("AiAgentDashboard.RestoreAgents" in children)
         assertTrue("AiAgentDashboard.RestoreAgent" in children)
     }
 

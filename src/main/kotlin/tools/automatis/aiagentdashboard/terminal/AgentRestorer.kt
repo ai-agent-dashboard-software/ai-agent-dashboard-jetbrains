@@ -8,6 +8,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import tools.automatis.aiagentdashboard.model.AgentLaunch
 import tools.automatis.aiagentdashboard.model.RestoreOutcome
 import tools.automatis.aiagentdashboard.model.RestoreResult
 import tools.automatis.aiagentdashboard.model.RestoreStep
@@ -26,6 +27,13 @@ internal interface RestoreGuard {
 
     /** Whether the record of the step is bound to its terminal still, asked immediately before a line is typed. */
     fun mayType(step: RestoreStep): Boolean
+
+    /**
+     * Whether the step may continue the latest session of its folder (it has no session id): false while an agent of its harness runs in the
+     * project or is being opened there, because the latest session can be the one that runs, and a session is never resumed twice. Asked at the
+     * turn of the step, before its tab is held or started.
+     */
+    fun mayContinueLatest(step: RestoreStep): Boolean = true
 
     /** The turn of the step is over, because it was skipped or because its agent was waited for: its record is no longer kept for the restore. */
     fun release(step: RestoreStep)
@@ -62,13 +70,28 @@ internal interface RestoreGuard {
  * The turns are in [TerminalSource.restoring], which shows the tool window without the keyboard focus and selects the tab that was selected
  * before when they are over, also when the restore is cancelled.
  *
+ * A step that resumes a session by its id (see [RestoreStep.sessionId]) is a resume like the one that the history menu makes, and the
+ * restore treats it so. The session is claimed for the turn of the terminal, from before the tab is started until the line was sent and
+ * [resumed] was told, so that no other way of opening the same session, and no other step, resumes it at the same moment; a session that is
+ * claimed already is [RestoreOutcome.USED_MEANWHILE]. [resumed] tells the tracker which session the terminal resumed, so that the history and the
+ * stored record know it also for the agents that keep no session file of their own.
+ *
  * @param harnessFound whether the agent of the step runs in its terminal, waiting for it at most for the duration
+ * @param claim takes the session of the step for the turn, and returns false when it is in use or claimed; it is asked for a step with a session
+ * @param unclaim gives the session of the step back when the turn of the terminal has sent its line or has ended without it
+ * @param resumed the line of a step with a session was sent in the terminal
+ * @param launch makes the line of a step with a command, with the program that the user chose for the agent quoted for the shell of the tab;
+ * when it makes none, nothing is sent and the result is [RestoreOutcome.PROGRAM_NOT_USABLE]
  */
 internal class AgentRestorer(
     private val source: TerminalSource,
     private val timings: RestoreTimings = RestoreTimings(),
     private val guard: RestoreGuard,
     private val harnessFound: suspend (RestoreStep, Duration) -> Boolean,
+    private val claim: (RestoreStep) -> Boolean = { true },
+    private val unclaim: (RestoreStep) -> Unit = {},
+    private val resumed: (TerminalHandle, RestoreStep) -> Unit = { _, _ -> },
+    private val launch: AgentLaunch = AgentLaunch.bare,
 ) {
     /** A step and the terminal it is for, or null when the terminal is not there any more. */
     class Target(
@@ -83,16 +106,26 @@ internal class AgentRestorer(
             results.awaitAll()
         }
 
+    // How a turn of a terminal ended: the outcome, and the line that the user can run by hand when the turn made one (a turn that did not
+    // reach the shell of the tab makes none, and the result then has the line of the step).
+    private class Ended(
+        val outcome: RestoreOutcome,
+        val madeByHand: Boolean = false,
+        val byHand: String? = null,
+    ) {
+        fun resultOf(step: RestoreStep) = if (madeByHand) RestoreResult(step, outcome, byHand) else RestoreResult(step, outcome)
+    }
+
     // The result of the terminal: at once for a terminal that was skipped, and after its own wait for the agent for one that was sent a line.
     private suspend fun turnOf(
         target: Target,
         scope: CoroutineScope,
     ): Deferred<RestoreResult> {
         val step = target.step
-        val outcome = outcomeOfTurn(target)
-        if (outcome != null) {
+        val ended = outcomeOfTurn(target)
+        if (ended != null) {
             guard.release(step)
-            return CompletableDeferred(RestoreResult(step, outcome))
+            return CompletableDeferred(ended.resultOf(step))
         }
         return scope.async {
             try {
@@ -110,45 +143,110 @@ internal class AgentRestorer(
 
     // What came of the turn of the terminal, or null when the line was sent and the agent is to be waited for. A terminal that the IDE fails
     // on does not stop the others: it is a result of its own. A cancellation goes on.
-    private suspend fun outcomeOfTurn(target: Target): RestoreOutcome? {
-        target.step.skip?.let { return it }
-        val commandLine = target.step.commandLine ?: return RestoreOutcome.NOT_SUPPORTED
-        val terminal = target.terminal ?: return RestoreOutcome.DID_NOT_START
+    private suspend fun outcomeOfTurn(target: Target): Ended? {
+        val step = target.step
+        step.skip?.let { return Ended(it) }
+        val commandLine = step.commandLine ?: return Ended(RestoreOutcome.NOT_SUPPORTED)
+        val terminal = target.terminal ?: return Ended(RestoreOutcome.DID_NOT_START)
         return try {
-            if (guard.mayStart(target.step)) startedAndAtPrompt(target, terminal, commandLine) else RestoreOutcome.USED_MEANWHILE
+            when {
+                !guard.mayStart(step) -> Ended(RestoreOutcome.USED_MEANWHILE)
+
+                // Before anything is held or started: the latest session can be one that runs, and a program that cannot be used is no reason
+                // to start a tab, which would lose the record of the agent.
+                step.command != null && step.sessionId == null && !guard.mayContinueLatest(step) -> Ended(RestoreOutcome.AGENT_RUNNING)
+
+                step.command != null && !launch.isUsable(step.harness.id) -> Ended(RestoreOutcome.PROGRAM_NOT_USABLE)
+
+                step.sessionId != null && !claim(step) -> Ended(RestoreOutcome.USED_MEANWHILE)
+
+                else -> startedAndAtPromptClaimed(target, terminal, commandLine)
+            }
         } catch (e: CancellationException) {
-            guard.release(target.step)
+            guard.release(step)
             throw e
         } catch (e: Exception) {
             LOG.warn("The restore of an agent failed", e)
-            RestoreOutcome.FAILED
+            Ended(RestoreOutcome.FAILED)
         }
     }
+
+    // The session of the step is claimed here, and it is given back when the line was sent and the tracker was told, or when nothing was sent.
+    private suspend fun startedAndAtPromptClaimed(
+        target: Target,
+        terminal: TerminalHandle,
+        commandLine: String,
+    ): Ended? =
+        try {
+            startedAndAtPrompt(target, terminal, commandLine).also {
+                if (it == null &&
+                    target.step.sessionId != null
+                ) {
+                    resumed(terminal, target.step)
+                }
+            }
+        } finally {
+            if (target.step.sessionId != null) unclaim(target.step)
+        }
 
     private suspend fun startedAndAtPrompt(
         target: Target,
         terminal: TerminalHandle,
         commandLine: String,
-    ): RestoreOutcome? {
-        guard.hold(target.step)
+    ): Ended? {
+        val step = target.step
+
+        // What the user can run by hand when nothing is typed: for the shell of the tab as far as it is known now.
+        fun notTyped(outcome: RestoreOutcome) =
+            Ended(
+                outcome,
+                madeByHand = true,
+                byHand =
+                    step.command?.let { launch.line(it, terminal.shellKind) } ?: commandLine.takeIf { step.command == null },
+            )
+        guard.hold(step)
         when (terminal.start(timings.sessionStart)) {
-            StartResult.FAILED -> return RestoreOutcome.DID_NOT_START
+            StartResult.FAILED -> return notTyped(RestoreOutcome.DID_NOT_START)
 
             // A shell that runs already was started by somebody else: only the tab that the IDE started is the tab of this record.
-            StartResult.WAS_RUNNING -> if (!target.step.ideStarted) return RestoreOutcome.USED_MEANWHILE
+            StartResult.WAS_RUNNING -> if (!step.ideStarted) return notTyped(RestoreOutcome.USED_MEANWHILE)
 
             StartResult.STARTED -> Unit
         }
         // A tab that the IDE restored without a name takes the name that the record stored, so that the tab is not left "Unnamed".
-        target.step.recordName?.let { if (terminal.tabName.isEmpty()) terminal.rename(it) }
-        if (!terminal.awaitPrompt(timings.shellIntegration)) return RestoreOutcome.PROMPT_NOT_VERIFIED
+        step.recordName?.let { if (terminal.tabName.isEmpty()) terminal.rename(it) }
         // The waits above suspended, and so does the check for a running child inside the send: the tab can have moved, or have been closed, and
-        // then it is no tab of this record. The terminal asks the guard again, with its own checks, right before it types.
-        if (terminal.send(commandLine) { guard.mayType(target.step) }) return null
-        return if (guard.mayType(target.step)) RestoreOutcome.BUSY else RestoreOutcome.USED_MEANWHILE
+        // then it is no tab of this record. The terminal asks the guard again, with its own checks, right before it types. The line is made
+        // after the prompt was reported, because the shell of the tab is known only then: a step without a command sends its line as it is.
+        val outcome =
+            terminal.awaitPromptAndSend(timings, { guard.mayType(step) }) {
+                step.command?.let { launch.line(it, terminal.shellKind) } ?: commandLine.takeIf { step.command == null }
+            }
+        if (outcome == RestoreOutcome.PROGRAM_NOT_USABLE) {
+            LOG.info("The line of a ${step.harness.id} agent was not sent: its program cannot be used in this terminal")
+        }
+        return outcome?.let(::notTyped)
     }
 
     private companion object {
         val LOG = logger<AgentRestorer>()
     }
+}
+
+/**
+ * The last two moves of a restore, shared with [SessionOpener]: waits for the shell of the started terminal to report a prompt, for at most
+ * [RestoreTimings.shellIntegration], then makes the line with [lineAfterPrompt] (the shell of the terminal is known only now, and the line
+ * depends on it), and sends it, which the terminal refuses unless [mayType] says so and it is a plain shell at a prompt, see
+ * [TerminalHandle.send]. Returns null when the line was sent, and otherwise why it was not: no verified prompt, no line
+ * ([RestoreOutcome.PROGRAM_NOT_USABLE]), a terminal that is busy, or one that is not the terminal of the caller any more.
+ */
+internal suspend fun TerminalHandle.awaitPromptAndSend(
+    timings: RestoreTimings,
+    mayType: () -> Boolean,
+    lineAfterPrompt: () -> String?,
+): RestoreOutcome? {
+    if (!awaitPrompt(timings.shellIntegration)) return RestoreOutcome.PROMPT_NOT_VERIFIED
+    val commandLine = lineAfterPrompt() ?: return RestoreOutcome.PROGRAM_NOT_USABLE
+    if (send(commandLine, mayType)) return null
+    return if (mayType()) RestoreOutcome.BUSY else RestoreOutcome.USED_MEANWHILE
 }

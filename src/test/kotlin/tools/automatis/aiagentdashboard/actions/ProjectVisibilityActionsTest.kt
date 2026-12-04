@@ -111,10 +111,10 @@ class ProjectVisibilityActionsTest : BasePlatformTestCase() {
         val group = manager.getAction("AiAgentDashboard.TreePopup") as ActionGroup
         assertEquals(
             listOf(
+                "AiAgentDashboard.SessionHistory",
                 "AiAgentDashboard.SwitchToTerminal",
                 "AiAgentDashboard.RenameTerminal",
                 "AiAgentDashboard.RestoreAgent",
-                "AiAgentDashboard.RestoreAgents",
                 "AiAgentDashboard.HideProject",
                 "AiAgentDashboard.ShowProject",
             ),

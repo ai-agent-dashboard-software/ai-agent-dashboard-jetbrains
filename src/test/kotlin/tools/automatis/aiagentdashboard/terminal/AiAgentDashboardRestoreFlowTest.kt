@@ -10,7 +10,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.harness.HarnessMatch
@@ -149,6 +151,203 @@ class AiAgentDashboardRestoreFlowTest : BasePlatformTestCase() {
         assertEquals(emptyMap<String, Any>(), model.restorable.value)
         waitFor("the records of the agents that run") { expansion.agentRecords(projectId).size == 2 }
         assertEquals(setOf("grok", "codex"), expansion.agentRecords(projectId).map { it.harnessId }.toSet())
+    }
+
+    // A restore by an id is a resume that the plugin made, as the history menu's is: the tracker must know which session runs there, so that the
+    // history does not show it as unknown (a click would open a second copy) and the stored record keeps its id.
+    fun testARestoreByTheIdOfASessionTellsTheTrackerWhichSessionRunsThere() {
+        remember(AgentRecord("build", 0, "codex", first))
+        val build = tab("build", codex)
+        val service = restartedWith(build)
+        source.listTabs()
+
+        model.restoreAgents(projectId)
+        waitFor("the report of the restore") { reports.isNotEmpty() }
+
+        assertEquals(listOf("codex resume $first"), build.sent)
+        assertEquals(listOf(RestoreOutcome.RESTORED), reports.single().results.map { it.outcome })
+        val terminalId =
+            model.projects.value
+                .single { it.id == projectId }
+                .terminals
+                .single()
+                .id
+        assertEquals("codex" to first, service.sessionOfTerminal(terminalId))
+        assertEquals(first, service.historyTerminals().single().sessionId)
+        waitFor("the record to keep its id") { expansion.agentRecords(projectId) == listOf(AgentRecord("build", 0, "codex", first)) }
+    }
+
+    // The same session chosen twice in the history menu while the first tab still waits for its prompt: one tab, one command.
+    fun testASessionChosenTwiceWhileTheFirstTabWaitsOpensOneTab() {
+        val service = TestTerminalService.install(project, testRootDisposable)
+        service.start()
+        val gate = CompletableDeferred<Unit>()
+        source.tabToOpen = { _, name ->
+            FakeTerminal(name).also {
+                it.journal = journal
+                it.startGate = gate
+            }
+        }
+        val directory =
+            java.nio.file.Path
+                .of("/work/project")
+
+        runBlocking {
+            val firstOpening = async(Dispatchers.Default) { service.openSession("codex", first, directory, "Fix") }
+            waitFor("the first tab") { source.openedTabs.size == 1 }
+
+            assertFalse("the session is being opened", service.openSession("codex", first, directory, "Fix"))
+            assertEquals(setOf("codex" to first), service.claimedSessions())
+            gate.complete(Unit)
+
+            assertTrue(firstOpening.await())
+        }
+
+        assertEquals(1, source.openedTabs.size)
+        assertEquals(emptySet<Pair<String, String>>(), service.claimedSessions())
+        assertEquals(listOf("codex resume $first"), (source.terminals().single() as FakeTerminal).sent)
+        assertFalse(
+            "it runs in that tab now, and a third click does not open another one",
+            runBlocking {
+                service.openSession("codex", first, directory, "Fix")
+            },
+        )
+    }
+
+    // A new session of an agent from the menu: the service opens the tab and types the name of the agent, and the model does it for a
+    // project that it lists, in the folder of that project.
+    fun testANewSessionOpensATabAndTypesTheNameOfTheAgentInTheFolder() {
+        val service = TestTerminalService.install(project, testRootDisposable)
+        service.start()
+        val directory =
+            java.nio.file.Path
+                .of("/work/project")
+        source.tabToOpen = { _, name -> FakeTerminal(name).also { it.journal = journal } }
+
+        assertTrue(runBlocking { service.openNewSession("claude-code", directory, "Claude Code") })
+        assertTrue("a second new session is a second tab", runBlocking { service.openNewSession("claude-code", directory, "Claude Code") })
+
+        assertEquals(listOf(directory to "Claude Code", directory to "Claude Code"), source.openedTabs)
+        assertEquals(listOf(listOf("claude"), listOf("claude")), source.terminals().map { (it as FakeTerminal).sent })
+    }
+
+    fun testTheModelOpensANewSessionInTheFolderOfTheProjectThatItLists() {
+        val service = TestTerminalService.install(project, testRootDisposable)
+        model.projectClosed(project)
+        model.projectOpened(project)
+        service.start()
+        waitFor("the project in the model") { model.projects.value.any { it.id == projectId } }
+        source.tabToOpen = { _, name -> FakeTerminal(name).also { it.journal = journal } }
+
+        assertTrue(runBlocking { model.openNewSession(projectId, "codex") })
+
+        assertEquals(
+            listOf(
+                java.nio.file.Path
+                    .of(project.basePath!!) to "Codex",
+            ),
+            source.openedTabs,
+        )
+        assertEquals(listOf("codex"), (source.terminals().single() as FakeTerminal).sent)
+        assertFalse("a project that is not listed opens nothing", runBlocking { model.openNewSession("/not/listed", "codex") })
+        assertFalse("an agent that has no command opens nothing", runBlocking { model.openNewSession(projectId, "amp") })
+        assertEquals(1, source.openedTabs.size)
+    }
+
+    // A record without a session id continues "the latest session" of the folder, which can be the session that an agent runs now.
+    fun testTheLatestSessionIsNotContinuedWhileAnAgentOfTheSameHarnessRunsInTheProject() {
+        remember(AgentRecord("Local", 0, "codex", null))
+        val local = tab("Local", codex)
+        val other =
+            FakeTerminal("other", TerminalState.RUNNING, shellPid = 300L).also {
+                it.sent += "codex"
+                shells[300L] = it to codex
+            }
+        restartedWith(local, other)
+        source.listTabs()
+        waitFor("the agent that runs in the other terminal") {
+            model.projects.value
+                .single { it.id == projectId }
+                .terminals
+                .any { it.harness?.id == "codex" }
+        }
+        val step =
+            model.restorable.value
+                .getValue(projectId)
+                .single()
+
+        model.restoreAgent(TerminalTarget(projectId, step.terminalId))
+        waitFor("the report of the restore") { reports.isNotEmpty() }
+
+        assertEquals(listOf(RestoreOutcome.AGENT_RUNNING), reports.single().results.map { it.outcome })
+        assertEquals(TerminalState.NOT_STARTED, local.state)
+        assertEquals(emptyList<String>(), local.sent)
+        assertEquals(
+            "the record is kept, to be offered again",
+            listOf(AgentRecord("Local", 0, "codex", null)),
+            expansion.agentRecords(projectId).filter {
+                it.name ==
+                    "Local"
+            },
+        )
+    }
+
+    fun testTheLatestSessionIsNotContinuedWhileANewSessionOfThatAgentIsBeingOpened() {
+        remember(AgentRecord("Local", 0, "codex", null))
+        val local = tab("Local", codex)
+        val service = restartedWith(local)
+        source.listTabs()
+        val gate = CompletableDeferred<Unit>()
+        source.tabToOpen = { _, name ->
+            FakeTerminal(name).also {
+                it.journal = journal
+                it.startGate = gate
+            }
+        }
+        val step =
+            model.restorable.value
+                .getValue(projectId)
+                .single()
+        val directory =
+            java.nio.file.Path
+                .of("/work/project")
+
+        runBlocking {
+            val opening = async(Dispatchers.Default) { service.openNewSession("codex", directory, "Codex") }
+            waitFor("the tab of the new session") { source.openedTabs.size == 1 }
+
+            model.restoreAgent(TerminalTarget(projectId, step.terminalId))
+            waitFor("the report of the restore") { reports.isNotEmpty() }
+            gate.complete(Unit)
+            assertTrue(opening.await())
+        }
+
+        assertEquals(listOf(RestoreOutcome.AGENT_RUNNING), reports.single().results.map { it.outcome })
+        assertEquals(emptyList<String>(), local.sent)
+    }
+
+    // A restore that is asked for while another one runs is not dropped: it runs after it.
+    fun testARestoreAskedForWhileOneRunsIsQueuedAndRunsAfterIt() {
+        remember(AgentRecord("Local", 0, "grok", null), AgentRecord("build", 0, "codex", null))
+        val local = tab("Local", grok)
+        val build = tab("build", codex)
+        restartedWith(local, build)
+        source.listTabs()
+        val gate = CompletableDeferred<Unit>()
+        local.startGate = gate
+        val steps = model.restorable.value.getValue(projectId)
+        val localStep = steps.single { it.title == "Local" }
+        val buildStep = steps.single { it.title == "build" }
+
+        model.restoreAgent(TerminalTarget(projectId, localStep.terminalId))
+        waitFor("the first restore to wait for its tab") { journal.contains("start Local") }
+        model.restoreAgent(TerminalTarget(projectId, buildStep.terminalId))
+        gate.complete(Unit)
+        waitFor("both reports") { reports.size == 2 }
+
+        assertEquals(listOf("grok -c"), local.sent)
+        assertEquals(listOf("codex resume --last"), build.sent)
+        assertEquals(listOf(RestoreOutcome.RESTORED), reports[1].results.map { it.outcome })
     }
 
     // The line reached the shell, and nothing was seen to start: the result says what is known and no more.

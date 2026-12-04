@@ -8,7 +8,7 @@
     <li>Terminal tabs of all projects in one panel</li>
     <li>Focus Mode shows only the agents that wait for you</li>
     <li>A notification when an agent asks or finishes</li>
-    <li>Restore Agents after an IDE restart</li>
+    <li>Restore Previous Sessions after an IDE restart</li>
     <li>One click to the right terminal</li>
     </ul>
     ]]></description>
@@ -16,8 +16,8 @@
     <p>Changes since the first release.</p>
     <ul>
     <li>Shows when Antigravity and Kimi Code work, ask and finish</li>
-    <li>Notifications name the agent</li>
-    <li>Frames the terminal you type in when the terminal is split</li>
+    <li>Opens and closes the panel in all project windows at once</li>
+    <li>Reopens past agent sessions of a project from its menu and starts new ones</li>
     </ul>
     ]]></change-notes>
 
@@ -37,12 +37,14 @@
                                  bundle="messages.AiAgentDashboardBundle" key="settings.displayName"/>
         <postStartupActivity
                 implementation="tools.automatis.aiagentdashboard.model.AiAgentDashboardProjectActivity"/>
-        <notificationGroup id="AiAgentDashboard.AgentWaits" displayType="BALLOON" isLogByDefault="true"
+        <notificationGroup id="AiAgentDashboard.AgentWaits" displayType="STICKY_BALLOON" isLogByDefault="true"
                            bundle="messages.AiAgentDashboardBundle" key="notification.group.agentWaits"/>
-        <notificationGroup id="AiAgentDashboard.RestoreAgents" displayType="BALLOON" isLogByDefault="true"
+        <notificationGroup id="AiAgentDashboard.RestoreAgents" displayType="STICKY_BALLOON" isLogByDefault="true"
                            bundle="messages.AiAgentDashboardBundle" key="notification.group.restoreAgents"/>
         <notificationGroup id="AiAgentDashboard.AgentHooks" displayType="BALLOON" isLogByDefault="true"
                            bundle="messages.AiAgentDashboardBundle" key="notification.group.agentHooks"/>
+        <notificationGroup id="AiAgentDashboard.SessionHistory" displayType="BALLOON" isLogByDefault="true"
+                           bundle="messages.AiAgentDashboardBundle" key="notification.group.sessionHistory"/>
     </extensions>
 
     <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
@@ -71,11 +73,13 @@
         <action id="AiAgentDashboard.FocusMode"
                 class="tools.automatis.aiagentdashboard.actions.FocusModeAction"
                 icon="tools.automatis.aiagentdashboard.AiAgentDashboardIcons.FocusMode"/>
+        <group id="AiAgentDashboard.SessionHistory"
+               class="tools.automatis.aiagentdashboard.actions.SessionHistoryGroup"/>
         <group id="AiAgentDashboard.TreePopup">
+            <reference ref="AiAgentDashboard.SessionHistory"/>
             <reference ref="AiAgentDashboard.SwitchToTerminal"/>
             <reference ref="AiAgentDashboard.RenameTerminal"/>
             <reference ref="AiAgentDashboard.RestoreAgent"/>
-            <reference ref="AiAgentDashboard.RestoreAgents"/>
             <reference ref="AiAgentDashboard.HideProject"/>
             <reference ref="AiAgentDashboard.ShowProject"/>
         </group>

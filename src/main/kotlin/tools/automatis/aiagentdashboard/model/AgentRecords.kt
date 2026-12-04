@@ -1,19 +1,21 @@
 package tools.automatis.aiagentdashboard.model
 
-import tools.automatis.aiagentdashboard.agent.AgentTitle
+import tools.automatis.aiagentdashboard.history.SessionIds
 
 /** The most records of agents that are stored for one project: the stored list cannot grow without limit, and a bad file cannot make the model slow. */
 internal const val MAX_STORED_AGENTS = 100
 
 /**
  * What the plugin remembers of an agent that runs in a terminal, to offer its restore after an IDE restart: where it ran, which harness it
- * is, and for Claude Code the session. The place is the one that [TerminalOrder] uses for a terminal, the stored form of the name of the tab
+ * is, and the session when the plugin knows it. The place is the one that [TerminalOrder] uses for a terminal, the stored form of the name of the tab
  * ([storedNameOf]) and the number of the tab among the tabs of that name, counted from 0 in the order of the IDE, because a terminal has no
  * identity that survives a restart. The place counts the tabs of the Terminal tool window only: the IDE restores no other terminal. It
  * holds no working directory, no command line and no text of a conversation.
  *
- * @property sessionId the session id of Claude Code, a canonical lower-case UUID, or null: for the other harnesses, and for a Claude Code
- * whose session file had none
+ * @property sessionId the session id of the agent, in the shape that its resume command takes (see [SessionIds.forCommand]: a lower-case
+ * UUID, and `session_` and a UUID for Kimi Code), or null when the plugin does not know it: the id of Claude Code comes from its session
+ * file, and the id of the other agents is known only for a session that the plugin opened itself. A restore without an id continues the
+ * latest session of the directory
  */
 internal data class AgentRecord(
     val name: String,
@@ -194,12 +196,14 @@ internal class ProjectAgents(
         bound = bound.filter { (id, _) -> byId[id]?.first?.let { id in held || isWaiting(it) } == true }
         val running = placed.mapNotNull { (terminal, place) -> recordOf(terminal, place) }
         val runningPlaces = running.mapTo(HashSet()) { it.place }
+        val left = sessionTakenElsewhere(placed)
+        val offered = bound.filterKeys { it !in left }
         // The place of a bound record is the one that its terminal has now, because that is what the next start finds.
         val fromTheRunBefore =
             if (listed) {
                 placed.mapNotNull { (terminal, place) ->
                     // A tab that has no name keeps the name that its record stored.
-                    bound[terminal.id]?.let {
+                    offered[terminal.id]?.let {
                         if (terminal.id in byPosition &&
                             place.first.isEmpty()
                         ) {
@@ -217,7 +221,7 @@ internal class ProjectAgents(
         val planned =
             planRestore(
                 placed.mapNotNull { (terminal, _) ->
-                    bound[terminal.id]?.takeIf { isWaiting(terminal) }?.let {
+                    offered[terminal.id]?.takeIf { isWaiting(terminal) }?.let {
                         MatchedAgent(
                             terminal.id,
                             terminal.title,
@@ -233,6 +237,35 @@ internal class ProjectAgents(
         steps = planned
         return changed
     }
+
+    // The ids of the terminals whose bound record is left out, because the session of the record is in use somewhere else: it runs in another
+    // terminal or is being resumed there, or an earlier terminal has a record of the same session. Resuming it a second time would break it. The
+    // record stays bound, so it is offered again when that other terminal is gone.
+    private fun sessionTakenElsewhere(placed: List<Pair<TerminalEntry, Pair<String, Int>>>): Set<String> {
+        val inUse = HashMap<Pair<String, String>, MutableSet<String>>()
+        for ((terminal, _) in placed) {
+            val keys =
+                listOfNotNull(
+                    terminal.resuming?.let { keyOf(it.first, it.second) },
+                    terminal.harness?.let { keyOf(it.id, terminal.sessionId) },
+                )
+            for (key in keys) inUse.getOrPut(key) { HashSet() }.add(terminal.id)
+        }
+        val left = HashSet<String>()
+        val seen = HashSet<Pair<String, String>>()
+        for ((terminal, _) in placed) {
+            val record = bound[terminal.id] ?: continue
+            val key = keyOf(record.harnessId, record.sessionId) ?: continue
+            if (inUse[key].orEmpty().any { it != terminal.id } || !seen.add(key)) left += terminal.id
+        }
+        return left
+    }
+
+    // The harness and the session in the shape of the resume command, or null for a session without an id.
+    private fun keyOf(
+        harnessId: String,
+        sessionId: String?,
+    ): Pair<String, String>? = SessionIds.forCommand(harnessId, sessionId)?.let { harnessId to it }
 
     // The place of each terminal: the stored name of its tab, and the number of the tab among those that have that name, from 0, in the
     // order of the terminals, which is the order of the IDE. It is the rule by which [TerminalOrder] finds a terminal again after a restart.
@@ -251,7 +284,7 @@ internal class ProjectAgents(
         place: Pair<String, Int>,
     ): AgentRecord? {
         val harness = terminal.harness?.takeIf { terminal.state == TerminalState.RUNNING } ?: return null
-        val sessionId = terminal.sessionId.takeIf { harness.id == AgentTitle.CLAUDE_CODE }
+        val sessionId = SessionIds.forCommand(harness.id, terminal.sessionId)
         // Claude Code keeps no transcript before the first message: the id of a session that has had no turn cannot be resumed, and there is
         // nothing to restore in such a terminal, so it has no record. An agent without an id (its file could not be read) keeps one.
         if (sessionId != null && !terminal.conversationStarted && sessionId !in resumable) return null

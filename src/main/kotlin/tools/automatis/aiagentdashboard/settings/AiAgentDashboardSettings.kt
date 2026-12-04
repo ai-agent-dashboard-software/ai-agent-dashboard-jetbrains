@@ -19,6 +19,8 @@ class AiAgentDashboardSettings : SerializablePersistentStateComponent<AiAgentDas
     data class State(
         @get:Attribute
         var frameFocusedTerminal: Boolean = true,
+        @get:Attribute
+        var panelInAllWindows: Boolean = true,
     )
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
@@ -29,6 +31,18 @@ class AiAgentDashboardSettings : SerializablePersistentStateComponent<AiAgentDas
         set(value) {
             if (state.frameFocusedTerminal == value) return
             updateState { it.copy(frameFocusedTerminal = value) }
+            listeners.forEach { it() }
+        }
+
+    /**
+     * Whether opening or closing the panel in one project window does the same in the other project windows. Turning it on changes no
+     * window at once: it applies from the next time the panel is opened or closed.
+     */
+    var panelInAllWindows: Boolean
+        get() = state.panelInAllWindows
+        set(value) {
+            if (state.panelInAllWindows == value) return
+            updateState { it.copy(panelInAllWindows = value) }
             listeners.forEach { it() }
         }
 

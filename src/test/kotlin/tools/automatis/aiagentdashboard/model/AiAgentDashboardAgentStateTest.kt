@@ -151,6 +151,7 @@ class AiAgentDashboardAgentStateTest : BasePlatformTestCase() {
             <agent name="two" ordinal="0" harness="codex" />
             <agent harness="grok" />
             <agent name="six" harness="claude-code" sessionId="${first.uppercase()}" />
+            <agent name="seven" harness="kimi-code" sessionId="$first" />
             </agents><agents><agent name="no-path" harness="codex" /></agents></component>"""
 
         val expansionState = AiAgentDashboardExpansionState()
@@ -160,9 +161,10 @@ class AiAgentDashboardAgentStateTest : BasePlatformTestCase() {
             listOf(
                 AgentRecord("two", 0, "claude-code", first),
                 AgentRecord("three", 0, "claude-code", null),
-                AgentRecord("four", 0, "codex", null),
+                AgentRecord("four", 0, "codex", second),
                 AgentRecord("", 0, "grok", null),
-                AgentRecord("six", 0, "claude-code", null),
+                AgentRecord("six", 0, "claude-code", first),
+                AgentRecord("seven", 0, "kimi-code", null),
             ),
             expansionState.agentRecords("/a"),
         )

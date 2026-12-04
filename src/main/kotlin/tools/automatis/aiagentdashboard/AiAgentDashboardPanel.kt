@@ -124,6 +124,9 @@ class AiAgentDashboardPanel(
         /** The terminal that the context menu was opened on. The actions of the context menu read it. */
         val TARGET_TERMINAL = DataKey.create<TerminalTarget>("AiAgentDashboard.TargetTerminal")
 
+        /** What the opening of the menu of a project tells the panel, see [ProjectMenuState]. */
+        internal val PROJECT_MENU_STATE = DataKey.create<ProjectMenuState>("AiAgentDashboard.ProjectMenuState")
+
         /** The rename of the window of the panel, which the Rename action of the context menu starts. */
         internal val RENAMING = DataKey.create<RowRenaming>("AiAgentDashboard.Renaming")
     }

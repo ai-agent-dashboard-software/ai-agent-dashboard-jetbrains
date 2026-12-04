@@ -419,4 +419,63 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
         assertEquals(listOf("zsh"), expansionState.terminalOrder("/a"))
         assertEquals(emptyList<String>(), expansionState.terminalOrder(""))
     }
+
+    private val codexId = "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
+
+    // A file of an earlier version has the id of Claude Code only, and the records of the other harnesses have no id.
+    fun testStoredStateWithoutAnIdStillLoads() {
+        val expansionState = AiAgentDashboardExpansionState()
+
+        load(
+            expansionState,
+            """<component><agents path="/a"><agent name="Local" ordinal="0" harness="claude-code" sessionId="$codexId" />""" +
+                """<agent name="build" ordinal="0" harness="codex" /><agent name="k" ordinal="0" harness="kimi-code" /></agents></component>""",
+        )
+
+        assertEquals(
+            listOf(
+                AgentRecord("Local", 0, "claude-code", codexId),
+                AgentRecord("build", 0, "codex", null),
+                AgentRecord("k", 0, "kimi-code", null),
+            ),
+            expansionState.agentRecords("/a"),
+        )
+    }
+
+    fun testTheIdOfAnyHarnessIsKeptByTheShapeOfThatHarness() {
+        val expansionState = AiAgentDashboardExpansionState()
+
+        load(
+            expansionState,
+            """<component><agents path="/a">""" +
+                """<agent name="c" ordinal="0" harness="codex" sessionId="$codexId" />""" +
+                """<agent name="g" ordinal="0" harness="grok" sessionId="${codexId.uppercase()}" />""" +
+                """<agent name="k" ordinal="0" harness="kimi-code" sessionId="session_$codexId" />""" +
+                """<agent name="k2" ordinal="0" harness="kimi-code" sessionId="$codexId" />""" +
+                """<agent name="a" ordinal="0" harness="antigravity-cli" sessionId="$codexId; rm -rf ~" />""" +
+                """</agents></component>""",
+        )
+
+        assertEquals(
+            listOf(
+                AgentRecord("c", 0, "codex", codexId),
+                AgentRecord("g", 0, "grok", codexId),
+                AgentRecord("k", 0, "kimi-code", "session_$codexId"),
+                AgentRecord("k2", 0, "kimi-code", null),
+                AgentRecord("a", 0, "antigravity-cli", null),
+            ),
+            expansionState.agentRecords("/a"),
+        )
+    }
+
+    fun testTheIdOfAnyHarnessSurvivesAStateRoundTrip() {
+        val stored = AiAgentDashboardExpansionState()
+        val records = listOf(AgentRecord("c", 0, "codex", codexId), AgentRecord("k", 0, "kimi-code", "session_$codexId"))
+        stored.setAgentRecords("/a", records)
+        val loaded = AiAgentDashboardExpansionState()
+
+        load(loaded, serialised(stored))
+
+        assertEquals(records, loaded.agentRecords("/a"))
+    }
 }

@@ -21,7 +21,7 @@ import tools.automatis.aiagentdashboard.model.RestoreStep
  * [reports] of the model until [dispose].
  *
  * **The offer.** One notification for each project that has agents that can be restored, which is a step with a command line, with the number
- * of them, the name of the project, and the action Restore Agents. It is shown once for a run of the project: not again on each snapshot, and
+ * of them, the name of the project, and the action Restore Previous Sessions. It is shown once for a run of the project: not again on each snapshot, and
  * not again after the user dismissed it. It goes away when the restore ran (a report of the project came), when the user used its action,
  * when fewer agents can be restored than it says (it is not made again: the menus have the actions), when nothing is left to restore in
  * the project, and when the project closes, which removes it from [restorable]; a project that opens
@@ -39,7 +39,7 @@ import tools.automatis.aiagentdashboard.model.RestoreStep
  * @param restorable the offer of the model
  * @param reports the results of the restores of the model
  * @param projects the projects of the model, for their names
- * @param restore asks the model to restore the agents of the project, the code of the action Restore Agents
+ * @param restore asks the model to restore the agents of the project, the code of the action Restore Previous Sessions
  */
 internal class RestoreOfferNotifier(
     private val restorable: StateFlow<Map<String, List<RestoreStep>>>,

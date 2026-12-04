@@ -30,12 +30,59 @@ class RestoreCommandsTest {
     }
 
     @Test
-    fun onlyClaudeCodeResumesASessionAndOnlyByAValidId() {
+    fun testResumeByIdForEveryAgent() {
+        val kimi = "session_$first"
         assertEquals("claude --resume $first", RestoreCommands.resume("claude-code", first))
-        assertNull(RestoreCommands.resume("claude-code", null))
-        assertNull(RestoreCommands.resume("claude-code", "abcdef01-2345-6789-abcd-ef0123456789".uppercase()))
-        assertNull(RestoreCommands.resume("claude-code", "$first; rm -rf ~"))
-        assertNull(RestoreCommands.resume("codex", first))
+        assertEquals("codex resume $first", RestoreCommands.resume("codex", first))
+        assertEquals("kimi -S $kimi", RestoreCommands.resume("kimi-code", kimi))
+        assertEquals("grok -r $first", RestoreCommands.resume("grok", first))
+        assertEquals("agy --conversation $first", RestoreCommands.resume("antigravity-cli", first))
+    }
+
+    @Test
+    fun testResumeRejectsBadId() {
+        for (harness in listOf("claude-code", "codex", "kimi-code", "grok", "antigravity-cli")) {
+            assertNull(harness, RestoreCommands.resume(harness, null))
+            assertNull(harness, RestoreCommands.resume(harness, ""))
+            assertNull(harness, RestoreCommands.resume(harness, "$first; rm -rf ~"))
+            assertNull(harness, RestoreCommands.resume(harness, "session_$first; rm -rf ~"))
+            assertNull(harness, RestoreCommands.resume(harness, "not an id"))
+        }
+        // The id has the shape of another agent.
+        assertNull(RestoreCommands.resume("kimi-code", first))
+        assertNull(RestoreCommands.resume("codex", "session_$first"))
+    }
+
+    @Test
+    fun anIdInUpperCaseIsMadeLowerCaseByTheOneRuleOfTheIds() {
+        val lower = "abcdef01-2345-6789-abcd-ef0123456789"
+        assertEquals("codex resume $lower", RestoreCommands.resume("codex", lower.uppercase()))
+        assertEquals("kimi -S session_$lower", RestoreCommands.resume("kimi-code", "session_" + lower.uppercase()))
+    }
+
+    @Test
+    fun aHarnessWithoutAResumeByIdHasNone() {
+        assertNull(RestoreCommands.resume("gemini-cli", first))
+        assertNull(RestoreCommands.resume("amp", first))
+    }
+
+    @Test
+    fun everyAgentWithAnIdResumesItAndOneWithoutContinuesTheLatestSession() {
+        val steps =
+            planRestore(
+                listOf(
+                    matched("codex", first, "a"),
+                    matched("codex", first, "b"),
+                    matched("kimi-code", "session_$first"),
+                    matched("grok", null),
+                    matched("antigravity-cli", first),
+                ),
+            )
+
+        assertEquals(
+            listOf("codex resume $first", "codex resume $first", "kimi -S session_$first", "grok -c", "agy --conversation $first"),
+            steps.map { it.commandLine },
+        )
     }
 
     @Test
@@ -111,20 +158,68 @@ class RestoreCommandsTest {
                 "kimi --continue",
                 "grok -c",
             )
+        val resumes =
+            mapOf(
+                "claude-code" to "claude --resume $first",
+                "codex" to "codex resume $first",
+                "antigravity-cli" to "agy --conversation $first",
+                "grok" to "grok -r $first",
+                "kimi-code" to "kimi -S session_$first",
+            )
         val harnesses = listOf("claude-code", "codex", "gemini-cli", "antigravity-cli", "kimi-code", "grok", hostile)
         for (harness in harnesses) {
-            for (sessionId in listOf(null, hostile, "$first\n$hostile", first)) {
+            for (sessionId in listOf(null, hostile, "$first\n$hostile", "session_$first\n$hostile", first, "session_$first")) {
                 val record = AgentRecord(hostile, 0, harness, sessionId)
                 val steps = planRestore(listOf(MatchedAgent(hostile, hostile, record, ideStarted = false)))
                 for (line in steps.mapNotNull { it.commandLine }) {
                     assertTrue(
                         "<$line> is not a line of the table",
-                        line in table || (line == "claude --resume $first" && harness == "claude-code" && sessionId == first),
+                        line in table || line == resumes[harness],
                     )
                     assertTrue(!line.contains(hostile) && !line.contains('\n'))
                 }
             }
         }
         assertNotNull(RestoreCommands.resume("claude-code", first))
+    }
+
+    @Test
+    fun theTableHasTheCommandThatStartsANewSessionOfEachHarness() {
+        val expected =
+            mapOf(
+                "claude-code" to "claude",
+                "codex" to "codex",
+                "gemini-cli" to "gemini",
+                "grok" to "grok",
+                "kimi-code" to "kimi",
+                "antigravity-cli" to "agy",
+            )
+        for ((harness, line) in expected) {
+            assertEquals(harness, line, RestoreCommands.newSession(harness)?.bareLine)
+        }
+        assertNull(RestoreCommands.newSession("unknown"))
+        assertNull(RestoreCommands.newSession("amp"))
+    }
+
+    @Test
+    fun theProgramOfACommandIsTheNameOfItsHarnessAndTheRestIsAFixedTableOrACheckedId() {
+        assertEquals("claude-code", RestoreCommands.resumeCommand("claude-code", first)?.harnessId)
+        assertEquals("--resume $first", RestoreCommands.resumeCommand("claude-code", first)?.arguments)
+        assertEquals("--continue", RestoreCommands.continueCommand("claude-code")?.arguments)
+        assertEquals("", RestoreCommands.newSession("claude-code")?.arguments)
+        assertNull(RestoreCommands.resumeCommand("claude-code", "$first; rm -rf ~"))
+        assertNull(RestoreCommands.resumeCommand("gemini-cli", first))
+        assertNull(RestoreCommands.continueCommand("unknown"))
+    }
+
+    @Test
+    fun everyStepOfThePlanCarriesTheCommandThatItsLineIsMadeFrom() {
+        val steps =
+            planRestore(
+                listOf(matched("codex", first, "a"), matched("grok", null), matched("claude-code", null, "c"), matched("gemini-cli", null)),
+            )
+
+        assertEquals(steps.map { it.commandLine }, steps.map { it.command?.bareLine })
+        assertEquals(listOf("codex", "grok", "claude-code", "gemini-cli"), steps.map { it.command?.harnessId })
     }
 }

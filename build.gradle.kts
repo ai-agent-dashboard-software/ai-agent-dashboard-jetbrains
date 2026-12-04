@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.1.15"
+version = "1.2.9"
 
 repositories {
     mavenCentral()
@@ -140,14 +140,16 @@ intellijPlatform {
         token = providers.environmentVariable("PUBLISH_TOKEN")
     }
     pluginVerification {
-        // Fail the release check on an incompatible build, on a build that would need an IDE restart and on a use of the
-        // internal API of the platform: JetBrains Marketplace rejects an update that uses the internal API.
+        // Fail on every finding of the verifier that JetBrains Marketplace flags on an upload: an incompatible build, a
+        // build that would need an IDE restart, a use of the internal API (Marketplace rejected 1.1.14 for one), a use
+        // of override-only, non-extendable or scheduled-for-removal API, a structure problem or a missing dependency.
+        // Two kinds stay allowed: experimental API, which the plugin needs for the terminal and which Marketplace
+        // accepts, and deprecated API, which Marketplace accepts and which a new IDE release can add to code that did
+        // not change.
         failureLevel =
-            listOf(
-                FailureLevel.COMPATIBILITY_PROBLEMS,
-                FailureLevel.NOT_DYNAMIC,
-                FailureLevel.INTERNAL_API_USAGES,
-            )
+            FailureLevel.ALL.filterNot {
+                it == FailureLevel.EXPERIMENTAL_API_USAGES || it == FailureLevel.DEPRECATED_API_USAGES
+            }
         // The IDEs are listed in verifierIdes above. With no property set, all of them are verified.
         // -PverifyIdes=GO,WS:263 limits the run to the named ones (CI verifies one IDE per job).
         ides {
@@ -313,6 +315,15 @@ tasks.test {
             .get()
             .asFile.path,
     )
+    // The search for the programs of the agents looks only in this directory, which does not exist, so no test finds an agent of the person who
+    // runs it.
+    systemProperty(
+        "aiAgentDashboard.programDirectories",
+        layout.buildDirectory
+            .dir("no-agents")
+            .get()
+            .asFile.path,
+    )
     systemProperty(
         "aiAgentDashboard.kimiCodeHome",
         layout.buildDirectory
@@ -320,6 +331,10 @@ tasks.test {
             .get()
             .asFile.path,
     )
+    // Nor may a test see the terminal of the IDE that runs Gradle: in a terminal of an IDE with this plugin installed,
+    // the plugin of that IDE has set its own shell script and state files, and a shell that a test starts would take
+    // them over (the customizer keeps a script that is already set as another plugin's).
+    environment.keys.removeAll { it == "JEDITERM_SOURCE" || it.startsWith("AI_AGENT_DASHBOARD_") }
     testLogging {
         events(TestLogEvent.SKIPPED)
     }

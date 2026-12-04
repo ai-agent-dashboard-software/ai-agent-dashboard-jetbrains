@@ -1,11 +1,15 @@
 package tools.automatis.aiagentdashboard.agy
 
-import com.intellij.util.EnvironmentUtil
+import com.intellij.openapi.application.ApplicationManager
+import tools.automatis.aiagentdashboard.harness.ProgramCheck
+import tools.automatis.aiagentdashboard.harness.ProgramPath
+import tools.automatis.aiagentdashboard.harness.ProgramSearch
 import tools.automatis.aiagentdashboard.hooks.HookAgent
 import tools.automatis.aiagentdashboard.hooks.HookInstalling
 import tools.automatis.aiagentdashboard.hooks.HookOutcome
 import tools.automatis.aiagentdashboard.hooks.HookRefusal
 import tools.automatis.aiagentdashboard.hooks.HookStatus
+import tools.automatis.aiagentdashboard.settings.AgentProgramSettings
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -13,37 +17,42 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /**
- * Where Antigravity CLI is, if it is installed: the program `agy`. The IDE can be started from the desktop, which on macOS gives it a path
- * without the directories of the shell (`~/.local/bin`), so the path that the IDE took from the login shell is read too, and the usual
- * places are looked at last.
+ * Where Antigravity CLI is, if it is installed: the program `agy`, which [ProgramSearch] finds, as it finds the program of every agent. The
+ * program that the user chose on the settings page stands before the search, when it is usable.
  */
 internal object AgyExecutable {
     const val PROGRAM_PROPERTY = "aiAgentDashboard.agyExecutable"
-    private val USUAL = listOf(".local/bin", "bin")
-    private val SYSTEM = listOf("/opt/homebrew/bin", "/usr/local/bin")
+    private const val HARNESS_ID = "antigravity-cli"
+    private const val COMMAND = "agy"
 
-    /** The program, or null when there is none, and always null on Windows, where the hook script does not run. The property [PROGRAM_PROPERTY] stands before all: the tests set it. */
+    /**
+     * The program, or null when there is none, and always null on Windows, where the hook script does not run. The property [PROGRAM_PROPERTY]
+     * stands before all: the tests set it. Then the program that the user chose, when it is usable, and else the search. It can wait for the
+     * shell of the IDE to tell its path: call it off the event dispatch thread.
+     */
     fun find(): Path? {
         if (System.getProperty("os.name").startsWith("Windows")) return null
         System.getProperty(PROGRAM_PROPERTY)?.let { return it.takeIf(String::isNotBlank)?.let(Path::of)?.takeIf(::isProgram) }
-        val shellPath = runCatching { EnvironmentUtil.getValue("PATH") }.getOrNull()
-        return find(
-            listOfNotNull(shellPath, System.getenv("PATH")).flatMap { it.split(File.pathSeparator) },
-            System.getProperty("user.home"),
-        )
+        val chosen = ApplicationManager.getApplication()?.getService(AgentProgramSettings::class.java)?.path(HARNESS_ID)
+        return resolve(chosen, { (ProgramPath.check(it) as? ProgramCheck.Usable)?.path }, { ProgramSearch.find(COMMAND) })
     }
+
+    /**
+     * The program for the text [chosen] by the user: the usable one that [usable] gives, else what [search] finds. A path that was chosen once
+     * and is out of date (the file moved) must not hide an `agy` that is installed: the hook is a plugin of that program, and it could not be
+     * removed from it.
+     */
+    fun resolve(
+        chosen: String?,
+        usable: (String) -> Path?,
+        search: () -> Path?,
+    ): Path? = chosen?.let(usable) ?: search()
 
     /** The first program `agy` in [pathEntries], and then in the usual places under [home] and the system. */
     fun find(
         pathEntries: List<String>,
         home: String?,
-    ): Path? {
-        val directories = pathEntries.filter { it.isNotBlank() } + listOfNotNull(home).flatMap { h -> USUAL.map { "$h/$it" } } + SYSTEM
-        return directories
-            .asSequence()
-            .mapNotNull { runCatching { Path.of(it, "agy") }.getOrNull() }
-            .firstOrNull(::isProgram)
-    }
+    ): Path? = ProgramSearch.find(COMMAND, pathEntries, home)
 
     private fun isProgram(path: Path) = Files.isRegularFile(path) && Files.isExecutable(path)
 }

@@ -9,6 +9,10 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import tools.automatis.aiagentdashboard.harness.Harness
+import tools.automatis.aiagentdashboard.harness.ShellKind
+import tools.automatis.aiagentdashboard.model.AgentLaunch
+import tools.automatis.aiagentdashboard.model.ProgramChoice
+import tools.automatis.aiagentdashboard.model.RestoreCommands
 import tools.automatis.aiagentdashboard.model.RestoreOutcome
 import tools.automatis.aiagentdashboard.model.RestoreResult
 import tools.automatis.aiagentdashboard.model.RestoreStep
@@ -27,6 +31,7 @@ class AgentRestorerTest {
     // What the model answers at each turn, and what the restorer asked it: the tests change the answers.
     private var mayStartAnswer: (RestoreStep) -> Boolean = { true }
     private var mayTypeAnswer: (RestoreStep) -> Boolean = { true }
+    private var mayContinueAnswer: (RestoreStep) -> Boolean = { true }
     private val guardEvents = mutableListOf<String>()
     private val askedAbout = mutableListOf<Pair<String, Duration>>()
     private var found: (RestoreStep) -> Boolean = { true }
@@ -40,6 +45,8 @@ class AgentRestorerTest {
             }
 
             override fun mayType(step: RestoreStep) = mayTypeAnswer(step)
+
+            override fun mayContinueLatest(step: RestoreStep) = mayContinueAnswer(step)
 
             override fun release(step: RestoreStep) {
                 guardEvents += "release ${step.terminalId}"
@@ -94,6 +101,211 @@ class AgentRestorerTest {
         assertEquals(listOf("Local (2)"), tab.renamedTo)
         assertEquals("a tab that has its name is not renamed", emptyList<String>(), named.renamedTo)
         assertEquals(listOf("codex resume --last"), tab.sent)
+    }
+
+    private fun commandStep(
+        terminal: FakeTerminal,
+        command: tools.automatis.aiagentdashboard.model.AgentCommand,
+    ) = RestoreStep(terminal.title, terminal.title, codex, command.bareLine, null, false, command = command)
+
+    private fun restoreWith(
+        launch: AgentLaunch,
+        vararg targets: AgentRestorer.Target,
+    ): List<RestoreResult> =
+        runBlocking {
+            withTimeout(30.seconds) {
+                AgentRestorer(source, timings, guard = guard, harnessFound = { _, _ -> true }, launch = launch).restore(targets.toList())
+            }
+        }
+
+    @Test
+    fun aStepWithACommandSendsItsLineWithTheProgramThatTheUserChoseQuotedForTheShellOfTheTab() {
+        val tab = notStarted("a").also { it.shellKind = ShellKind.POSIX }
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+
+        val results =
+            restoreWith(
+                AgentLaunch { ProgramChoice.Custom("/Users/a b/codex") },
+                AgentRestorer.Target(commandStep(tab, command), tab),
+            )
+
+        assertEquals(listOf("'/Users/a b/codex' resume --last"), tab.sent)
+        assertEquals(RestoreOutcome.RESTORED, results.single().outcome)
+    }
+
+    @Test
+    fun aStepWithoutAChoiceSendsTheBareName() {
+        val tab = notStarted("a")
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+
+        restoreWith(AgentLaunch.bare, AgentRestorer.Target(commandStep(tab, command), tab))
+
+        assertEquals(listOf("codex resume --last"), tab.sent)
+    }
+
+    @Test
+    fun nothingIsSentAndTheRecordIsKeptWhenTheChosenProgramCannotBeUsed() {
+        val unusable = notStarted("unusable")
+        val unknownShell = notStarted("unknown shell")
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+
+        val results =
+            restoreWith(
+                AgentLaunch { ProgramChoice.Custom("/Users/a b/codex") },
+                AgentRestorer.Target(commandStep(unknownShell, command), unknownShell),
+            ) +
+                restoreWith(
+                    AgentLaunch { ProgramChoice.Unusable },
+                    AgentRestorer.Target(commandStep(unusable, command), unusable),
+                )
+
+        assertEquals(listOf(RestoreOutcome.PROGRAM_NOT_USABLE, RestoreOutcome.PROGRAM_NOT_USABLE), results.map { it.outcome })
+        assertEquals(emptyList<String>(), unusable.sent + unknownShell.sent)
+        assertEquals("the records are not forgotten", emptyList<String>(), guardEvents.filter { it.startsWith("forget") })
+    }
+
+    @Test
+    fun aProgramThatCannotBeUsedIsFoundBeforeTheTabIsHeldAndStarted() {
+        val tab = notStarted("a")
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+
+        val results = restoreWith(AgentLaunch { ProgramChoice.Unusable }, AgentRestorer.Target(commandStep(tab, command), tab))
+
+        assertEquals(RestoreOutcome.PROGRAM_NOT_USABLE, results.single().outcome)
+        assertEquals("the tab is not started, so the IDE can restore it again", TerminalState.NOT_STARTED, tab.state)
+        assertEquals(
+            "the record is not held for a turn that starts nothing",
+            emptyList<String>(),
+            guardEvents.filter { it.startsWith("hold") },
+        )
+        assertEquals(emptyList<String>(), journal)
+    }
+
+    @Test
+    fun theLineIsMadeAfterTheShellReportedItsPromptBecauseTheShellIsKnownOnlyThen() {
+        val tab = notStarted("a").also { it.shellKindWhenPromptReported = ShellKind.POSIX }
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+
+        val results =
+            restoreWith(AgentLaunch { ProgramChoice.Custom("/Users/a b/codex") }, AgentRestorer.Target(commandStep(tab, command), tab))
+
+        assertEquals(listOf("'/Users/a b/codex' resume --last"), tab.sent)
+        assertEquals(RestoreOutcome.RESTORED, results.single().outcome)
+    }
+
+    @Test
+    fun aLatestSessionIsNotContinuedWhileAnAgentOfTheSameHarnessRunsAndTheTabIsNotStarted() {
+        val tab = notStarted("a")
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+        mayContinueAnswer = { false }
+
+        val results = restoreWith(AgentLaunch.bare, AgentRestorer.Target(commandStep(tab, command), tab))
+
+        assertEquals(RestoreOutcome.AGENT_RUNNING, results.single().outcome)
+        assertEquals(TerminalState.NOT_STARTED, tab.state)
+        assertEquals(emptyList<String>(), tab.sent)
+        assertEquals(emptyList<String>(), guardEvents.filter { it.startsWith("hold") || it.startsWith("forget") })
+    }
+
+    @Test
+    fun aSessionThatIsResumedByItsIdIsNotAskedAboutTheLatest() {
+        val tab = notStarted("a")
+        val id = "5a5a5a5a-1234-4abc-8def-0123456789ab"
+        val step =
+            RestoreStep(
+                tab.title,
+                tab.title,
+                codex,
+                "codex resume $id",
+                null,
+                false,
+                sessionId = id,
+                command = RestoreCommands.resumeCommand("codex", id),
+            )
+        mayContinueAnswer = { false }
+
+        val results = restoreWith(AgentLaunch.bare, AgentRestorer.Target(step, tab))
+
+        assertEquals(RestoreOutcome.RESTORED, results.single().outcome)
+        assertEquals(listOf("codex resume $id"), tab.sent)
+    }
+
+    @Test
+    fun whenNothingWasTypedTheResultKeepsTheLineThatTheUserCanRunByHandWithTheChosenProgram() {
+        val tab =
+            notStarted("a").also {
+                it.promptReady = false
+                it.shellKind = ShellKind.POSIX
+            }
+        val command = checkNotNull(RestoreCommands.continueCommand("codex"))
+
+        val results =
+            restoreWith(AgentLaunch { ProgramChoice.Custom("/Users/a b/codex") }, AgentRestorer.Target(commandStep(tab, command), tab))
+
+        assertEquals(RestoreOutcome.PROMPT_NOT_VERIFIED, results.single().outcome)
+        assertEquals("'/Users/a b/codex' resume --last", results.single().byHand)
+    }
+
+    @Test
+    fun aSessionThatIsResumedByItsIdIsClaimedForTheTurnAndTheTrackerIsToldWhichSessionRunsInTheTerminal() {
+        val tab = notStarted("build")
+        val id = "5a5a5a5a-1234-4abc-8def-0123456789ab"
+        val withSession = RestoreStep(tab.title, tab.title, codex, "codex resume $id", null, false, sessionId = id)
+        val events = mutableListOf<String>()
+        val restorer =
+            AgentRestorer(
+                source,
+                timings,
+                guard = guard,
+                harnessFound = { _, _ -> true },
+                claim = { events.add("claim ${it.sessionId}") },
+                unclaim = { events += "unclaim ${it.sessionId}" },
+                resumed = { terminal, step -> events += "resumed ${terminal.tabName} ${step.sessionId} after ${tab.sent}" },
+            )
+
+        runBlocking { withTimeout(30.seconds) { restorer.restore(listOf(AgentRestorer.Target(withSession, tab))) } }
+
+        assertEquals(
+            listOf("claim $id", "resumed build $id after [codex resume $id]", "unclaim $id"),
+            events,
+        )
+    }
+
+    @Test
+    fun aSessionThatIsClaimedAlreadyIsNotResumedASecondTime() {
+        val tab = notStarted("build")
+        val id = "5a5a5a5a-1234-4abc-8def-0123456789ab"
+        val withSession = RestoreStep(tab.title, tab.title, codex, "codex resume $id", null, false, sessionId = id)
+        val restorer =
+            AgentRestorer(source, timings, guard = guard, harnessFound = { _, _ -> true }, claim = { false })
+
+        val results = runBlocking { withTimeout(30.seconds) { restorer.restore(listOf(AgentRestorer.Target(withSession, tab))) } }
+
+        assertEquals(listOf(RestoreOutcome.USED_MEANWHILE), results.map { it.outcome })
+        assertEquals(emptyList<String>(), tab.sent)
+        assertEquals("the tab is not even started", emptyList<String>(), journal.filter { it.startsWith("start") })
+    }
+
+    @Test
+    fun theSessionIsGivenBackWhenNothingWasSent() {
+        val tab = notStarted("build")
+        tab.startsWhenSelected = false
+        val id = "5a5a5a5a-1234-4abc-8def-0123456789ab"
+        val withSession = RestoreStep(tab.title, tab.title, codex, "codex resume $id", null, false, sessionId = id)
+        val events = mutableListOf<String>()
+        val restorer =
+            AgentRestorer(
+                source,
+                timings,
+                guard = guard,
+                harnessFound = { _, _ -> true },
+                unclaim = { events += "unclaim" },
+                resumed = { _, _ -> events += "resumed" },
+            )
+
+        runBlocking { withTimeout(30.seconds) { restorer.restore(listOf(AgentRestorer.Target(withSession, tab))) } }
+
+        assertEquals(listOf("unclaim"), events)
     }
 
     @Test

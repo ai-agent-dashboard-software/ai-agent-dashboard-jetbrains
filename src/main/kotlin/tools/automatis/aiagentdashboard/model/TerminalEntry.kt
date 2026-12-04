@@ -74,8 +74,10 @@ internal fun summaryOf(
  * @property tabName the name that the IDE stores for the tab and gives it again after a restart, which is not the label [title] while a
  * program sets a title of its own, see [tools.automatis.aiagentdashboard.terminal.TerminalHandle.tabName]. It places the terminal for
  * the restore of the agents. It is [title] when nothing says otherwise
- * @property sessionId the session id of the harness, a canonical lower-case UUID: known for Claude Code only, and only after its session
- * file was read; null otherwise. The plugin stores it, for the restore of the agent after a restart
+ * @property sessionId the session id of the harness, in the shape that its resume command takes (see
+ * [tools.automatis.aiagentdashboard.history.SessionIds.forCommand]): for Claude Code the id that its session file says, once that was read;
+ * for another harness the id of the session that the plugin resumed in this terminal itself; null otherwise. The plugin stores it, for the
+ * restore of the agent after a restart
  * @property tabPosition the place of the tab among the tabs of the tool window, in the order of the tabs, or -1 for a terminal of the editor area, see
  * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.tabPosition]. The places of the agents are counted in this order, which is not
  * the order of the list of terminals and not the order of the rows of the panel
@@ -84,7 +86,10 @@ internal fun summaryOf(
  * agents uses it: an idle shell that ran a command is no longer the tab that a stored record was made for
  * @property conversationStarted whether the harness worked in the session that [sessionId] names, as the tracker saw. Claude Code keeps no
  * transcript before the first message, so the id of a session without a turn cannot be resumed and no record is made for it, see
- * [tools.automatis.aiagentdashboard.model.ProjectAgents]. False for a harness that has no id
+ * [tools.automatis.aiagentdashboard.model.ProjectAgents]. True for a session that the plugin resumed, which has one. False for a harness that has no id
+ * @property resuming the harness id and the session id of the session that the plugin resumed in this terminal, as soon as the command line
+ * was sent and also before the agent is seen: the session is in use there, and no other terminal restores it. Null for a terminal in which the
+ * plugin resumed nothing
  */
 data class TerminalEntry(
     val id: String,
@@ -97,6 +102,7 @@ data class TerminalEntry(
     val tabPosition: Int = 0,
     val commandRan: Boolean = false,
     val conversationStarted: Boolean = false,
+    val resuming: Pair<String, String>? = null,
 ) {
     /** Whether the terminal is a tab of the Terminal tool window, which is whether it has a place among the tabs. */
     val inToolWindow: Boolean get() = tabPosition >= 0

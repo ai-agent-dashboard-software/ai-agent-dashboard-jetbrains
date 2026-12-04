@@ -14,6 +14,8 @@ import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.harness.HarnessMatch
 import tools.automatis.aiagentdashboard.harness.HarnessReading
 import tools.automatis.aiagentdashboard.harness.ProcessId
+import tools.automatis.aiagentdashboard.history.ClosedSession
+import tools.automatis.aiagentdashboard.history.HistoryTerminal
 import tools.automatis.aiagentdashboard.kimi.KimiSignals
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.TerminalEntry
@@ -117,6 +119,13 @@ import java.util.UUID
  * rests ends the question, and an Antigravity without the hook is shown by its title alone. [pollAgy] runs the reading of the hook files like
  * [pollKimi].
  *
+ * The session of Kimi Code and of Grok changes inside the process (`/new`, a switch of the session), and their live markers name the one that runs
+ * now. The tracker reads no marker itself: after each detection pass that sees one of these agents it calls [followSessions], which asks the session
+ * history of the project to look, and the history tells the tracker the session of the process, see [sessionFound]. Codex and Antigravity keep
+ * no marker that names the session of a process, so the session that the plugin knows for them is the one that it resumed.
+ *
+ * @param followSessions called outside the lock after a detection pass in which a terminal runs Kimi Code or Grok, and after a terminal was closed
+ * @param clock the time in milliseconds, which stamps the closing of a tab
  * @param sessionStatus the outcome of a read of the session file of each of the Claude Code processes, in their order: the status and
  * the session id, or no status when the file is not usable or no read gave a result in time, with the marker that orders it. It reads files, so the
  * tracker calls it outside the lock, and it suspends the caller and does not block a thread while it waits
@@ -132,6 +141,8 @@ class TerminalTracker internal constructor(
     private val pollKimi: (task: suspend () -> Unit) -> AutoCloseable = { AutoCloseable {} },
     private val agy: AgyQuestionSignals = AgyQuestionSignals.None,
     private val pollAgy: (task: suspend () -> Unit) -> AutoCloseable = { AutoCloseable {} },
+    private val followSessions: () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private class Tracked(
         val id: String,
@@ -151,6 +162,85 @@ class TerminalTracker internal constructor(
         /** What is known of the session file of the Claude Code process of the terminal; a new one for another process. */
         var session = SessionMemory()
             private set
+
+        /**
+         * The session that the plugin resumed in this terminal, as the id of the harness and the id of the session, or null: see
+         * [TerminalTracker.sessionOpened]. It belongs to the process that the harness has when it is first seen, see [openedProcess], and is
+         * dropped with it.
+         */
+        var opened: Pair<String, String>? = null
+            private set
+
+        /**
+         * The session that the agent of this terminal ran when the shell of the terminal went away (it exited, or the tab is closing), as it
+         * was seen before the harness was dropped with the shell; null while the terminal has an agent or had none. A tab that closes then is
+         * still the tab of that session, see [TerminalTracker.closedSessions].
+         */
+        var lastAgent: Held? = null
+
+        /** The session that the agent of the terminal runs now and the process that is it, or null when the plugin does not know a session. */
+        fun held(): Held? {
+            val match = harness ?: return null
+            val id = match.harness.id
+            val sessionId =
+                session.sessionId.takeIf { id == AgentTitle.CLAUDE_CODE } ?: opened?.takeIf { it.first == id }?.second ?: return null
+            return Held(id, sessionId, match.process.pid, harnessShellPid)
+        }
+
+        /** The process of the agent that resumed [opened], or null while that agent is not seen yet. */
+        private var openedProcess: ProcessId? = null
+
+        // The readings of the shell since [opened] was taken that found no agent. The first of them can have begun before the command was sent.
+        private var unanswered = 0
+
+        /** Takes the session that was resumed in the terminal, to be given to the agent that starts there. */
+        fun resumed(
+            harnessId: String,
+            sessionId: String,
+        ) {
+            opened = harnessId to sessionId
+            openedProcess = null
+            unanswered = 0
+        }
+
+        /**
+         * The history found the session that the agent of the terminal runs, by its process. Returns whether the terminal changed: it does
+         * not for an agent of another harness than [harnessId], nor for a terminal without an agent, and not for the session it has.
+         */
+        fun found(
+            harnessId: String,
+            sessionId: String,
+        ): Boolean {
+            val match = harness?.takeIf { harnessId == it.harness.id } ?: return false
+            if (opened == harnessId to sessionId && openedProcess == match.process) return false
+            opened = harnessId to sessionId
+            openedProcess = match.process
+            unanswered = 0
+            return true
+        }
+
+        // The agent that resumed the session is the first agent of that harness that is seen after the command was sent. It is no other one: not
+        // an agent of another harness, not the agent that the user starts after that one ended or was replaced, and not one that starts after
+        // the resume failed (the command was not found, the agent found no conversation and ended before a reading saw it): when
+        // [READINGS_FOR_AGENT] readings of the shell in a row found no agent, nothing runs the session, and it is forgotten.
+        private fun followOpened(match: HarnessMatch?) {
+            val session = opened ?: return
+            val process = openedProcess
+            when {
+                process == null -> {
+                    if (match != null) {
+                        if (match.harness.id == session.first) openedProcess = match.process else opened = null
+                    } else if (++unanswered >= READINGS_FOR_AGENT) {
+                        opened = null
+                    }
+                }
+
+                match?.process != process -> {
+                    opened = null
+                    openedProcess = null
+                }
+            }
+        }
 
         /** The end of a turn that waits for the flush that decides it, or null. It is dropped with the process. */
         var pendingEnd: PendingEnd? = null
@@ -203,8 +293,10 @@ class TerminalTracker internal constructor(
                 lastHarnessId = id
                 titleRewrittenSinceConfirmation = false
             }
+            if (match != null) lastAgent = null
             harness = match
             harnessShellPid = shellPid
+            followOpened(match)
         }
 
         /** A new turn begins: everything that belongs to the turn before it is dropped, and the reads that began before say nothing of it. */
@@ -215,6 +307,14 @@ class TerminalTracker internal constructor(
             session.markTurn()
         }
     }
+
+    /** A session that an agent runs in a terminal, with the process of the agent and the shell it was seen under. */
+    private class Held(
+        val harnessId: String,
+        val sessionId: String,
+        val agentPid: Long?,
+        val shellPid: Long?,
+    )
 
     /**
      * The end of the turn of a terminal, which a flush decides. [generation] is the one of the flush that was scheduled for it, and a
@@ -235,6 +335,8 @@ class TerminalTracker internal constructor(
 
     private val lock = Any()
     private val tracked = mutableListOf<Tracked>()
+    private val claims = HashSet<Pair<String, String>>()
+    private val closed = ArrayList<ClosedSession>()
     private var appearance: AutoCloseable? = null
     private var flush: AutoCloseable? = null
     private var endGeneration = 0L
@@ -271,6 +373,109 @@ class TerminalTracker internal constructor(
 
     /** The id of the live terminal of [handle], or null when the handle is not one of a terminal that is tracked. */
     fun idOf(handle: TerminalHandle): String? = synchronized(lock) { tracked.firstOrNull { it.handle === handle }?.id }
+
+    /**
+     * Tells the tracker that the plugin resumed the session [sessionId] of the harness [harnessId] in the terminal of [handle], see
+     * [SessionOpener]: the entry of that terminal gets the id once the agent of that harness runs in it, which is the id that the restore of
+     * the agents stores. Does nothing for a handle that is not tracked.
+     */
+    fun sessionOpened(
+        handle: TerminalHandle,
+        harnessId: String,
+        sessionId: String,
+    ) {
+        synchronized(lock) {
+            if (disposed) return
+            tracked.firstOrNull { it.handle === handle }?.resumed(harnessId, sessionId)
+        }
+    }
+
+    /**
+     * The session that the plugin resumed in the terminal with that id, as the id of the harness and the id of the session, or null: for an
+     * unknown terminal, for a terminal in which the plugin resumed none, and when the agent that resumed it is gone.
+     */
+    fun openedSession(terminalId: String): Pair<String, String>? =
+        synchronized(lock) { tracked.firstOrNull { it.id == terminalId }?.opened }
+
+    /**
+     * Tells the tracker that the history found, by the process, that the agent of the harness [harnessId] in the terminal with that id runs
+     * the session [sessionId], which the plugin did not know: the entry gets the id once, as for a session that the plugin resumed
+     * itself, and the restore of the agents resumes that session. It counts for the agent that runs now, and is gone with it. Does nothing for
+     * an unknown terminal and for a terminal whose agent is of another harness.
+     */
+    fun sessionFound(
+        terminalId: String,
+        harnessId: String,
+        sessionId: String,
+    ) {
+        synchronized(lock) {
+            if (disposed) return
+            // The harness that the terminal publishes counts: a process that does not run in the shell it was read under has none.
+            val terminal = tracked.firstOrNull { it.id == terminalId }?.takeIf { harnessOf(it)?.id == harnessId } ?: return
+            if (terminal.found(harnessId, sessionId)) publishIfChanged()
+        }
+    }
+
+    /**
+     * The terminals as the history of the project needs them, see [HistoryTerminal]: where each shell runs, and which session the plugin
+     * knows each agent runs. Claude Code gives its session by its session file; any agent that the plugin resumed gives the session that it
+     * resumed, also before the agent is seen.
+     */
+    internal fun historyTerminals(): List<HistoryTerminal> =
+        synchronized(lock) {
+            tracked.map { terminal ->
+                val harness = harnessOf(terminal)
+                val claude = harness?.id == AgentTitle.CLAUDE_CODE
+                val opened = terminal.opened
+                val own = terminal.session.sessionId.takeIf { claude }
+                HistoryTerminal(
+                    terminal.id,
+                    terminal.handle.state == TerminalState.RUNNING,
+                    terminal.handle.shellPid,
+                    if (own != null) harness?.id else opened?.first ?: harness?.id,
+                    own ?: opened?.second,
+                )
+            }
+        }
+
+    /**
+     * Takes the session for one opening: the history menu opening it in a new tab, or the restore resuming it in a tab. Returns false, and
+     * takes nothing, when the session runs here already (a terminal resumed it, or its session file says so), or an opening of it is
+     * under way: a second opening would resume the same session twice. [releaseSession] gives it back, when the line was sent or the
+     * opening failed.
+     */
+    fun claimSession(
+        harnessId: String,
+        sessionId: String,
+    ): Boolean =
+        synchronized(lock) {
+            val key = harnessId to sessionId
+            val runsHere =
+                tracked.any {
+                    it.opened == key ||
+                        (harnessId == AgentTitle.CLAUDE_CODE && harnessOf(it)?.id == harnessId && it.session.sessionId == sessionId)
+                }
+            !runsHere && claims.add(key)
+        }
+
+    /** Gives back a session that [claimSession] took. */
+    fun releaseSession(
+        harnessId: String,
+        sessionId: String,
+    ) {
+        synchronized(lock) { claims.remove(harnessId to sessionId) }
+    }
+
+    /** The sessions that [claimSession] took and nobody has given back, as harness id and session id. */
+    internal fun claimedSessions(): Set<Pair<String, String>> = synchronized(lock) { claims.toSet() }
+
+    /**
+     * The sessions whose tab was closed for good, oldest first, at most [MAX_CLOSED] of them, in memory only: the session that the plugin knew the
+     * agent of the tab ran (see [historyTerminals]), the process of the agent, the shell of the tab and the time of the closing. A tab that moves
+     * to the editor area is no closed tab. The history takes the session of a record out of the processes that run outside this IDE when its
+     * live marker names the process of the record, which can outlive the tab for a long time.
+     */
+    internal fun closedSessions(): List<ClosedSession> = synchronized(lock) { closed.toList() }
 
     /** Tells the tracker which of its terminals has the keyboard focus, or null when none has. */
     fun focusedTerminalChanged(terminalId: String?) {
@@ -315,8 +520,23 @@ class TerminalTracker internal constructor(
         synchronized(lock) {
             if (disposed || !tracked.remove(terminal)) return
             terminal.registrations.forEach(AutoCloseable::close)
+            noteClosed(terminal)
             refresh()
         }
+        // The sessions of the history change with the tab: a menu that opens right after the close must have them.
+        followSessions()
+    }
+
+    // The session of the closed tab, which is the one that its agent ran, also when the shell went away first and the agent was dropped with it.
+    // The caller holds the lock.
+    private fun noteClosed(terminal: Tracked) {
+        val handle = terminal.handle
+        val held =
+            terminal.held() ?: terminal.lastAgent ?: terminal.opened?.let { Held(it.first, it.second, null, handle.shellPid) } ?: return
+        // The times differ, so that the order of the closings does not depend on the clock.
+        val at = maxOf(clock(), (closed.lastOrNull()?.closedAt ?: Long.MIN_VALUE) + 1)
+        closed += ClosedSession(held.harnessId, held.sessionId, held.agentPid, held.shellPid ?: handle.shellPid, at)
+        if (closed.size > MAX_CLOSED) closed.removeAt(0)
     }
 
     // The title changed: it was written after the harness that was there was last confirmed, and it counts for a harness that replaced it.
@@ -356,6 +576,8 @@ class TerminalTracker internal constructor(
     private fun refresh() {
         tracked.forEach {
             if (it.handle.shellPid == null) {
+                // The agent goes with the shell, but the tab that closes later was its tab.
+                it.held()?.let { held -> it.lastAgent = held }
                 it.setHarness(null, null)
             }
         }
@@ -419,14 +641,17 @@ class TerminalTracker internal constructor(
             } catch (_: RuntimeException) {
                 emptyMap()
             }
-        synchronized(lock) {
-            if (disposed) return
-            for ((terminal, pid) in shells) {
-                val reading = found[pid]
-                if (reading != null && terminal in tracked && terminal.handle.shellPid == pid) apply(terminal, pid, reading)
+        val followed =
+            synchronized(lock) {
+                if (disposed) return
+                for ((terminal, pid) in shells) {
+                    val reading = found[pid]
+                    if (reading != null && terminal in tracked && terminal.handle.shellPid == pid) apply(terminal, pid, reading)
+                }
+                tracked.any { harnessOf(it)?.id in FOLLOWED_SESSION_HARNESSES }
             }
-        }
         look(null)
+        if (followed) followSessions()
     }
 
     /**
@@ -617,6 +842,10 @@ class TerminalTracker internal constructor(
         val entries =
             tracked.map {
                 val harness = harnessOf(it)
+                val claude = harness?.id == AgentTitle.CLAUDE_CODE
+                // The session that the plugin resumed in the terminal counts for the harness that it was resumed in.
+                val opened = it.opened?.takeIf { opened -> opened.first == harness?.id }
+                val ownSession = it.session.sessionId.takeIf { claude }
                 TerminalEntry(
                     it.id,
                     titleOf(it, harness),
@@ -624,12 +853,16 @@ class TerminalTracker internal constructor(
                     harness,
                     if (harness == null) AgentState.NONE else it.agent.state,
                     it.handle.tabName,
-                    // Only Claude Code has a session id that the plugin reads, and only for the process that the terminal runs now: the memory
-                    // of the session file is dropped with the process.
-                    it.session.sessionId.takeIf { harness?.id == AgentTitle.CLAUDE_CODE },
+                    // The id that the plugin reads is the one of Claude Code, and only for the process that the terminal runs now: the memory
+                    // of the session file is dropped with the process. The id of any other agent is known only for a session that the plugin
+                    // resumed itself, and it is the one that was resumed, which has a conversation.
+                    ownSession ?: opened?.second,
                     it.handle.tabPosition,
                     it.handle.commandRan,
-                    harness?.id == AgentTitle.CLAUDE_CODE && it.session.hasConversation,
+                    // The session file of Claude Code names the session that runs now, and it wins: after /clear it names a new one, which
+                    // has no conversation, whatever the plugin resumed before. Without a usable file the session that was resumed has one.
+                    if (ownSession != null) it.session.hasConversation || ownSession == opened?.second else opened != null,
+                    it.opened,
                 )
             }
         if (entries == published) return
@@ -663,7 +896,19 @@ class TerminalTracker internal constructor(
     }
 
     private companion object {
+        /**
+         * How many readings of the shell of a terminal in a row may find no agent after a session was resumed in it before the session is
+         * taken for one that did not start. The readings come every few seconds, the first may have begun before the command was sent, and a
+         * shell can take a while to start the agent (a function that loads a version manager).
+         */
+        const val READINGS_FOR_AGENT = 3
+
+        /** The most closed sessions that the tracker remembers. */
+        const val MAX_CLOSED = 50
         const val KIMI_CODE = "kimi-code"
         const val ANTIGRAVITY = "antigravity-cli"
+
+        // The agents whose live marker names the session that a process runs now, see [followSessions].
+        val FOLLOWED_SESSION_HARNESSES = setOf(KIMI_CODE, "grok")
     }
 }

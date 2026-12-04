@@ -1,5 +1,6 @@
 package tools.automatis.aiagentdashboard
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -183,7 +184,11 @@ internal class AiAgentDashboardColumns(
             navigateToTerminal,
             navigateToProject,
             onArrowClick = ::toggleArrow,
-        )
+            moreAnchorAt = ::moreAnchorAt,
+            projectMenuOpened = { project -> dashboardModel.refreshSessionHistory(project.id) },
+        ).apply {
+            afterSessionsLooked = { project, then -> dashboardModel.afterSessionsLooked(project.id, then) }
+        }
 
     /** Drag and drop of the project rows and the terminal rows of the blocks. */
     internal val dragAndDrop =
@@ -347,9 +352,27 @@ internal class AiAgentDashboardColumns(
     ): PressedRow? {
         val row = rowAt(x, y) ?: return null
         terminalOf(row)?.let { return PressedRow(RowPart.BODY, it) }
-        val part = if (row.arrowContains(SwingUtilities.convertPoint(this, x, y, row).x)) RowPart.ARROW else RowPart.BODY
+        val inRow = SwingUtilities.convertPoint(this, x, y, row).x
+        val part =
+            when {
+                row.arrowContains(inRow) -> RowPart.ARROW
+                row.moreContains(inRow) -> RowPart.MORE
+                else -> RowPart.BODY
+            }
         val item = row.item
         return PressedRow(part, if (item is ProjectEntry) item.id else item)
+    }
+
+    /**
+     * Where the menu of the project opens when its "more" button is clicked at the point ([x], [y]): under the button, at its left edge,
+     * in the coordinates of the view. Null when the point is not on a button.
+     */
+    internal fun moreAnchorAt(
+        x: Int,
+        y: Int,
+    ): Point? {
+        val row = rowAt(x, y)?.takeIf { it.moreContains(SwingUtilities.convertPoint(this, x, y, it).x) } ?: return null
+        return SwingUtilities.convertPoint(row, row.moreArea().first, row.height, this)
     }
 
     /** Marks the row of the focused terminal and no other row. A row repaints only when its mark changes. */
@@ -538,7 +561,10 @@ internal class AiAgentDashboardColumns(
     private fun hoverAt(inView: Point?) {
         val visible = inView?.takeIf { visibleRect.contains(it) }
         pointerInside = visible != null
-        hover(visible?.let { rowAt(it.x, it.y) })
+        val row = visible?.let { rowAt(it.x, it.y) }
+        hover(row)
+        // The button of a row has its own highlight, which follows the pointer inside the row.
+        row?.let { it.moreHovered = it.moreContains(SwingUtilities.convertPoint(this, visible, it).x) }
     }
 
     // A view that leaves its window, as a tool window that is docked again does, gets no event that the pointer left it.
@@ -552,6 +578,8 @@ internal class AiAgentDashboardColumns(
         hoveredRow?.hovered = false
         row?.hovered = true
         hoveredRow = row
+        // The menu of a project lists its sessions: they are read in the background while the pointer comes to the row.
+        (row?.item as? ProjectEntry)?.let { dashboardModel.refreshSessionHistory(it.id) }
     }
 
     // A click on the arrow of a header row toggles it, and so does every click of a quick
@@ -926,6 +954,18 @@ internal class ColumnRow(
         set(value) {
             if (field == value) return
             field = value
+            if (!value) moreHovered = false
+            repaint()
+        }
+
+    /**
+     * Whether the pointer is over the "more" button of the row, see [showsMore]. Set by the view with the position of the pointer, and
+     * cleared when the row loses the highlight. It paints the hover background of the button.
+     */
+    var moreHovered = false
+        set(value) {
+            if (field == value) return
+            field = value
             repaint()
         }
 
@@ -1134,14 +1174,44 @@ internal class ColumnRow(
      * summary, see [summaryWidth].
      */
     internal fun summaryLeft(): Int =
-        if (showsArrow()) {
-            width - ipad.right - iconTextGap - summaryWidth()
-        } else {
-            width - arrowCentreFromRight() - summaryWidth() / 2
+        when {
+            showsMore() -> moreArea().first - iconTextGap - summaryWidth()
+            showsArrow() -> width - ipad.right - iconTextGap - summaryWidth()
+            else -> width - arrowCentreFromRight() - summaryWidth() / 2
         }
 
-    // Where the room of the text ends: at the right padding, or a gap before the icon of the [summary], when the row shows one.
-    private fun textRight(): Int = if (summary == AgentState.NONE) width - ipad.right else summaryLeft() - iconTextGap
+    // Where the room of the text ends: at the right padding, or a gap before the icon of the [summary], when the row shows one, or before
+    // the "more" button, which the row shows while it is highlighted.
+    private fun textRight(): Int =
+        when {
+            summary != AgentState.NONE -> summaryLeft() - iconTextGap
+            showsMore() -> moreArea().first - iconTextGap
+            else -> width - ipad.right
+        }
+
+    /**
+     * Whether the row shows the "more" button: the row of a project that is not hidden, while it is highlighted. The button opens the menu of
+     * the project, as a click with the right button does, see [RowPointerBehaviour]. The row of a hidden project, which has its text indented
+     * under the Hidden group, shows none, and neither does a terminal row.
+     */
+    internal fun showsMore(): Boolean = hovered && !indented && item is ProjectEntry
+
+    /**
+     * The x range of the "more" button in the coordinates of the row, or an empty range while the row shows none, see [showsMore]. It stands
+     * at the right of the row, before the arrow, or where the arrow would stand in Focus Mode. The row keeps its room free for it when it
+     * paints, so a text that would reach it is cut.
+     */
+    internal fun moreArea(): IntRange {
+        if (!showsMore()) return IntRange.EMPTY
+        val right = if (showsArrow()) width - ipad.right else width - JBUI.scale(ROW_PADDING)
+        return (right - moreWidth()) until right
+    }
+
+    /** Whether the x of a point of the row, in the coordinates of the row, is on the "more" button. */
+    internal fun moreContains(x: Int): Boolean = x in moreArea()
+
+    // The button is the icon in a square box, the size of the box of a toolbar button around an icon of the same size.
+    private fun moreWidth(): Int = AllIcons.Actions.More.iconWidth + 2 * JBUI.scale(MORE_PADDING)
 
     /** The x, in the coordinates of the row, where the text of the row starts: after the padding, the icon and the gap. */
     fun textStart(): Int = ipad.left + (icon?.let { it.iconWidth + iconTextGap } ?: 0)
@@ -1198,6 +1268,7 @@ internal class ColumnRow(
         }
         // The arrow icons are the ones of the current look, taken when the row is painted, so that a change of the theme
         // shows at once.
+        paintMore(g)
         val arrowIcon =
             when (arrow) {
                 Arrow.NONE -> return
@@ -1207,6 +1278,27 @@ internal class ColumnRow(
         val area = arrowArea()
         val x = area.first + (arrowPlaceWidth() - arrowIcon.iconWidth) / 2
         arrowIcon.paintIcon(this, g, x, (height - arrowIcon.iconHeight) / 2)
+    }
+
+    // The button has the background that a toolbar button has under the pointer, and the icon of the platform for "more".
+    private fun paintMore(g: Graphics) {
+        if (!showsMore()) return
+        val area = moreArea()
+        val icon = AllIcons.Actions.More
+        val side = min(height, moreWidth())
+        val top = (height - side) / 2
+        if (moreHovered) {
+            g.color = JBUI.CurrentTheme.ActionButton.hoverBackground()
+            RectanglePainter.FILL.paint(
+                g as Graphics2D,
+                area.first,
+                top,
+                moreWidth(),
+                side,
+                JBUI.scale(MORE_ARC),
+            )
+        }
+        icon.paintIcon(this, g, area.first + (moreWidth() - icon.iconWidth) / 2, (height - icon.iconHeight) / 2)
     }
 
     // The mark is painted only where it stands wholly to the right of the icon at the left and the gap after it, which a row that is
@@ -1254,6 +1346,12 @@ internal class ColumnRow(
 
         // Unscaled pixels: the gap between the end of the text of a terminal row and its mark.
         const val MARK_GAP = 5
+
+        // Unscaled pixels: the room between the icon of the "more" button and the edge of its box.
+        const val MORE_PADDING = 3
+
+        // Unscaled pixels: the rounding of the hover background of the "more" button.
+        const val MORE_ARC = 6
     }
 }
 

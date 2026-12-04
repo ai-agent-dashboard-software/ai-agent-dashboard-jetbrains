@@ -7,7 +7,7 @@ Stop hunting terminal tabs for the AI coding agents that need you. Watches the a
 - Terminal tabs of all projects in one panel
 - Focus Mode shows only the agents that wait for you
 - A notification when an agent asks or finishes
-- Restore Agents after an IDE restart
+- Restore Previous Sessions after an IDE restart
 - One click to the right terminal
 
 ![Focus Mode hides busy agents](tools/listing-images/output/2-focus.png)
@@ -23,6 +23,7 @@ By [Mykola Maksymenko](https://www.linkedin.com/in/nick-maximenko/). Apache-2.0.
 ## Reference
 
 - [The panel](#the-panel)
+- [Sessions and agents in the menu of a project](#sessions-and-agents-in-the-menu-of-a-project)
 - [Agents and their states](#agents-and-their-states)
 - [Agent hooks](#agent-hooks)
 - [Layout](#layout)
@@ -68,8 +69,8 @@ selected by the keyboard.
 
 Hide Project in the context menu of a project row moves that project to the Hidden group, the last row
 of the panel. The context menu acts on the row under the pointer, which the panel highlights. The context
-menu of a terminal row has Switch to Terminal and Rename, and the menus have Restore Agent and Restore Agents where the restore of
-agents is offered (see Restore agents after a restart). The Hidden group and empty space have no context menu.
+menu of a terminal row has Switch to Terminal and Rename, and Restore Previous Session where the restore of an agent is offered, and the menu of a project row
+restores through its first part, Recently Closed (see Restore agents after a restart). The Hidden group and empty space have no context menu.
 The panel selects no rows. A hidden project
 shows its icon and name, with a location hint when two hidden projects have the same name, and its
 terminals are not shown. Show Project in the context menu of a hidden project moves it back to the
@@ -94,6 +95,79 @@ application, and it comes back when a terminal gets the focus. It goes away when
 project closes, and it is not kept across IDE restarts. A terminal that is not listed, for example in a collapsed project, shows no
 mark, and the panel does not expand, scroll or reorder to show it. The mark wins over the highlight of the row
 under the pointer. The colours of the text and of the icon of the row do not change.
+
+## Sessions and agents in the menu of a project
+
+The menu of a project row reopens a past session of an agent and starts a new one, in a new terminal tab. A button with three dots appears at
+the right end of the project row while the pointer is over the row, before its arrow; a click on it opens the menu under the button, the same
+menu that a click with the right mouse button on the row opens. A row of a terminal shows no button, and its menu lists no session.
+
+At the top of the menu of a project, each part under its own title:
+
+- **Recently Closed.** While the project has agents that can be restored after an IDE restart (see Restore agents after a restart), this part
+  lists first the sessions whose tab you closed in this run of the IDE (at most three, the one that you closed last first), then a plain
+  separator, and then Restore All, when there are two or more, and one item for each agent that can be restored, without a limit. An item of
+  an agent shows the title of the session when the history has it, or else the name of the tab, and the short name of the agent; a click
+  restores that agent in its own tab. A session that is also an agent to restore is listed once, there. Otherwise the part lists the three
+  newest sessions of all agents together that were started and then closed, the ones whose tab you closed in this run of the IDE first, the
+  last closed one at the top, and then the others by their last activity: a session that runs now, here or outside this IDE, is not among
+  them. Each shows its title, the short name of the agent and how long ago it was active (`now`, `12m`, `2h`, `1d`, `3w`); in Recently Closed, a session that was closed in this run counts from its closing.
+- **Agents.** One submenu for each agent that is installed (see Program of an agent), in the order Claude Code, Codex, Gemini CLI, Grok,
+  Kimi Code, Antigravity, and for an agent that has sessions in the folder but was not found. The first item of the submenu of an installed
+  agent is New Session, which opens a new tab in the folder of the project and starts the agent there. After a separator come its twenty
+  newest sessions, which also shows the sessions that run now. An agent without a session has only New Session; an agent that was not found has
+  its sessions and no New Session.
+
+Then come the other items of the menu, such as Hide Project. A project without an installed agent, without a session and without something to
+restore has only them, and no title. A project whose terminals run on another machine (WSL, a remote host, a container) has no Agents part:
+a session started here would not run where the project is.
+
+While the sessions are read for the first time, the menu opens at once: the grey item `Loading…` stands under Recently Closed where the closed
+sessions would be, and after New Session in the submenu of each agent. Restore All, the restore items and New Session do not wait for the
+sessions. A menu that opens before the search for the agents ended has the title Agents with `Loading…` only. The menu is opened again at the same
+place when the reading and the search end, unless you have chosen an item of it.
+
+A click on a session opens a new tab of the Terminal tool window of the project, in the directory of the session and named after its title, and
+types the resume command of the agent there, once the shell reports a prompt, as Restore Previous Sessions does. The window of the project comes to the front,
+also when the project is open in another window. The commands are fixed, and only the id of the session, which has the shape of the agent's own
+id, goes into them:
+
+| Agent | Command |
+|---|---|
+| Claude Code | `claude --resume <session id>` |
+| Codex | `codex resume <session id>` |
+| Grok | `grok -r <session id>` |
+| Kimi Code | `kimi -S <session id>` |
+| Antigravity | `agy --conversation <session id>` |
+
+The state of a session is checked again at the moment of the click, because the menu shows the state of the last look. A session that a terminal of
+this IDE runs, or that is being opened, is not opened a second time: the click goes to that terminal, and choosing the same session twice opens
+one tab. A session that has started outside this IDE since the menu was opened is not opened, and a notification says so.
+
+**Which sessions.** A session belongs to the project when its working directory is the folder of the project, with symbolic links resolved. The
+sessions of a subfolder or a git worktree of the project are not listed, because an agent resumes a session only from its own directory. The
+lists leave out the sessions of subagents, guardian reviews, automations and one-off runs (`codex exec`, headless runs), archived sessions and
+sessions without a message of the user. The title is the one the agent gave the session, or the start of the first message. Gemini CLI has no
+list. An agent that is not installed, or whose store the plugin cannot read, is left out, and the others stay. Codex and Antigravity keep their
+sessions in a database that the plugin reads with the `sqlite3` program of the system; a system without it lists no session of these two. A
+project whose terminals run on another machine (WSL, a remote host, a container) has no list.
+
+**Sessions that run now.** A session that runs in a terminal of this IDE is listed, and a click on it goes to that terminal instead of opening a
+second copy. The plugin knows it for Claude Code, Kimi Code and Grok, whose live markers name the process of a session, and for a session that this
+menu opened. A session that these three agents run outside this IDE, in another terminal or another IDE, is greyed out with the hint
+`Running outside this IDE`, and cannot be opened. Codex and Antigravity keep no live marker that the plugin can rely on, so their sessions always
+open; a click on a session that is open in another terminal then opens a second copy. A session whose tab you closed in this IDE counts as closed
+at once, although its process may live on for a while (the shell of a closed tab can wait for its output to drain, and the agent stays its
+child): the plugin remembers the process that the tab had, in memory only, and lets go only that process. The same session started later by
+another process, in another IDE or another terminal, is outside again. The session that runs here or outside is not among the three
+that were closed. Because of that, a session that you started by hand in a terminal of Codex or Antigravity (whose state is not known) would
+be listed as closed while it runs: for each terminal of the project that runs such an agent and whose session the plugin did not resume itself, the
+newest session of that agent with an unknown state is left out of that list. It is a guess: a session that you resumed by hand there, an older
+one, is still listed as closed, and the newest one is missing there although it is closed. The submenu of the agent has them all.
+
+**What is read.** Only the stores of the agents in the home folder of the user, read-only, and only what the list needs. The plugin writes
+nothing into them and keeps no copy of a conversation. The list is read in the background while the pointer comes to the row, so the menu opens at
+once with what was read last; the first look starts when the project is listed, so the first menu usually has it already, and one that opens before it ends shows `Loading…` and is opened again.
 
 ## Agents and their states
 
@@ -252,7 +326,8 @@ Add hook is the agreement for all of them, also for an agent that you install la
 runs in a terminal, and a notification tells so. A hook that you removed on the settings page stays removed. After Don't ask again nothing is asked, and the settings
 page still adds a hook.
 
-**Settings | Tools | AI Agent Dashboard** has the section Agent hooks with one row for each agent: its name, the status (Added, Not added or Not installed) and one
+**Settings | Tools | AI Agent Dashboard** has the section Agents with one row for each agent: its name, the path of its program (see [Program of an agent](#program-of-an-agent)),
+and for an agent that has a hook the status (Added, Not added or Not installed) and one
 button, Add or Remove (no button when the agent is not installed). The button acts at once and the result is told in a notification. The hooks of the IDE are brought up to date
 when the IDE starts (an update of the plugin can bring a newer script). Disabling or uninstalling the plugin in a running IDE removes the hooks of all agents; an update of the
 plugin keeps them, with or without a restart (a plugin that is loaded again within ten minutes of such a removal puts back the hooks that the removal took out, so a plugin that you
@@ -465,10 +540,16 @@ closed. The system keeps a notification until it is removed, and the plugin cann
 click. On macOS the platform keeps the callback of a system notification (at most 32, until a notification of the IDE is clicked,
 32 more come, or the IDE closes). So that it cannot keep the plugin loaded after an update without a restart, the callback that the
 plugin gives it is a `FutureTask` of the Java runtime that drops the code of the plugin when it has run or when the plugin ends. A
-click on a notification of an older version of the plugin does nothing. The IDE notifications are one group, Agents that ask or finish, in Settings |
-Appearance & Behavior | Notifications. There the user switches the balloon off, makes it stay on the screen until it is closed,
-and turns on a sound; the plugin has no settings and no sound of its own. The notifications are also kept in the log of the IDE
-until the terminal stops waiting. On macOS the icon of the IDE in the Dock shows the number of the terminals in Asks or
+click on a notification of an older version of the plugin does nothing. The IDE notifications are one group, AI Agent Dashboard: agents that ask or finish,
+in Settings | Appearance & Behavior | Notifications. The balloon stays on the screen until the user uses its action or closes it with the cross, and
+until the terminal stops waiting or gets the keyboard focus; it does not fade out after 10 seconds. The platform still closes a sticky balloon after
+300 seconds of use of the IDE, counted from the first input after the balloon appeared (a balloon is not timed while the IDE is in the background or
+the pointer is over it), and it stays in the log then. When the user closes it with the cross, the platform also removes its entry from the log.
+When agents finish one after another, the platform merges the balloons of the group into one, the newest, with a link to the others; at most two
+balloons are on the screen. In that settings page the user switches the balloon off, chooses the ordinary balloon that fades out
+after 10 seconds, and turns on a sound, which plays once for each notification; the plugin has no settings and no sound of its own. A group
+that the user saved with an ordinary balloon before this behaviour (for example to turn on a sound) is changed to the sticky balloon once, and the
+sound and the log choices stay. The notifications are also kept in the log of the IDE until the terminal stops waiting. On macOS the icon of the IDE in the Dock shows the number of the terminals in Asks or
 Finished in the projects that are not hidden, whether the terminal has the focus or not, so that the number is what the panel
 shows; it shows also while the IDE is the active application, and it goes when no terminal waits or when the plugin is removed.
 The IDE clears the badge when it becomes active, so the plugin sets it again. Only macOS has this badge; on Windows and Linux
@@ -488,6 +569,20 @@ file in a second, escaped form that gives the location back exactly, so the file
 project (hidden, collapsed, place, terminal places) is kept, for each project on its own. A location without such a
 character is written as it is. 
 
+### Program of an agent
+
+The plugin starts an agent by typing its plain name (`claude`, `codex`, `gemini`, `grok`, `kimi`, `agy`) into the shell of a terminal, so the aliases and the path of that
+shell count. To find out which agents are installed, it looks in the path of your login shell (an IDE that was started from the desktop has a shorter path than your shell) and
+in the usual install folders, in the background; the result is kept in memory, and a new installation is noticed by the next search, which the menu of a project and the
+settings page start.
+
+**Settings | Tools | AI Agent Dashboard | Agents** can give an agent another program: the absolute path of an executable file, which the plugin then types instead of the
+name, in every command it sends (a new session, a resume by id, the latest session). An empty field means automatic, and the grey text of the empty field is the program
+that the search found, or "Not found". Only an absolute path of an existing executable file without a control character is accepted. The path is typed in quotes for the
+shell of the terminal (sh, bash, zsh and the like, fish, PowerShell, cmd). When the shell of the terminal is not known and the path needs quotes, or when the file is gone,
+nothing is typed and the plugin says so. An agent that was started through such a program is recognised in the panel also when its file has another name. The paths belong to
+this computer: they are stored in their own file, `aiAgentDashboardPrograms.xml`, and are not shared by Settings Sync.
+
 ## Requirements
 
 The plugin works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand, version 2026.1 (build 261) or
@@ -504,8 +599,10 @@ It restores nothing without that action.
 
 **What is remembered, and where.** While an agent runs in a terminal of the Terminal tool window, the plugin keeps a record with the
 project, the stored name of the tab, the place of the tab among the tabs of that name (the same name and place that find a terminal again
-for its order, counted in the order of the tabs of the Terminal tool window as you see them), the id of the harness and, for Claude Code only, the session id, which comes from the field
-`sessionId` of its session file (see above). The name is the one that the IDE stores for the tab, the name that you gave it or its default
+for its order, counted in the order of the tabs of the Terminal tool window as you see them), the id of the harness and the session id when the plugin knows it: for Claude Code it comes from the field
+`sessionId` of its session file (see above); for another agent it is the session that the plugin itself opened from the menu of a project, or that it found by the process
+of the agent (Kimi Code, Grok), and that follows the live marker of the agent when its session changes with `/new`. After `/new` or `/resume` inside Codex or
+Antigravity the plugin keeps the session that it opened in that tab. A session that runs in another terminal is not offered for a second restore. The name is the one that the IDE stores for the tab, the name that you gave it or its default
 name, and not the title that the agent sets while it runs. The plugin keeps no working directory (the IDE restores that for the tab), no
 command line, no argument, no title of a conversation and no text of a conversation. Only the tabs of the Terminal tool window are
 counted and recorded: the IDE restores no terminal of the editor area, so the agent of such a terminal is not recorded, and a terminal
@@ -538,10 +635,10 @@ of them, as the IDE stores it then. An update of the plugin without a restart is
 terminals keep running, nothing is offered, and the records are made again from the agents that run.
 
 **The offer.** When the tabs that the IDE restored and did not start match the records, the plugin shows one notification
-for the project, such as `3 agents can be restored`, with the action Restore agents, once for each run of the project; it goes away when the
+for the project, such as `3 agents can be restored`, with the action Restore Previous Sessions, once for each run of the project; it goes away when the
 restore ran, when fewer agents can be restored than it says (it does not come back with another number), or when nothing is left to
-restore. The same is in the context menu of a project row, Restore Agents, which is visible only for a
-project that has something to restore, and in the context menu of a terminal row, Restore Agent, visible only for a terminal that is not
+restore. The same is in the first part of the context menu of a project row, Recently Closed (Restore All and one item for each agent, only while the
+project has something to restore), and in the context menu of a terminal row, Restore Previous Session, visible only for a terminal that is not
 started and has a record. A project that is not trusted has no restored tabs, so nothing is offered. Every project window has its own records
 and its own offer, and the action of one project never touches another.
 
@@ -558,21 +655,18 @@ startup script, is left alone, and the result tells so. It never types into a te
 or in which something runs already. When it is done it selects the tab that was selected before. The commands come from a fixed table, and no
 other text is typed:
 
-| Agent | Command |
-|---|---|
-| Claude Code, with a session id | `claude --resume <session id>` |
-| Claude Code, without an id | `claude --continue` |
-| Codex | `codex resume --last` |
-| Gemini CLI | `gemini --resume` |
-| Antigravity | `agy --continue` |
-| Kimi Code | `kimi --continue` |
-| Grok | `grok -c` |
+| Agent | With a session id | Without an id |
+|---|---|---|
+| Claude Code | `claude --resume <session id>` | `claude --continue` |
+| Codex | `codex resume <session id>` | `codex resume --last` |
+| Gemini CLI | none | `gemini --resume` |
+| Antigravity | `agy --conversation <session id>` | `agy --continue` |
+| Kimi Code | `kimi -S <session id>` | `kimi --continue` |
+| Grok | `grok -r <session id>` | `grok -c` |
 
 The commands without a session id continue the latest session of the directory of the tab, and they are used only when the terminal is the
-only one of that agent in the project, because two terminals would open the same session. Two or more terminals of one agent other than Claude
-Code, and a Claude Code without an id beside another Claude Code, are not restored. An agent that was
-started through a wrapper, an alias or with extra flags is restored with the plain command of the table. The session id is typed only when it is a
-canonical lower-case UUID. The command is typed into the shell of the terminal as you would type it, so the shell finds the program as it
+only one of that agent in the project, because two terminals would open the same session. A terminal without a session id is not restored when another terminal of the project runs the same agent. It is not restored either, and nothing is started, while an agent of that kind runs in the project or is being opened there (for example, after New Session): the latest session of the folder can be the one that runs, and a session is never resumed twice. The result says so, and the agent can be restored when the other one has ended. A restore that is asked for while another one runs is queued and runs after it, with what is still on offer. An agent that was
+started through a wrapper, an alias or with extra flags is restored with the plain command of the table. The session id is typed only when it has the shape of the agent's own id: a lower-case UUID, and `session_` and a UUID for Kimi Code. The command is typed into the shell of the terminal as you would type it, so the shell finds the program as it
 finds it when you start the agent by hand in that terminal, in the same directory and with the same `PATH`, aliases and functions: a project
 that changes `PATH` or defines an alias for `claude` changes what runs, exactly as for a manual start. The plugin stores no path of a program.
 The action of the notification or of the menu is your consent for that project.
@@ -582,10 +676,11 @@ restored only when the plugin found it running in that terminal, which it waits 
 it takes the next tabs:
 `Restored 3 agents`, or `Restored 2 of 3 agents`, with a line for each terminal that was not. The reasons are: several terminals run the same agent, the agent
 cannot be restored, the tab did not start, the prompt was not verified (nothing was typed), the tab was used meanwhile, the terminal was
-busy, an IDE error, and `command sent, no agent found`. Where nothing was typed, the notification
-shows the command line, `Run by hand: claude --resume <session id>`, for you to run in that terminal. The record of a restored terminal stays,
-and it is made again from the agent that the plugin finds in that terminal. The notifications are in the group Agent restore
-in Settings | Appearance & Behavior | Notifications. If the project closes while a restore runs, the restore is cancelled and
+busy, an agent of that kind already runs in the project, the program chosen for the agent cannot be used, an IDE error, and `command sent, no agent found`. Where nothing was typed, the notification
+shows the command line, `Run by hand: claude --resume <session id>`, for you to run in that terminal (with the program that you chose for the agent, when the shell of the tab is known). The record of a restored terminal stays,
+and it is made again from the agent that the plugin finds in that terminal. The notifications are in the group AI Agent Dashboard: session restore
+in Settings | Appearance & Behavior | Notifications. The offer is a sticky balloon: it stays until the user uses its action or closes it, as the notification of a
+waiting agent does (the same limit of 300 seconds of use of the IDE applies, and the log keeps the offer then). The result closes its balloon after 10 seconds. If the project closes while a restore runs, the restore is cancelled and
 nothing more is typed.
 
 ## Build

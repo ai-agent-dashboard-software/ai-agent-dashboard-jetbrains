@@ -31,6 +31,25 @@ class AiAgentDashboardSettingsTest {
     }
 
     @Test
+    fun `the panel in all windows is on by default and written only when off, and a change is told once`() {
+        val settings = AiAgentDashboardSettings()
+        assertTrue(settings.panelInAllWindows)
+        assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
+        val parent = Disposer.newDisposable()
+        var told = 0
+        settings.onChanged(parent) { told++ }
+
+        settings.panelInAllWindows = false
+        settings.panelInAllWindows = false
+
+        assertEquals(1, told)
+        val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
+        assertEquals(false, XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java).panelInAllWindows)
+        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).panelInAllWindows)
+        Disposer.dispose(parent)
+    }
+
+    @Test
     fun `a change is told to the listeners once, and a listener ends with its parent`() {
         val settings = AiAgentDashboardSettings()
         val parent = Disposer.newDisposable()

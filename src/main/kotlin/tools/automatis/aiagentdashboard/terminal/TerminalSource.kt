@@ -1,7 +1,9 @@
 package tools.automatis.aiagentdashboard.terminal
 
+import tools.automatis.aiagentdashboard.harness.ShellKind
 import tools.automatis.aiagentdashboard.model.TerminalState
 import java.awt.Component
+import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -46,6 +48,17 @@ interface TerminalSource {
      * once, without moving the keyboard focus. Call it on the event dispatch thread.
      */
     suspend fun <T> restoring(block: suspend () -> T): T
+
+    /**
+     * Opens a new tab of the Terminal tool window of the project, whose shell starts in [directory], names the tab [name], shows the tool
+     * window and selects the tab, with the keyboard focus: the user asked for the tab. The name is the user-defined name of the tab, which the
+     * user can change as usual, and it is never part of a command line. Returns the terminal of the tab, or null when the IDE gives none, for
+     * example after the source ended. Call it on the event dispatch thread.
+     */
+    fun openTab(
+        directory: Path,
+        name: String,
+    ): TerminalHandle?
 }
 
 /**
@@ -101,6 +114,12 @@ interface TerminalHandle {
      * shell exited, and when the shell runs elsewhere, for example in a container.
      */
     val shellPid: Long?
+
+    /**
+     * The kind of the shell that runs in the terminal, which decides how the path of a program is quoted in a line that is typed there; unknown
+     * for a terminal that is not started, whose shell the IDE did not report, and for a shell that the plugin does not know how to quote for.
+     */
+    val shellKind: ShellKind get() = ShellKind.UNKNOWN
 
     /**
      * The component of the view of the terminal, or null for a terminal without a view. The component is in the hierarchy of the window

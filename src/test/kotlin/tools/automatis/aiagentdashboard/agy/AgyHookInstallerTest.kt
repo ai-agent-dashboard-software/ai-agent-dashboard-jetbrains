@@ -186,6 +186,20 @@ class AgyHookInstallerTest {
     }
 
     @Test
+    fun aChosenPathThatIsGoneDoesNotHideTheAgyThatTheSearchFindsSoItsHookCanBeRemoved() {
+        val found = root.resolve("found-agy")
+
+        assertEquals(found, AgyExecutable.resolve("/gone/agy", { null }, { found }))
+        assertEquals(
+            "a usable choice stands before the search",
+            program,
+            AgyExecutable.resolve(program.toString(), { Path.of(it) }, { found }),
+        )
+        assertEquals("no choice: the search", found, AgyExecutable.resolve(null, { null }, { found }))
+        assertNull("nothing chosen and nothing found", AgyExecutable.resolve("/gone/agy", { null }, { null }))
+    }
+
+    @Test
     fun theHookScriptIsInstalledWithTheCommandsOfTheDocumentation() {
         val hooks = AgyHookPlugin.files.getValue("hooks.json")
 

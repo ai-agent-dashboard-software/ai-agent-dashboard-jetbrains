@@ -47,9 +47,11 @@ import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalCommandFinis
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalOutputStatus
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalShellIntegration
 import tools.automatis.aiagentdashboard.agent.AgentTitle
+import tools.automatis.aiagentdashboard.harness.ShellKind
 import tools.automatis.aiagentdashboard.model.TerminalState
 import java.awt.Component
 import java.beans.PropertyChangeListener
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.SwingUtilities
@@ -306,6 +308,32 @@ internal class IdeTerminalSource(
         }
     }
 
+    override fun openTab(
+        directory: Path,
+        name: String,
+    ): TerminalHandle? {
+        if (disposable.isDisposed || project.isDisposed) return null
+        // The public builder of the terminal plugin: the shell starts at once, in the directory, and the tab is the tab of the user, so it takes
+        // the keyboard focus. The name is the one that the user gives a tab, and the shell is the default shell of the IDE.
+        val tab =
+            TerminalToolWindowTabsManager
+                .getInstance(project)
+                .createTabBuilder()
+                .workingDirectory(directory.toString())
+                .tabName(name)
+                .requestFocus(true)
+                .deferSessionStartUntilUiShown(false)
+                .createTab()
+        // The tab is announced to the listeners of the tab manager as well; this makes sure it is a terminal of the source now.
+        attach()
+        adopt(tab.content)
+        refreshTabPositions()
+        val terminal = terminalOf(tab.content) ?: return null
+        // Shows the tool window, selects the tab and moves the focus into it, as a click on the row of the terminal does.
+        terminal.focus()
+        return terminal
+    }
+
     /** Listens to the contents of the Terminal tool window, once its content exists, and adopts the contents it has. */
     private fun attach() {
         val manager =
@@ -455,6 +483,15 @@ internal class IdeTerminalSource(
 
         // The id is of no use once the shell exited, and the terminal plugin keeps the start options.
         override val shellPid: Long? get() = startedPid.takeIf { state == TerminalState.RUNNING }
+
+        // The program that the IDE started as the shell of the tab names the shell; a view that has not reported its start options tells nothing.
+        override val shellKind: ShellKind
+            get() =
+                view
+                    ?.startupOptionsDeferred
+                    ?.getNow()
+                    ?.shellCommand
+                    ?.let(ShellKind::of) ?: ShellKind.UNKNOWN
 
         // Whether [content] is the content of the tab of this terminal.
         fun isTabOf(content: Content): Boolean {

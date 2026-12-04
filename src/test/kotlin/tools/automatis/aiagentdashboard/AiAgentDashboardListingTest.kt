@@ -330,7 +330,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
                 "Terminal tabs of all projects in one panel",
                 "Focus Mode hides busy agents",
                 "A notification when an agent asks",
-                "Restore Agents after an IDE restart",
+                "Restore Previous Sessions after an IDE restart",
                 "One click",
             )
 
@@ -342,7 +342,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
             0 to "projects",
             1 to "Focus Mode",
             2 to "notification",
-            3 to "Restore Agents",
+            3 to "Restore Previous Sessions",
             3 to "restart",
         )) {
             val broken = items.toMutableList().also { it[index] = it[index].replace(word, "things", ignoreCase = true) }
@@ -353,7 +353,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
             listOf("item 2 lacks 'Focus Mode'", "item 3 lacks 'notification'"),
             problems(listOf(items[0], items[2], items[1]) + items.drop(3)),
         )
-        assertEquals("too few items", listOf("item 4 lacks 'Restore Agents'", "item 4 lacks 'restart'"), problems(items.take(3)))
+        assertEquals("too few items", listOf("item 4 lacks 'Restore Previous Sessions'", "item 4 lacks 'restart'"), problems(items.take(3)))
     }
 
     fun testTheCheckOfTheItemsRejectsABulletThatNamesAnAgentAndSoClaimsAStateForIt() {
@@ -827,7 +827,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "Notifications name the agent"
+        const val NOTES_ITEM = "Reopens past agent sessions of a project from its menu"
         const val NOTES_OPENING = "Changes since the first release."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")
@@ -857,7 +857,14 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
 
         // The table of B-8: the item that carries each search word (a position from 0). The words of bullet 6 are not in the description.
         val KEYWORDS =
-            listOf(0 to "terminal tabs", 0 to "projects", 1 to "Focus Mode", 2 to "notification", 3 to "Restore Agents", 3 to "restart")
+            listOf(
+                0 to "terminal tabs",
+                0 to "projects",
+                1 to "Focus Mode",
+                2 to "notification",
+                3 to "Restore Previous Sessions",
+                3 to "restart",
+            )
 
         fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")
 

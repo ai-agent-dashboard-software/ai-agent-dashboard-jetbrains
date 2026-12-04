@@ -10,9 +10,8 @@ import com.intellij.util.xmlb.annotations.Property
 import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.Transient
 import com.intellij.util.xmlb.annotations.XCollection
-import tools.automatis.aiagentdashboard.agent.AgentTitle
-import tools.automatis.aiagentdashboard.agent.canonicalSessionId
 import tools.automatis.aiagentdashboard.harness.harnessCatalogue
+import tools.automatis.aiagentdashboard.history.SessionIds
 
 /** The most projects whose choices are stored: when more have choices, the ones that were used least recently are forgotten. */
 internal const val MAX_STORED_PROJECTS = 200
@@ -38,10 +37,12 @@ internal const val MAX_STORED_PROJECTS = 200
  *
  * The agents that run in the terminals of a project are stored too, for the restore after an IDE restart: for each project a list of
  * at most [MAX_STORED_AGENTS] records, each with the stored name of the tab, its place among the tabs of that name, the id of the
- * harness and, for Claude Code, the session id (see [AgentRecord]). It is one more choice of a project for the limit above, so a
- * project that is forgotten loses its records too. A record that names a harness that the plugin does not know, a session id that is not a
- * canonical lower-case UUID, or a session id of a harness other than Claude Code is cleaned on load, and a file of an earlier version
- * has no records. An earlier version, which does not know the element, ignores it.
+ * harness and, when the plugin knows it, the session id (see [AgentRecord]). It is one more choice of a project for the limit above, so a
+ * project that is forgotten loses its records too. A record that names a harness that the plugin does not know is dropped on load, and a
+ * session id that is not of the shape that the resume command of its harness takes (see [SessionIds.forCommand]) is cleaned on load. A
+ * file of an earlier version loads as before: its records of Claude Code have the id, which has the same shape, and the records of the other
+ * harnesses have none, which is a restore that continues the latest session. The attribute is the same for every harness, so the file
+ * that this version writes loads in an earlier version, which cleans the id of a harness other than Claude Code. An earlier version, which does not know the element, ignores it.
  *
  * Attributes and elements that this version does not know are ignored on load: those of a later version, the attribute of the
  * Agents Only filter, which was removed, and the attribute `columnView` of the switch between the tree and the columns, which was
@@ -290,11 +291,11 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
     }
 
     // The record of an element, or null when the element is no record that the plugin could use: a harness that is not in the catalogue.
-    // The name is in its stored form and the place is not negative, and a session id is kept only for Claude Code and only when it is a
-    // canonical lower-case UUID, so a file that was edited by hand cannot put any other text into a command.
+    // The name is in its stored form and the place is not negative, and a session id is kept only when it has the shape that the resume
+    // command of its harness takes, so a file that was edited by hand cannot put any other text into a command.
     private fun recordOf(element: RememberedAgent): AgentRecord? {
         val harness = harnessCatalogue.firstOrNull { it.harness.id == element.harness }?.harness ?: return null
-        val sessionId = canonicalSessionId(element.sessionId)?.takeIf { harness.id == AgentTitle.CLAUDE_CODE }
+        val sessionId = SessionIds.forCommand(harness.id, element.sessionId)
         return AgentRecord(storedNameOf(element.name), maxOf(element.ordinal, 0), harness.id, sessionId)
     }
 

@@ -55,7 +55,7 @@ class WaitingSystemClickTest : BasePlatformTestCase() {
         alerts.showSystem(alert) { clicks++ }
 
         val system = shown.single()
-        assertEquals("Agents that ask or finish", system.name)
+        assertEquals("AI Agent Dashboard: agents that ask or finish", system.name)
         assertEquals("alpha", system.title)
         assertEquals("Agent asks: claude", system.text)
         system.callback.run()

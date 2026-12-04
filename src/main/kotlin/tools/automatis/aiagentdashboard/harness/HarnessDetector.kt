@@ -40,12 +40,17 @@ object HarnessDetector {
      * @param windows whether the processes run on Windows, which is a fact of the system that [processes] come from,
      * not of a path. On Windows both `\` and `/` separate the names of a path; elsewhere only `/` does, and a
      * backslash is an ordinary character of a name.
+     * @param programs the programs that the user chose for the agents, by their paths: a process whose executable is one of them, or an
+     * interpreter that runs one of them as its script, is the harness of that program, whatever the file is named. They are compared like
+     * every other path here, so the case of a letter does not count.
      */
     fun detect(
         shellPid: Long,
         processes: Collection<ProcessSnapshot>,
         windows: Boolean,
+        programs: Map<String, Harness> = emptyMap(),
     ): HarnessReading {
+        val chosen = programs.mapKeys { normalise(it.key, windows) }
         val unreadable = mutableSetOf<ProcessId>()
         var parents = setOf(shellPid)
         var level = processes.filter { it.pid == shellPid }
@@ -54,7 +59,7 @@ object HarnessDetector {
             level
                 .sortedBy { it.pid }
                 .firstNotNullOfOrNull { process ->
-                    identify(process, windows)?.let { HarnessMatch(it, ProcessId(process.pid, process.startInstant)) }
+                    identify(process, windows, chosen)?.let { HarnessMatch(it, ProcessId(process.pid, process.startInstant)) }
                 }?.let { return HarnessReading(it, unreadable) }
             for (process in level) {
                 if (process.unreadable && process.startInstant != null) unreadable.add(ProcessId(process.pid, process.startInstant))
@@ -70,13 +75,16 @@ object HarnessDetector {
     private fun identify(
         process: ProcessSnapshot,
         windows: Boolean,
+        chosen: Map<String, Harness>,
     ): Harness? {
         val command = normalise(process.command ?: return null, windows)
+        chosen[command]?.let { return it }
         val executable = command.substringAfterLast('/').removeSuffix(".exe")
         harnessCatalogue
             .firstOrNull { signature -> executable in signature.executables || signature.directories.any { it in command } }
             ?.let { return it.harness }
         val written = scriptOf(executable, process.arguments, windows) ?: return null
+        chosen[normalise(written, windows)]?.let { return it }
         // The package directory in the path is the evidence, and it comes first for every product. On Windows npm starts
         // a product through its `.cmd` or PowerShell shim, which runs `node "<prefix>\node_modules\<package>\<entry>"`,
         // so the package directory is in the path there too.

@@ -7,12 +7,13 @@ import com.intellij.openapi.startup.ProjectActivity
 import tools.automatis.aiagentdashboard.hooks.HookOfferService
 import tools.automatis.aiagentdashboard.notification.RestoreAgentsNotifications
 import tools.automatis.aiagentdashboard.notification.WaitingTerminalNotifications
+import tools.automatis.aiagentdashboard.window.PanelWindowSync
 
 /**
  * Lists a project in the model once the project has opened. The model also follows the terminals of the project
  * from then on. The model lists the projects that are open when it is created as well, so this activity is not the
  * only way a project gets listed. It also starts the notifications for waiting terminals and the offer to restore agents, which follow
- * the model.
+ * the model, and puts the project under the sync of the panel across the project windows.
  */
 class AiAgentDashboardProjectActivity : ProjectActivity {
     override suspend fun execute(project: Project) {
@@ -21,6 +22,7 @@ class AiAgentDashboardProjectActivity : ProjectActivity {
         service<WaitingTerminalNotifications>()
         service<RestoreAgentsNotifications>()
         service<HookOfferService>()
+        service<PanelWindowSync>().projectOpened(project)
     }
 }
 
@@ -37,9 +39,12 @@ class AiAgentDashboardProjectActivity : ProjectActivity {
 class AiAgentDashboardProjectCloseListener : ProjectCloseListener {
     override fun projectClosing(project: Project) {
         service<AiAgentDashboardModel>().projectClosing(project)
+        // The panel disappears with the project, which is not the user hiding it.
+        service<PanelWindowSync>().projectClosing(project)
     }
 
     override fun projectClosed(project: Project) {
         service<AiAgentDashboardModel>().projectClosed(project)
+        service<PanelWindowSync>().projectClosed(project)
     }
 }

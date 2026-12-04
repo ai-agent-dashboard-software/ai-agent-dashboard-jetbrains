@@ -568,4 +568,55 @@ class HarnessDetectorTest {
 
         assertNull(detect(processes))
     }
+
+    // Programs that the user chose
+
+    private fun detectWith(
+        programs: Map<String, Harness>,
+        command: String?,
+        vararg arguments: String,
+        windows: Boolean = false,
+    ): Harness? =
+        HarnessDetector
+            .detect(shellPid, listOf(process(200, shellPid, command, *arguments)), windows, programs)
+            .match
+            ?.harness
+
+    @Test
+    fun aProgramThatTheUserChoseIsTheHarnessWhateverItsFileIsNamed() {
+        val programs = mapOf("/opt/tools/my-agent" to claudeCode)
+
+        assertEquals(claudeCode, detectWith(programs, "/opt/tools/my-agent"))
+        assertNull("without the choice it is no harness", detectAlone("/opt/tools/my-agent"))
+        assertNull("another file in the same place is not", detectWith(programs, "/opt/tools/other-agent"))
+    }
+
+    @Test
+    fun theComparisonOfAChosenProgramIgnoresTheCaseLikeTheRestOfTheDetector() {
+        assertEquals(codex, detectWith(mapOf("/Opt/Tools/My-Agent" to codex), "/opt/tools/my-agent"))
+    }
+
+    @Test
+    fun aChosenProgramOnWindowsIsFoundWithEitherSeparator() {
+        val programs = mapOf("C:\\Tools\\my-agent.exe" to grok)
+
+        assertEquals(grok, detectWith(programs, "c:/tools/my-agent.exe", windows = true))
+        assertEquals(grok, detectWith(programs, "C:\\Tools\\my-agent.exe", windows = true))
+    }
+
+    @Test
+    fun aChosenProgramThatAnInterpreterRunsIsTheHarnessToo() {
+        val programs = mapOf("/opt/tools/gemini-wrapper.js" to geminiCli)
+
+        assertEquals(geminiCli, detectWith(programs, "/usr/local/bin/node", "/opt/tools/gemini-wrapper.js", "--flag"))
+        assertNull(detectWith(programs, "/usr/local/bin/node", "/opt/tools/another.js"))
+    }
+
+    @Test
+    fun aChosenProgramNeverTakesAnotherProcessForTheHarness() {
+        val programs = mapOf("/opt/tools/my-agent" to kimiCode)
+
+        assertNull(detectWith(programs, "/usr/bin/vim", "/opt/tools/my-agent"))
+        assertNull(detectWith(programs, "/usr/bin/tail", "-f", "/opt/tools/my-agent"))
+    }
 }

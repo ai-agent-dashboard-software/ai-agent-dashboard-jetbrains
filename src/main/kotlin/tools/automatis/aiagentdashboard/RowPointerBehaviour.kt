@@ -9,9 +9,12 @@ import com.intellij.openapi.actionSystem.CustomizedDataContext
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.actionSystem.DataSnapshotProvider
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.ClickListener
 import com.intellij.ui.PopupHandler
+import tools.automatis.aiagentdashboard.actions.ProjectMenuTiming
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import java.awt.Component
 import java.awt.Point
@@ -19,6 +22,8 @@ import java.awt.event.InputEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
+import javax.swing.JPopupMenu
+import javax.swing.MenuSelectionManager
 import javax.swing.SwingUtilities
 import kotlin.math.abs
 
@@ -29,6 +34,9 @@ internal enum class RowPart {
 
     /** The arrow or the handle at which a row of a project or the Hidden group is collapsed and expanded. */
     ARROW,
+
+    /** The "more" button of the row of a project, which opens its menu. */
+    MORE,
 }
 
 /**
@@ -71,6 +79,10 @@ internal data class PressedRow(
  * @param focused the terminal that Focus Mode lists for the keyboard focus, or null, see [AiAgentDashboardModel.listedForFocus]
  * @param onArrowClick called for every click that counts as above and is on the arrow of a row, with the row, which is the id of a
  * project or [HiddenGroup]
+ * @param moreAnchorAt where the menu of a project opens when the "more" button at a point of [component] is clicked, which is under the
+ * button, or null when no button is there
+ * @param projectMenuOpened called before the menu of a project opens, by the button and by the right button, so that the project can get
+ * ready for it
  */
 internal class RowPointerBehaviour(
     private val component: JComponent,
@@ -83,7 +95,57 @@ internal class RowPointerBehaviour(
     private val navigateToTerminal: (projectId: String, terminalId: String) -> Unit,
     private val navigateToProject: (projectId: String) -> Unit,
     private val onArrowClick: ((row: Any) -> Unit)? = null,
+    private val moreAnchorAt: (x: Int, y: Int) -> Point? = { _, _ -> null },
+    private val projectMenuOpened: (ProjectEntry) -> Unit = {},
 ) {
+    /**
+     * Opens the popup menu whose data is [dataContext], made when the menu needs it, at ([x], [y]) of [component]. The menu is the one of the context menu of the rows,
+     * [AiAgentDashboard.TreePopup]; the tests replace this to see what is opened and where.
+     */
+    internal var popupOpener: (dataContext: () -> DataContext, x: Int, y: Int) -> Unit = { dataContext, x, y ->
+        val manager = ActionManager.getInstance()
+        val menu =
+            manager.createActionPopupMenu(
+                ActionPlaces.POPUP,
+                manager.getAction("AiAgentDashboard.TreePopup") as ActionGroup,
+            )
+        menu.setDataContext(dataContext)
+        shownPopup = menu.component
+        menu.component.show(component, x, y)
+    }
+
+    // The popup that the default opener made last.
+    private var shownPopup: JPopupMenu? = null
+
+    /**
+     * The menu that [popupOpener] opened last, or null when it opened none; the tests replace this together with the opener. It is open while
+     * it shows, and the user selected an item of it when the selected path of the menus names one, see [PopupSelection].
+     */
+    internal var openMenu: () -> OpenMenu? = {
+        shownPopup?.let { popup ->
+            OpenMenu(
+                isOpen = { popup.isShowing },
+                selectionMade = { PopupSelection.madeBeyondLoading(popup, MenuSelectionManager.defaultManager().selectedPath) },
+                close = {
+                    MenuSelectionManager.defaultManager().clearSelectedPath()
+                    popup.isVisible = false
+                },
+            )
+        }
+    }
+
+    /**
+     * Calls its second argument, on any thread and once, when the first look at the sessions of the project ends, at once when it has ended.
+     * The model's by default; the tests replace it to end the look themselves.
+     */
+    internal var afterSessionsLooked: (project: ProjectEntry, then: () -> Unit) -> Unit = { _, _ -> }
+
+    /** Whether the panel shows, which it does not in a window that is closed or a tool window that is hidden. */
+    internal var isPanelShowing: () -> Boolean = { component.isShowing }
+
+    // The number of the menu of a project that was opened last by a click: an end of a look reopens the menu of its own click only.
+    private var menuGeneration = 0
+
     // The platform's click listener reports a click when the release is close to the press, whatever the pointer did in
     // between, so the gesture listener remembers whether the pointer went farther than the click tolerance since the
     // press, and a drag that returns to its start is not a click.
@@ -128,6 +190,11 @@ internal class RowPointerBehaviour(
                     val row = released.row
                     if (row is TerminalTarget) {
                         navigateToTerminal(row.projectId, row.terminalId)
+                    } else if (released.part == RowPart.MORE) {
+                        // The button opens the menu that the right button opens, under the button.
+                        val project = projectAt(event.x, event.y)
+                        val anchor = moreAnchorAt(event.x, event.y)
+                        if (project != null && anchor != null) showProjectMenu(project, anchor.x, anchor.y)
                     } else if (released.part == RowPart.BODY) {
                         projectAt(event.x, event.y)?.takeUnless { it.hidden }?.let { project ->
                             // Without Focus Mode every terminal is listed, and the first one is the target: no scan for the listed one.
@@ -156,18 +223,12 @@ internal class RowPointerBehaviour(
                     x: Int,
                     y: Int,
                 ) {
-                    val dataContext: () -> DataContext =
-                        projectAt(x, y)?.let { target -> { popupDataContextOf(target) } }
-                            ?: terminalAt(x, y)?.let { target -> { popupDataContextOf(target) } }
-                            ?: return
-                    val manager = ActionManager.getInstance()
-                    val menu =
-                        manager.createActionPopupMenu(
-                            ActionPlaces.POPUP,
-                            manager.getAction("AiAgentDashboard.TreePopup") as ActionGroup,
-                        )
-                    menu.setDataContext(dataContext)
-                    menu.component.show(comp, x, y)
+                    val project = projectAt(x, y)
+                    if (project != null) return showProjectMenu(project, x, y)
+                    val terminal = terminalAt(x, y) ?: return
+                    // This is the menu that is open now: a project menu that waits for the first look must not replace it.
+                    menuGeneration++
+                    popupOpener({ popupDataContextOf(terminal) }, x, y)
                 }
             },
         )
@@ -181,8 +242,56 @@ internal class RowPointerBehaviour(
         }
     }
 
-    /** The data context of the popup of a project row: the data of the component and [AiAgentDashboardPanel.TARGET_PROJECT]. */
-    fun popupDataContextOf(target: ProjectEntry): DataContext = dataContextWith(AiAgentDashboardPanel.TARGET_PROJECT, target)
+    private fun showProjectMenu(
+        project: ProjectEntry,
+        x: Int,
+        y: Int,
+    ) {
+        val clicked = System.nanoTime()
+        ProjectMenuTiming.clicked()
+        projectMenuOpened(project)
+        val prepared = System.nanoTime() - clicked
+        val generation = ++menuGeneration
+        val state = ProjectMenuState()
+        popupOpener({ popupDataContextOf(project, state) }, x, y)
+        ProjectMenuTiming.shown(prepared, System.nanoTime() - clicked)
+        // The menu says that the sessions are loading: it is opened again when they are there, because the items of an open menu cannot change.
+        if (state.loadingShown) afterSessionsLooked(project) { reopenWhenLooked(project, x, y, generation) }
+    }
+
+    // The first look ended, on any thread. The menu is closed and opened again at its point when nothing has happened to it: it is still
+    // the menu of the last click, it is open, the panel shows, and the user selected no item of it (an item that moves under a pointer that
+    // aims at it is clicked by mistake). It is not a click: no timing of a click, and it is not reopened once more.
+    private fun reopenWhenLooked(
+        project: ProjectEntry,
+        x: Int,
+        y: Int,
+        generation: Int,
+    ) {
+        ApplicationManager.getApplication().invokeLater({
+            if (generation != menuGeneration || !isPanelShowing()) return@invokeLater
+            val menu = openMenu() ?: return@invokeLater
+            if (!menu.isOpen() || menu.selectionMade()) return@invokeLater
+            menu.close()
+            popupOpener({ popupDataContextOf(project, ProjectMenuState()) }, x, y)
+        }, ModalityState.any())
+    }
+
+    /**
+     * The data context of the popup of a project row: the data of the component, [AiAgentDashboardPanel.TARGET_PROJECT], and the [state] of
+     * the opening when there is one.
+     */
+    fun popupDataContextOf(
+        target: ProjectEntry,
+        state: ProjectMenuState? = null,
+    ): DataContext =
+        CustomizedDataContext.withSnapshot(
+            DataManager.getInstance().getDataContext(component),
+            DataSnapshotProvider { sink ->
+                sink[AiAgentDashboardPanel.TARGET_PROJECT] = target
+                state?.let { sink[AiAgentDashboardPanel.PROJECT_MENU_STATE] = it }
+            },
+        )
 
     /** The data context of the popup of a terminal row: the data of the component and [AiAgentDashboardPanel.TARGET_TERMINAL]. */
     fun popupDataContextOf(target: TerminalTarget): DataContext = dataContextWith(AiAgentDashboardPanel.TARGET_TERMINAL, target)

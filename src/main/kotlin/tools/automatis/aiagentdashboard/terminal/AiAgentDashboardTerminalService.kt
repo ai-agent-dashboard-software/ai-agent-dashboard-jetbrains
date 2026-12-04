@@ -28,11 +28,19 @@ import tools.automatis.aiagentdashboard.agy.AgyQuestionSignals
 import tools.automatis.aiagentdashboard.harness.HarnessDetector
 import tools.automatis.aiagentdashboard.harness.HarnessReading
 import tools.automatis.aiagentdashboard.harness.ProcessTreeReader
+import tools.automatis.aiagentdashboard.history.ClosedSession
+import tools.automatis.aiagentdashboard.history.HistoryTerminal
+import tools.automatis.aiagentdashboard.history.ProjectSessionHistory
+import tools.automatis.aiagentdashboard.history.SessionIds
 import tools.automatis.aiagentdashboard.kimi.KimiHookState
 import tools.automatis.aiagentdashboard.kimi.KimiSignals
+import tools.automatis.aiagentdashboard.model.AgentCommand
+import tools.automatis.aiagentdashboard.model.AgentLaunch
+import tools.automatis.aiagentdashboard.model.AgentPrograms
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.RestoreResult
 import tools.automatis.aiagentdashboard.model.RestoreStep
+import tools.automatis.aiagentdashboard.notification.SessionNotes
 import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import java.awt.Component
 import java.nio.file.Path
@@ -57,8 +65,10 @@ internal object TerminalServiceParts {
 
     /** Reads the harness under each of the shells, which are processes of this machine. */
     var harnessesOf: (List<Long>) -> Map<Long, HarnessReading> = { pids ->
+        // The programs that the user chose are the harness of their agent whatever their files are named, see [AgentPrograms].
+        val programs = service<AgentPrograms>().recognised()
         ProcessTreeReader.processTreesOf(pids).mapValues { (pid, tree) ->
-            HarnessDetector.detect(pid, tree, ProcessTreeReader.isWindows)
+            HarnessDetector.detect(pid, tree, ProcessTreeReader.isWindows, programs)
         }
     }
 
@@ -97,7 +107,8 @@ internal object TerminalServiceParts {
  * that it asks a question, which its title does not say, see [AgyHookState]: a job reads its state files every [TerminalServiceParts.agyPeriod]
  * while some terminal runs Antigravity.
  *
- * The service also runs the restore of the agents of the project after an IDE restart, see [restore], and tells the model when the tabs of
+ * The service opens a session of the history in a new tab, see [openSession], and remembers which session it resumed in which terminal, see
+ * [sessionOfTerminal]. It also runs the restore of the agents of the project after an IDE restart, see [restore], and tells the model when the tabs of
  * the Terminal tool window are listed. The restore is a job of the scope of the service, so the platform cancels it when the project
  * closes or the plugin is unloaded, and [dispose] cancels it as well.
  */
@@ -114,6 +125,9 @@ class AiAgentDashboardTerminalService(
         BoundedSessionReader(ClaudeSessionFile(Path.of(System.getProperty("user.home"), ".claude", "sessions"))::read)
     private val source = TerminalServiceParts.source(project, scope, this)
     private var restoring: Job? = null
+    private var restoreRunning = false
+    private val queuedRestores = ArrayDeque<Request>()
+    private val opening = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private var disposed = false
     private val tracker =
         TerminalTracker(
@@ -161,6 +175,17 @@ class AiAgentDashboardTerminalService(
                     }
                 AutoCloseable { job.cancel() }
             },
+            followSessions = { if (!project.isDisposed) project.service<ProjectSessionHistory>().history.refresh() },
+        )
+    private val opener =
+        SessionOpener(
+            project,
+            source,
+            TerminalServiceParts.timings,
+            AgentLaunch.system,
+            programRefused = { harnessId -> SessionNotes.programNotUsable(project, AgentCommand.productNameOf(harnessId)) },
+            notStarted = { harnessId -> SessionNotes.notStarted(project, AgentCommand.productNameOf(harnessId)) },
+            resumed = tracker::sessionOpened,
         )
 
     /**
@@ -211,44 +236,170 @@ class AiAgentDashboardTerminalService(
     /** The live terminal of the project with that id, or null when there is none, for example after it closed. */
     fun terminal(terminalId: String): TerminalHandle? = tracker.terminal(terminalId)
 
+    /**
+     * Opens the session [sessionId] of the harness [harnessId] in a new tab of the Terminal tool window, in [directory] and named [title], and
+     * resumes it there, see [SessionOpener]. Returns whether the resume command was sent. The terminal then remembers the session, see
+     * [sessionOfTerminal]. Call it on the event dispatch thread, in the context of no modal dialog.
+     */
+    internal suspend fun openSession(
+        harnessId: String,
+        sessionId: String,
+        directory: Path,
+        title: String,
+    ): Boolean {
+        val id = SessionIds.forCommand(harnessId, sessionId) ?: return false
+        // The same session chosen twice while the first tab waits for its prompt, or a session that runs here already, opens no second tab.
+        if (!tracker.claimSession(harnessId, id)) return false
+        opening.merge(harnessId, 1, Int::plus)
+        try {
+            return opener.open(harnessId, id, directory, title)
+        } finally {
+            opening.merge(harnessId, -1, Int::plus)
+            tracker.releaseSession(harnessId, id)
+        }
+    }
+
+    /**
+     * Whether an agent of the harness is being started in a new tab of the project now (a session that the menu opens, new or past): its tab waits
+     * for its prompt, and no agent is seen there yet. The latest session of the folder can be the one that it starts.
+     */
+    internal fun isOpening(harnessId: String): Boolean = (opening[harnessId] ?: 0) > 0
+
+    /**
+     * Opens a new session of the agent of the harness [harnessId] in a new tab of the Terminal tool window, in [directory] and named [title],
+     * and starts the agent there, see [SessionOpener.openNew]. Returns whether the line was sent. Call it on the event dispatch thread, in the
+     * context of no modal dialog.
+     */
+    internal suspend fun openNewSession(
+        harnessId: String,
+        directory: Path,
+        title: String,
+    ): Boolean {
+        opening.merge(harnessId, 1, Int::plus)
+        try {
+            return opener.openNew(harnessId, directory, title)
+        } finally {
+            opening.merge(harnessId, -1, Int::plus)
+        }
+    }
+
+    /**
+     * The session that the plugin resumed in the live terminal with that id, as the id of the harness and the id of the session, while the
+     * agent that resumed it runs there; null for an unknown terminal and for any other terminal.
+     */
+    fun sessionOfTerminal(terminalId: String): Pair<String, String>? = tracker.openedSession(terminalId)
+
+    /** The terminals of the project as its session history needs them, see [HistoryTerminal]. */
+    internal fun historyTerminals(): List<HistoryTerminal> = tracker.historyTerminals()
+
+    /** The sessions whose tab was closed in this run of the IDE, see [TerminalTracker.closedSessions]. */
+    internal fun closedSessions(): List<ClosedSession> = tracker.closedSessions()
+
+    /** The sessions that are being opened or restored now, as harness id and session id: their tab waits for its prompt, and no agent runs yet. */
+    internal fun claimedSessions(): Set<Pair<String, String>> = tracker.claimedSessions()
+
+    /**
+     * The history found that the agent of [harnessId] in the terminal [terminalId] runs the session [sessionId], see
+     * [TerminalTracker.sessionFound]: the restore of the agents then resumes that session by its id.
+     */
+    internal fun sessionFound(
+        terminalId: String,
+        harnessId: String,
+        sessionId: String,
+    ) = tracker.sessionFound(terminalId, harnessId, sessionId)
+
     /** The id of the live terminal of the project that holds the component, or null when none does. Call it on the event dispatch thread. */
     fun terminalHolding(component: Component): String? = tracker.terminalHolding(component)
+
+    // A restore that is asked for: the steps, what it asks the model at each turn, and what it tells when it ends.
+    private class Request(
+        val steps: List<RestoreStep>,
+        val guard: RestoreGuard,
+        val onEnd: (List<RestoreResult>?) -> Unit,
+    )
 
     /**
      * Restores the agents of [steps], one terminal after another in the order of the steps, as [AgentRestorer] does, as a job of the scope of
      * the service on the event dispatch thread, in the context of no modal dialog: it waits while a modal dialog is open. [guard] answers what
-     * the restore asks the model at each of its turns. [onEnd] runs when the job ends, with the result of each step, or null when it was
-     * cancelled, which is when the project closes or the plugin is unloaded, and when it failed. Returns false, and calls nothing, when a
-     * restore of the project runs and when the service is disposed. Call it on the event dispatch thread.
+     * the restore asks the model at each of its turns. [onEnd] runs when the restore ends, with the result of each step, or null when it was
+     * cancelled, which is when the project closes or the plugin is unloaded, and when it failed.
+     *
+     * A restore that is asked for while another one of the project runs is not dropped: it is queued and runs when the earlier one has ended,
+     * with the steps that are still on offer then, as [RestoreGuard.mayStart] says (what the earlier restore did is not done twice); it ends with
+     * null and no result when none is left. Returns false, and calls nothing, when the service is disposed. Call it on the event dispatch thread.
      */
     internal fun restore(
         steps: List<RestoreStep>,
         guard: RestoreGuard,
         onEnd: (List<RestoreResult>?) -> Unit,
     ): Boolean {
+        val request = Request(steps, guard, onEnd)
         val job =
             synchronized(this) {
-                if (disposed || restoring?.isActive == true) return false
+                if (disposed) return false
+                if (restoreRunning) {
+                    queuedRestores += request
+                    return true
+                }
+                restoreRunning = true
                 scope
                     .launch(Dispatchers.EDT + ModalityState.nonModal().asContextElement(), start = CoroutineStart.LAZY) {
-                        var results: List<RestoreResult>? = null
                         try {
-                            results =
-                                AgentRestorer(source, TerminalServiceParts.timings, guard, ::harnessFound)
-                                    .restore(steps.map { AgentRestorer.Target(it, tracker.terminal(it.terminalId)) })
-                            // Only harness ids and outcomes: no name, title or id of a session, so that a restore can be traced afterwards.
-                            LOG.info("Restore of agents: " + results.joinToString { "${it.step.harness.id}=${it.outcome}" })
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            LOG.warn("The restore of the agents failed", e)
+                            var next: Request? = request
+                            while (next != null) {
+                                runRestore(next)
+                                next = nextRestore()
+                            }
                         } finally {
-                            onEnd(results)
+                            synchronized(this@AiAgentDashboardTerminalService) {
+                                restoreRunning = false
+                                queuedRestores.clear()
+                            }
                         }
                     }.also { restoring = it }
             }
         job.start()
         return true
+    }
+
+    // The next queued restore with the steps that are still on offer, or null when there is none; a request with nothing left ends at once.
+    private fun nextRestore(): Request? {
+        while (true) {
+            val next = synchronized(this) { if (disposed) null else queuedRestores.removeFirstOrNull() } ?: return null
+            val steps = next.steps.filter { next.guard.mayStart(it) }
+            if (steps.isNotEmpty()) return Request(steps, next.guard, next.onEnd)
+            next.onEnd(null)
+        }
+    }
+
+    private suspend fun runRestore(request: Request) {
+        var results: List<RestoreResult>? = null
+        try {
+            results =
+                AgentRestorer(
+                    source,
+                    TerminalServiceParts.timings,
+                    request.guard,
+                    ::harnessFound,
+                    claim = { tracker.claimSession(it.harness.id, checkNotNull(it.sessionId)) },
+                    unclaim = { tracker.releaseSession(it.harness.id, checkNotNull(it.sessionId)) },
+                    resumed = {
+                        terminal,
+                        step,
+                        ->
+                        tracker.sessionOpened(terminal, step.harness.id, checkNotNull(step.sessionId))
+                    },
+                    launch = AgentLaunch.system,
+                ).restore(request.steps.map { AgentRestorer.Target(it, tracker.terminal(it.terminalId)) })
+            // Only harness ids and outcomes: no name, title or id of a session, so that a restore can be traced afterwards.
+            LOG.info("Restore of agents: " + results.joinToString { "${it.step.harness.id}=${it.outcome}" })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LOG.warn("The restore of the agents failed", e)
+        } finally {
+            request.onEnd(results)
+        }
     }
 
     // Whether the tracker found the agent of the step in its terminal, which the model shows when the tracker publishes it; waits for it
