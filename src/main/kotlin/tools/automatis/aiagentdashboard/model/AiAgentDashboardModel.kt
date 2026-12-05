@@ -5,6 +5,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import kotlinx.coroutines.CancellationException
@@ -22,8 +23,14 @@ import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.history.AgentSession
 import tools.automatis.aiagentdashboard.history.ProjectSessionHistory
 import tools.automatis.aiagentdashboard.history.SessionHistory
+import tools.automatis.aiagentdashboard.notification.FrameFlashes
+import tools.automatis.aiagentdashboard.notification.RowFlasher
+import tools.automatis.aiagentdashboard.notification.RowFlashers
+import tools.automatis.aiagentdashboard.notification.RowFlashes
+import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import tools.automatis.aiagentdashboard.terminal.AiAgentDashboardTerminalService
 import tools.automatis.aiagentdashboard.terminal.RestoreGuard
+import tools.automatis.aiagentdashboard.terminal.SessionPlace
 import tools.automatis.aiagentdashboard.terminal.TerminalHandle
 import tools.automatis.aiagentdashboard.window.ProjectWindows
 import java.awt.Component
@@ -37,6 +44,7 @@ import javax.swing.JPopupMenu
 import javax.swing.JRootPane
 import javax.swing.MenuSelectionManager
 import javax.swing.SwingUtilities
+import kotlin.time.Duration
 
 /**
  * The open projects of this IDE, shared by every project window.
@@ -91,6 +99,15 @@ class AiAgentDashboardModel(
     private val scope: CoroutineScope,
 ) : Disposable {
     private val registry = ProjectRegistry()
+
+    /** The flashes of the rows of the panels, which the notifier starts and every panel paints, see [RowFlashes]. */
+    internal val flashes = RowFlashes()
+
+    /** The flashes of the blue frames of the terminals that a notification opens, which the notifier asks for and the frames of the projects play, see [FrameFlashes]. */
+    internal val frameFlashes = FrameFlashes()
+
+    /** What the notifier tells for a terminal that it announces: its row and its frame flash by one rule. */
+    internal val callFlashers: RowFlasher = RowFlashers(listOf(flashes, frameFlashes))
     private val hiddenProjects = service<AiAgentDashboardHiddenProjects>()
     private val windows = service<ProjectWindows>()
 
@@ -195,6 +212,18 @@ class AiAgentDashboardModel(
      */
     val focusedTerminal: StateFlow<TerminalTarget?> get() = focusedTerminalState
 
+    /** How long the focus must stay in a terminal for [seenTerminal]. The tests shorten it. */
+    @Volatile
+    internal var seenSettle: Duration = SEEN_SETTLE
+
+    /**
+     * The terminal that the keyboard focus rests on, which is the one that the user has seen, see [SeenFocus]: [focusedTerminal] when the
+     * focus has stayed in it for [seenSettle], and null at once when the focus is in no terminal. The notifications and the states Finished
+     * and Failed go by it, so that a terminal that the focus only passes through on the way to another one keeps them. The mark of the focused
+     * row and the frame go by [focusedTerminal], which is not delayed.
+     */
+    val seenTerminal: StateFlow<TerminalTarget?> = SeenFocus.of(focusedTerminalState, scope) { seenSettle }
+
     /**
      * The terminal that Focus Mode lists for the keyboard focus, which is not the same as [focusedTerminal]: the terminal that has the
      * keyboard focus, and then, when the focus goes into a AI Agent Dashboard panel, the same terminal, as long as the focus stays
@@ -230,6 +259,11 @@ class AiAgentDashboardModel(
     init {
         registry.setOrder(expansionState.projectOrder)
         windows.onChanged(::refreshMinimized)
+        // Turning the flashes off stops the ones that play, at once; the listener ends with the model, so with the plugin.
+        service<AiAgentDashboardSettings>().onChanged(this) {
+            flashes.settingsChanged()
+            frameFlashes.settingsChanged()
+        }
         focusManager.addPropertyChangeListener(FOCUS_OWNER, focusOwnerListener)
         try {
             ProjectManager.getInstance().openProjects.forEach(::projectOpened)
@@ -263,6 +297,9 @@ class AiAgentDashboardModel(
      */
     internal fun focusOwnerChanged(owner: Component?) {
         val held = owner?.let(terminalHeldBy)
+        // The class of the focus holder and whether a terminal holds it, and nothing else: no title, no text of a terminal. With the next lines of the log
+        // ("The focus passed through a terminal", SeenFocus) it shows which components the focus stood in during a switch.
+        if (LOG.isDebugEnabled) LOG.debug("Focus owner: ${owner?.javaClass?.name}, terminal=${held != null}")
         focusedTerminalState.value = held
         val stays = held == null && (owner == null || isInPanel(owner) || isRootPaneOfActiveMenu(owner))
         if (!stays) listedForFocusState.value = held
@@ -646,6 +683,68 @@ class AiAgentDashboardModel(
     }
 
     /**
+     * Whether the menu of the terminal offers the sessions of the agents, which it does for a terminal that runs no agent and waits at the
+     * prompt of its shell, see [tools.automatis.aiagentdashboard.terminal.TerminalHandle.atPrompt]. False for a terminal that runs an agent or
+     * another program, for one whose state is not known, and for a terminal or project that is not listed or not open. It waits for nothing, so
+     * the menu can ask it on a background thread, and the answer is the one of the moment of the question: a click asks again.
+     */
+    internal fun terminalOffersSessions(target: TerminalTarget): Boolean {
+        val entry =
+            projects.value
+                .firstOrNull { it.id == target.projectId }
+                ?.terminals
+                ?.firstOrNull { it.id == target.terminalId } ?: return false
+        if (entry.harness != null || entry.state != TerminalState.RUNNING) return false
+        val project = listedOpenProject(target.projectId) ?: return false
+        return project.service<AiAgentDashboardTerminalService>().terminal(target.terminalId)?.atPrompt == true
+    }
+
+    /**
+     * Opens the session in the terminal that the menu was opened on, when that terminal is at an empty prompt and in the folder of the session,
+     * see [AiAgentDashboardTerminalService.openSessionIn]; otherwise, and when the terminal is gone, in a new tab as [openSession] does. The
+     * window of the project is brought to the front. Returns whether the resume command was sent. Call it on the event dispatch thread, in the
+     * context of no modal dialog.
+     */
+    internal suspend fun openSessionIn(
+        target: TerminalTarget,
+        session: AgentSession,
+    ): Boolean {
+        val project = listedOpenProject(target.projectId) ?: return false
+        raiseWindow(project)
+        return when (
+            project.service<AiAgentDashboardTerminalService>().openSessionIn(
+                target.terminalId,
+                session.harnessId,
+                session.sessionId,
+                session.directory,
+            )
+        ) {
+            SessionPlace.SENT -> true
+            SessionPlace.FALLBACK -> openSession(target.projectId, session)
+            SessionPlace.REFUSED -> false
+        }
+    }
+
+    /**
+     * Starts a new session of the agent of the harness [harnessId] in the terminal that the menu was opened on, in the directory of its shell, when
+     * that terminal is at an empty prompt, see [AiAgentDashboardTerminalService.openNewSessionIn]; otherwise, and when the terminal is gone, in a
+     * new tab as [openNewSession] does. Returns whether the line was sent. Call it on the event dispatch thread, in the context of no modal dialog.
+     */
+    internal suspend fun openNewSessionIn(
+        target: TerminalTarget,
+        harnessId: String,
+    ): Boolean {
+        val project = listedOpenProject(target.projectId) ?: return false
+        if (RestoreCommands.newSession(harnessId) == null) return false
+        raiseWindow(project)
+        return when (project.service<AiAgentDashboardTerminalService>().openNewSessionIn(target.terminalId, harnessId)) {
+            SessionPlace.SENT -> true
+            SessionPlace.FALLBACK -> openNewSession(target.projectId, harnessId)
+            SessionPlace.REFUSED -> false
+        }
+    }
+
+    /**
      * The name that renaming the terminal starts from, the one that the Rename action of its tab offers, see
      * [tools.automatis.aiagentdashboard.terminal.TerminalHandle.nameToEdit]. Null when the project is not listed or not open, when the
      * terminal is gone, and when it has no view yet. Call it on the event dispatch thread.
@@ -699,6 +798,22 @@ class AiAgentDashboardModel(
     }
 
     /**
+     * The layout of the panes of the Terminal tool window of the project is about to select and move tabs, which starts the shell of a tab that
+     * is not started: [terminalIds] are the terminals that it may start. Their records are kept, and they are offered as the tab that the IDE started
+     * itself is, until [layoutDone]. Call it after [tabsListed], on the event dispatch thread.
+     */
+    fun layoutBuilding(
+        projectId: String,
+        terminalIds: Set<String>,
+    ) = changeHold(projectId) { it.layoutBuilding(terminalIds) }
+
+    /** The layout of the panes of the project is done: [started] are the terminals that it started, see [layoutBuilding]. */
+    fun layoutDone(
+        projectId: String,
+        started: Set<String>,
+    ) = changeHold(projectId) { it.layoutDone(started) }
+
+    /**
      * The closing of the project starts, and the end of the processes that follows is not the end of the agents: the records of the project
      * are frozen, which keeps them as they are for the next start of the IDE, and nothing is offered. The project can no longer be
      * restored from, and a project that opens again starts from the stored records. The platform calls it before it disposes anything of
@@ -706,6 +821,8 @@ class AiAgentDashboardModel(
      */
     fun projectClosing(project: Project) {
         val id = idOf(project)
+        // The tabs end with their processes from here on, and the layout of the panes that they leave must not be stored.
+        project.getServiceIfCreated(AiAgentDashboardTerminalService::class.java)?.layoutProjectClosing()
         synchronized(lock) {
             if (registry.entries.value.none { it.id == id }) return
             if (agentsOf(id).freeze()) publishRestorable()
@@ -839,6 +956,7 @@ class AiAgentDashboardModel(
     }
 
     companion object {
+        private val LOG = logger<AiAgentDashboardModel>()
         private const val FOCUS_OWNER = "focusOwner"
 
         // The reports that can wait for a collector, which is a notifier on the event dispatch thread: more than one restore of a project

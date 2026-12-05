@@ -327,4 +327,146 @@ class SessionOpenerTest : BasePlatformTestCase() {
         assertEquals(listOf("claude-code"), refused)
         assertTrue(notStarted.isEmpty())
     }
+
+    // A session or a new session in a terminal that exists already
+
+    private fun here(
+        terminal: FakeTerminal,
+        harnessId: String = "codex",
+        sessionId: String = id,
+        folder: Path = directory,
+    ): SessionPlace = runBlocking { withTimeout(30.seconds) { opener().openHere(terminal, harnessId, sessionId, folder) } }
+
+    private fun newHere(
+        terminal: FakeTerminal,
+        harnessId: String = "claude-code",
+    ): SessionPlace = runBlocking { withTimeout(30.seconds) { opener().openNewHere(terminal, harnessId) } }
+
+    private fun shellIn(folder: String? = directory.toString()) = FakeTerminal("shell").also { it.currentDirectory = folder }
+
+    fun testAResumeIsTypedIntoTheTerminalThatWaitsInTheFolderOfTheSession() {
+        val terminal = shellIn()
+
+        assertEquals(SessionPlace.SENT, here(terminal))
+
+        assertEquals(listOf("codex resume $id"), terminal.sent)
+        assertEquals("the terminal takes the focus", 1, terminal.focusCount)
+        assertEquals("no tab", emptyList<Pair<Path, String>>(), source.openedTabs)
+        assertSame(terminal, remembered.single().first)
+        assertEquals("codex", remembered.single().second)
+        assertEquals(id, remembered.single().third)
+    }
+
+    fun testANewSessionIsTypedIntoTheTerminalWhateverItsDirectoryIs() {
+        for (folder in listOf(directory.toString(), "/somewhere/else", null)) {
+            val terminal = shellIn(folder)
+
+            assertEquals(SessionPlace.SENT, newHere(terminal))
+
+            assertEquals(listOf("claude"), terminal.sent)
+            assertEquals(1, terminal.focusCount)
+        }
+        assertTrue("a new session has no session to remember", remembered.isEmpty())
+    }
+
+    fun testAResumeGoesToANewTabWhenTheDirectoryOfTheShellIsAnotherOrNotKnown() {
+        for (folder in listOf("/work/other", "", null, "relative/dir", "~/project", "C:\\work\\project")) {
+            val terminal = shellIn(folder)
+
+            assertEquals(folder, SessionPlace.FALLBACK, here(terminal))
+
+            assertEquals(emptyList<String>(), terminal.sent)
+            assertEquals(0, terminal.focusCount)
+        }
+        assertTrue(remembered.isEmpty())
+    }
+
+    fun testAFolderThatIsSpelledAnotherWayButIsTheSameFolderCounts() {
+        val real =
+            java.nio.file.Files
+                .createTempDirectory("tmp_opener_dir")
+                .toRealPath()
+        val link = real.resolveSibling(real.fileName.toString() + "_link")
+        try {
+            java.nio.file.Files
+                .createSymbolicLink(link, real)
+            val terminal = shellIn(link.toString())
+
+            assertEquals(SessionPlace.SENT, here(terminal, folder = real))
+            assertEquals(SessionPlace.SENT, here(shellIn("$real/."), folder = real))
+        } finally {
+            java.nio.file.Files
+                .deleteIfExists(link)
+            java.nio.file.Files
+                .deleteIfExists(real)
+        }
+    }
+
+    fun testNothingIsTypedIntoATerminalThatIsNotAtAnEmptyPrompt() {
+        val busy = shellIn().also { it.busy = true }
+        val noPrompt = shellIn().also { it.promptReady = false }
+        val typed = shellIn().also { it.typedAtPrompt = true }
+        val exited = shellIn().also { it.exit() }
+
+        for (terminal in listOf(busy, noPrompt, typed, exited)) {
+            assertEquals(SessionPlace.FALLBACK, here(terminal))
+            assertEquals(SessionPlace.FALLBACK, newHere(terminal))
+            assertEquals(emptyList<String>(), terminal.sent)
+            assertEquals(0, terminal.focusCount)
+        }
+        assertTrue(remembered.isEmpty())
+        assertTrue("the user is told nothing, a tab follows", notStarted.isEmpty() && refused.isEmpty())
+    }
+
+    // The terminal was at its prompt when it was asked first, and something was typed or started before the line went: the line is refused.
+    fun testTextThatIsTypedBeforeTheLineGoesIsNeverRunAndNeverLost() {
+        val terminal = shellIn()
+        terminal.duringChildQuery = { terminal.typedAtPrompt = true }
+
+        assertEquals(SessionPlace.FALLBACK, newHere(terminal))
+
+        assertEquals(emptyList<String>(), terminal.sent)
+    }
+
+    fun testNothingIsStartedForAnIdOfAnotherShapeOrAnAgentThatHasNoCommand() {
+        val terminal = shellIn()
+
+        assertEquals(SessionPlace.REFUSED, here(terminal, "codex", "$id; rm -rf ~"))
+        assertEquals(SessionPlace.REFUSED, here(terminal, "gemini-cli", id))
+        assertEquals(SessionPlace.REFUSED, newHere(terminal, "amp"))
+
+        assertEquals(emptyList<String>(), terminal.sent)
+    }
+
+    fun testAProgramThatCannotBeUsedStartsNothingAndNoTabFollows() {
+        launch = AgentLaunch { ProgramChoice.Unusable }
+        val terminal = shellIn()
+
+        assertEquals(SessionPlace.REFUSED, here(terminal))
+        assertEquals(SessionPlace.REFUSED, newHere(terminal))
+
+        assertEquals(listOf("codex", "claude-code"), refused)
+        assertEquals(emptyList<String>(), terminal.sent)
+    }
+
+    fun testAChosenProgramIsQuotedForTheShellOfTheTerminal() {
+        launch = AgentLaunch { ProgramChoice.Custom("/Users/a b/claude") }
+        val zsh = shellIn().also { it.shellKind = ShellKind.POSIX }
+        val unknown = shellIn()
+
+        assertEquals(SessionPlace.SENT, newHere(zsh))
+        assertEquals("the shell is not known and the path needs quotes", SessionPlace.REFUSED, newHere(unknown))
+
+        assertEquals(listOf("'/Users/a b/claude'"), zsh.sent)
+        assertEquals(emptyList<String>(), unknown.sent)
+        assertEquals(listOf("claude-code"), refused)
+    }
+
+    fun testTheUserIsToldWhenTheIdeFailsWhileTheLineIsTyped() {
+        val terminal = shellIn().also { it.sendFails = IllegalStateException("the IDE failed") }
+
+        assertEquals(SessionPlace.REFUSED, newHere(terminal, "grok"))
+
+        assertEquals(listOf("grok"), notStarted)
+    }
 }

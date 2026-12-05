@@ -7,7 +7,6 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.CustomizedDataContext
 import com.intellij.openapi.actionSystem.DataContext
-import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -83,6 +82,8 @@ internal data class PressedRow(
  * button, or null when no button is there
  * @param projectMenuOpened called before the menu of a project opens, by the button and by the right button, so that the project can get
  * ready for it
+ * @param terminalMenuOpened called before the menu of a terminal opens, for the same purpose: the menu of a terminal that waits at its prompt
+ * lists the sessions of its project as the menu of the project does
  */
 internal class RowPointerBehaviour(
     private val component: JComponent,
@@ -97,6 +98,7 @@ internal class RowPointerBehaviour(
     private val onArrowClick: ((row: Any) -> Unit)? = null,
     private val moreAnchorAt: (x: Int, y: Int) -> Point? = { _, _ -> null },
     private val projectMenuOpened: (ProjectEntry) -> Unit = {},
+    private val terminalMenuOpened: (TerminalTarget) -> Unit = {},
 ) {
     /**
      * Opens the popup menu whose data is [dataContext], made when the menu needs it, at ([x], [y]) of [component]. The menu is the one of the context menu of the rows,
@@ -138,7 +140,7 @@ internal class RowPointerBehaviour(
      * Calls its second argument, on any thread and once, when the first look at the sessions of the project ends, at once when it has ended.
      * The model's by default; the tests replace it to end the look themselves.
      */
-    internal var afterSessionsLooked: (project: ProjectEntry, then: () -> Unit) -> Unit = { _, _ -> }
+    internal var afterSessionsLooked: (projectId: String, then: () -> Unit) -> Unit = { _, _ -> }
 
     /** Whether the panel shows, which it does not in a window that is closed or a tool window that is hidden. */
     internal var isPanelShowing: () -> Boolean = { component.isShowing }
@@ -226,9 +228,7 @@ internal class RowPointerBehaviour(
                     val project = projectAt(x, y)
                     if (project != null) return showProjectMenu(project, x, y)
                     val terminal = terminalAt(x, y) ?: return
-                    // This is the menu that is open now: a project menu that waits for the first look must not replace it.
-                    menuGeneration++
-                    popupOpener({ popupDataContextOf(terminal) }, x, y)
+                    showTerminalMenu(terminal, x, y)
                 }
             },
         )
@@ -256,24 +256,44 @@ internal class RowPointerBehaviour(
         popupOpener({ popupDataContextOf(project, state) }, x, y)
         ProjectMenuTiming.shown(prepared, System.nanoTime() - clicked)
         // The menu says that the sessions are loading: it is opened again when they are there, because the items of an open menu cannot change.
-        if (state.loadingShown) afterSessionsLooked(project) { reopenWhenLooked(project, x, y, generation) }
+        if (state.loadingShown) {
+            afterSessionsLooked(project.id) { reopenWhenLooked(x, y, generation) { popupDataContextOf(project, ProjectMenuState()) } }
+        }
+    }
+
+    // The menu of a terminal lists the sessions of its project when the terminal waits at its prompt, so it is prepared and opened again like the
+    // menu of a project.
+    private fun showTerminalMenu(
+        terminal: TerminalTarget,
+        x: Int,
+        y: Int,
+    ) {
+        terminalMenuOpened(terminal)
+        val generation = ++menuGeneration
+        val state = ProjectMenuState()
+        popupOpener({ popupDataContextOf(terminal, state) }, x, y)
+        if (state.loadingShown) {
+            afterSessionsLooked(
+                terminal.projectId,
+            ) { reopenWhenLooked(x, y, generation) { popupDataContextOf(terminal, ProjectMenuState()) } }
+        }
     }
 
     // The first look ended, on any thread. The menu is closed and opened again at its point when nothing has happened to it: it is still
     // the menu of the last click, it is open, the panel shows, and the user selected no item of it (an item that moves under a pointer that
     // aims at it is clicked by mistake). It is not a click: no timing of a click, and it is not reopened once more.
     private fun reopenWhenLooked(
-        project: ProjectEntry,
         x: Int,
         y: Int,
         generation: Int,
+        dataContext: () -> DataContext,
     ) {
         ApplicationManager.getApplication().invokeLater({
             if (generation != menuGeneration || !isPanelShowing()) return@invokeLater
             val menu = openMenu() ?: return@invokeLater
             if (!menu.isOpen() || menu.selectionMade()) return@invokeLater
             menu.close()
-            popupOpener({ popupDataContextOf(project, ProjectMenuState()) }, x, y)
+            popupOpener(dataContext, x, y)
         }, ModalityState.any())
     }
 
@@ -293,16 +313,20 @@ internal class RowPointerBehaviour(
             },
         )
 
-    /** The data context of the popup of a terminal row: the data of the component and [AiAgentDashboardPanel.TARGET_TERMINAL]. */
-    fun popupDataContextOf(target: TerminalTarget): DataContext = dataContextWith(AiAgentDashboardPanel.TARGET_TERMINAL, target)
-
-    private fun <T : Any> dataContextWith(
-        key: DataKey<T>,
-        target: T,
+    /**
+     * The data context of the popup of a terminal row: the data of the component, [AiAgentDashboardPanel.TARGET_TERMINAL], and the [state] of
+     * the opening when there is one.
+     */
+    fun popupDataContextOf(
+        target: TerminalTarget,
+        state: ProjectMenuState? = null,
     ): DataContext =
         CustomizedDataContext.withSnapshot(
             DataManager.getInstance().getDataContext(component),
-            DataSnapshotProvider { sink -> sink[key] = target },
+            DataSnapshotProvider { sink ->
+                sink[AiAgentDashboardPanel.TARGET_TERMINAL] = target
+                state?.let { sink[AiAgentDashboardPanel.PROJECT_MENU_STATE] = it }
+            },
         )
 
     // A click is a press or a release with the left button and no modifier key.

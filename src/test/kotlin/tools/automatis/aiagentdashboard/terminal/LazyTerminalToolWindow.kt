@@ -37,6 +37,9 @@ class LazyTerminalToolWindow private constructor(
     /** What `isVisible` of the tool window answers: a tool window that is shown already when the source starts. */
     var visible = false
 
+    /** Called when the tool window is shown by `show()`, as the platform does when it shows and builds the tabs. */
+    var onShow: () -> Unit = {}
+
     /** How many times the tool window was activated. */
     var activations = 0
         private set
@@ -66,6 +69,15 @@ class LazyTerminalToolWindow private constructor(
 
                 "getId" -> {
                     "Terminal"
+                }
+
+                "show" -> {
+                    if (args.isNullOrEmpty()) onShow()
+                    try {
+                        method.invoke(mock, *(args ?: emptyArray()))
+                    } catch (e: InvocationTargetException) {
+                        throw e.targetException
+                    }
                 }
 
                 "isActive" -> {

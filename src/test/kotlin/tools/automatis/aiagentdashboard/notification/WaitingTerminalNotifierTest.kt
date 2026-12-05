@@ -26,7 +26,7 @@ class WaitingTerminalNotifierTest {
         Disposer.dispose(root)
     }
 
-    private val waitingStates = listOf(AgentState.YOUR_TURN, AgentState.FINISHED)
+    private val waitingStates = listOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.FAILED)
     private val otherStates = listOf(AgentState.NONE, AgentState.IDLE, AgentState.WORKING, AgentState.EXTERNAL_WAIT)
 
     private fun alpha(

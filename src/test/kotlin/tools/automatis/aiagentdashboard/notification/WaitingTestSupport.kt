@@ -102,8 +102,40 @@ internal fun project(
     hidden: Boolean = false,
 ) = ProjectEntry(id, name, id, terminals.toList(), hidden)
 
+/** What the notifier tells the rows, in order. */
+internal class RecordingFlasher : RowFlasher {
+    val events = mutableListOf<String>()
+
+    override fun call(
+        target: TerminalTarget,
+        state: AgentState,
+    ) {
+        events += "call ${target.terminalId} $state"
+    }
+
+    override fun end(target: TerminalTarget) {
+        events += "end ${target.terminalId}"
+    }
+
+    override fun ideActivated() {
+        events += "activated"
+    }
+}
+
+/** What the notifier asks of the frames, in order, and what was done before it. */
+internal class RecordingFrameFlasher(
+    private val log: MutableList<String>,
+) : FrameFlasher {
+    override fun opened(target: TerminalTarget) {
+        log += "frame ${target.terminalId}"
+    }
+}
+
 /** A notifier with its fake outputs, driven by snapshots. [update] is what the model and the focus would publish. */
-internal class NotifierFixture {
+internal class NotifierFixture(
+    val flasher: RowFlasher = RowFlasher.None,
+    val frameFlasher: FrameFlasher = FrameFlasher.None,
+) {
     val alerts = FakeAlerts()
     val badge = FakeBadge()
     val activity = FakeActivity()
@@ -118,6 +150,8 @@ internal class NotifierFixture {
             badge,
             activity,
             { projectId, terminalId -> switched += TerminalTarget(projectId, terminalId) },
+            flasher,
+            frameFlasher,
             // The switch runs in place: the fixture needs no platform. WaitingSwitchModalityTest tests the real wait for a dialog.
             { _, task -> task() },
         )

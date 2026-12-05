@@ -11,7 +11,8 @@ import tools.automatis.aiagentdashboard.model.summaryOf
 /** The state that the row of a collapsed project shows for its terminals: the order, the silence, and when it is shown. */
 class ProjectSummaryPriorityTest : TestCase() {
     private val claude = Harness("claude-code", "Claude Code")
-    private val shown = listOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT)
+    private val shown =
+        listOf(AgentState.YOUR_TURN, AgentState.FAILED, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT)
 
     private fun terminals(vararg states: AgentState) =
         states.mapIndexed { index, state ->
@@ -32,12 +33,14 @@ class ProjectSummaryPriorityTest : TestCase() {
         }
     }
 
-    fun testTheOrderIsYourTurnFinishedWorkingTheClock() {
-        assertEquals(shown, listOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT))
+    fun testTheOrderIsYourTurnFailedFinishedWorkingTheClock() {
         assertEquals(
-            AgentState.YOUR_TURN,
-            summaryOf(terminals(AgentState.EXTERNAL_WAIT, AgentState.WORKING, AgentState.FINISHED, AgentState.YOUR_TURN)),
+            shown,
+            listOf(AgentState.YOUR_TURN, AgentState.FAILED, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT),
         )
+        val below = arrayOf(AgentState.EXTERNAL_WAIT, AgentState.WORKING, AgentState.FINISHED)
+        assertEquals(AgentState.YOUR_TURN, summaryOf(terminals(*below, AgentState.FAILED, AgentState.YOUR_TURN)))
+        assertEquals(AgentState.FAILED, summaryOf(terminals(*below, AgentState.FAILED)))
         assertEquals(AgentState.FINISHED, summaryOf(terminals(AgentState.EXTERNAL_WAIT, AgentState.WORKING, AgentState.FINISHED)))
         assertEquals(AgentState.WORKING, summaryOf(terminals(AgentState.EXTERNAL_WAIT, AgentState.WORKING)))
     }

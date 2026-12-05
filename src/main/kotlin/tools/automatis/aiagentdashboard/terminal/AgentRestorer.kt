@@ -154,7 +154,11 @@ internal class AgentRestorer(
 
                 // Before anything is held or started: the latest session can be one that runs, and a program that cannot be used is no reason
                 // to start a tab, which would lose the record of the agent.
-                step.command != null && step.sessionId == null && !guard.mayContinueLatest(step) -> Ended(RestoreOutcome.AGENT_RUNNING)
+                step.command != null && step.sessionId == null && !step.freshStart &&
+                    !guard.mayContinueLatest(
+                        step,
+                    )
+                -> Ended(RestoreOutcome.AGENT_RUNNING)
 
                 step.command != null && !launch.isUsable(step.harness.id) -> Ended(RestoreOutcome.PROGRAM_NOT_USABLE)
 

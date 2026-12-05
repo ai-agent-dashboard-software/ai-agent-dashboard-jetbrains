@@ -16,6 +16,7 @@ import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
 import tools.automatis.aiagentdashboard.model.newTestModel
+import tools.automatis.aiagentdashboard.notification.RowFlashes
 import tools.automatis.aiagentdashboard.terminal.TestTerminalService
 import java.awt.Color
 import java.awt.Container
@@ -94,6 +95,8 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
     protected fun columnsOn(
         flow: MutableStateFlow<List<ProjectEntry>>,
         parent: Disposable = Disposer.newDisposable(testRootDisposable, "columns parent"),
+        clock: () -> Long = System::currentTimeMillis,
+        flashes: RowFlashes = model.flashes,
     ): AiAgentDashboardColumns {
         val columns =
             AiAgentDashboardColumns(
@@ -105,6 +108,8 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
                 { id, beforeId -> moved.add(id to beforeId) },
                 { projectId, terminalId, beforeId -> movedTerminals.add(Triple(projectId, terminalId, beforeId)) },
                 parent,
+                clock = clock,
+                flashes = flashes,
             )
         // A headless test has no pointer, and asking Swing for it throws. The view asks when its viewport changes.
         columns.pointerLocation = { null }
@@ -355,8 +360,11 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
     }
 
     /** The view in a scroll pane, as the panel holds it: a view without a parent does not ask for a layout. */
-    protected fun columnsInScrollPaneOn(flow: MutableStateFlow<List<ProjectEntry>>): AiAgentDashboardColumns {
-        val columns = columnsOn(flow)
+    protected fun columnsInScrollPaneOn(
+        flow: MutableStateFlow<List<ProjectEntry>>,
+        flashes: RowFlashes = model.flashes,
+    ): AiAgentDashboardColumns {
+        val columns = columnsOn(flow, flashes = flashes)
         JScrollPane(columns)
         return columns
     }

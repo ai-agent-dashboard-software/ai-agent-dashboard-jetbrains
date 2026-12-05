@@ -1,4 +1,6 @@
 #!/bin/sh
+# hook-format: @HOOK_FORMAT@
+# This number tells which hook files are newer: a plugin never replaces hook files that have a higher number than its own.
 # Hook of the AI Agent Dashboard plugin for Kimi Code. The plugin added it to the settings of Kimi Code, and it can remove it again
 # (Settings | Tools | AI Agent Dashboard). It reports when Kimi Code works, asks and finishes, to the IDE that runs the terminal.
 #

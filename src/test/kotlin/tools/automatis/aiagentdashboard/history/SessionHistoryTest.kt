@@ -92,6 +92,14 @@ class SessionHistoryTest {
         var claimed: Set<Pair<String, String>> = emptySet()
         var closed: List<ClosedSession> = emptyList()
         val found = mutableListOf<List<Any?>>()
+        val none = mutableListOf<Pair<String, String>>()
+
+        override fun noSessionOfItsOwn(
+            terminalId: String,
+            harnessId: String,
+        ) {
+            none += terminalId to harnessId
+        }
 
         override fun folder() = folder
 
@@ -119,6 +127,44 @@ class SessionHistoryTest {
 
     private fun historyOf(vararg readers: SessionReader) =
         SessionHistory(readers.toList(), environment, { stamp }, { pid, _ -> pid in alive }, { clock }, scope)
+
+    @Test
+    fun testAnAgentWithoutAMarkerThatHasNoSessionAfterItsStartHasNoSessionOfItsOwn() {
+        val codex = FakeReader("codex", listOf(stored("codex", 1, minutesAgo = 600)))
+        environment.terminals = listOf(HistoryTerminal("t1", true, 10, "codex", null, base.minusSeconds(60).toEpochMilli(), project))
+        val history = historyOf(codex)
+
+        history.refreshNow()
+
+        assertEquals(listOf("t1" to "codex"), environment.none)
+        assertEquals(emptyList<List<Any?>>(), environment.found)
+    }
+
+    @Test
+    fun testAnAgentWithoutAMarkerGetsTheSessionThatWasActiveAfterItsStart() {
+        val codex = FakeReader("codex", listOf(stored("codex", 1, minutesAgo = 600), stored("codex", 2, minutesAgo = 0)))
+        environment.terminals = listOf(HistoryTerminal("t1", true, 10, "codex", null, base.minusSeconds(60).toEpochMilli(), project))
+        val history = historyOf(codex)
+
+        history.refreshNow()
+
+        assertEquals(listOf(listOf("t1", "codex", id(2))), environment.found)
+        assertEquals(emptyList<Pair<String, String>>(), environment.none)
+    }
+
+    @Test
+    fun testAnAgentWhoseMarkerNamesItsSessionIsNotGuessedFrom() {
+        val kimi = FakeReader("kimi-code", listOf(stored("kimi-code", 1, minutesAgo = 0, live = true, pid = 11)))
+        alive += 11
+        environment.terminals = listOf(HistoryTerminal("t1", true, 10, "kimi-code", null, base.minusSeconds(60).toEpochMilli(), project))
+        environment.trees = mapOf(10L to setOf(10L, 11L))
+        val history = historyOf(kimi)
+
+        history.refreshNow()
+
+        assertEquals(listOf(listOf("t1", "kimi-code", "session_" + id(1))), environment.found)
+        assertEquals(emptyList<Pair<String, String>>(), environment.none)
+    }
 
     @Test
     fun testNewestThreeAcrossAgentsOpenableOnly() {

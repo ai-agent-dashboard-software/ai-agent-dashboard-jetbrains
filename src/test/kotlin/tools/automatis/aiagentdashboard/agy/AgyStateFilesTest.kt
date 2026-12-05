@@ -167,4 +167,165 @@ class AgyStateFilesTest {
             Files.deleteIfExists(outside)
         }
     }
+
+    @Test
+    fun withoutFilesNothingFailed() {
+        refresh()
+
+        assertEquals(0, files.failures(10))
+    }
+
+    @Test
+    fun aFailedTurnCountsForEveryProcessOfTheLineAndOnlyForThose() {
+        append("a", "11,10,9 StopFailure - 1")
+
+        assertTrue(refresh())
+
+        assertEquals(1, files.failures(10))
+        assertEquals(1, files.failures(9))
+        assertEquals(0, files.failures(12))
+    }
+
+    @Test
+    fun everyFailedTurnCountsAndAChangeOfTheCountIsAChange() {
+        append("a", "10 StopFailure - 1")
+        assertTrue(refresh())
+
+        append("a", "10 StopFailure - 2")
+
+        assertTrue(refresh())
+        assertEquals(2, files.failures(10))
+        assertFalse(refresh())
+    }
+
+    @Test
+    fun theFailuresOfTwoFilesAreKeptApart() {
+        append("a", "10 StopFailure - 1")
+        append("b", "20 StopFailure - 1", "20 StopFailure - 2")
+        refresh()
+
+        assertEquals(1, files.failures(10))
+        assertEquals(2, files.failures(20))
+    }
+
+    @Test
+    fun aFailedTurnIsNoQuestionAndNoQuestionIsAFailedTurn() {
+        append("a", "10 PreToolUse t1 1", "10 StopFailure - 2", "20 PreToolUse t2 1", "20 PostToolUse t2 2")
+        refresh()
+
+        assertTrue(files.isAsking(10))
+        assertEquals(0, files.failures(20))
+        assertFalse(files.isAsking(20))
+        assertEquals(1, files.failures(10))
+    }
+
+    @Test
+    fun aFileThatAnOlderScriptWroteIsReadAsBefore() {
+        append("a", "10 PreToolUse t1 1", "10 PostToolUse t1 2", "11 PreToolUse t2 3")
+
+        refresh()
+
+        assertFalse(files.isAsking(10))
+        assertTrue(files.isAsking(11))
+        assertEquals(0, files.failures(10))
+    }
+
+    @Test
+    fun aFailedTurnDoesNotKeepAFileFromTheCleaningWhenNothingIsOpen() {
+        append("a", "10 StopFailure - 1")
+        refresh()
+
+        now += 11 * 60_000
+        refresh()
+
+        assertFalse(Files.exists(dir.resolve("a")))
+        assertEquals("the count goes with the file", 0, files.failures(10))
+    }
+
+    @Test
+    fun aFileThatIsReplacedByAShorterOneForgetsItsFailures() {
+        append("a", "10 StopFailure - 1", "10 StopFailure - 2")
+        refresh()
+
+        Files.writeString(dir.resolve("a"), "10 PostToolUse x 1\n")
+
+        assertTrue(refresh())
+        assertEquals(0, files.failures(10))
+    }
+
+    @Test
+    fun theFailuresOfTheOldestProcessesAreForgottenAfterTheLimit() {
+        append("a", *(1L..100L).map { "$it StopFailure - 1" }.toTypedArray())
+
+        refresh()
+
+        assertEquals(0, files.failures(1))
+        assertEquals(1, files.failures(100))
+    }
+
+    private val one = "c013292f-9053-4790-8310-accb0583f22f"
+    private val two = "e4d6cdf2-ba54-4049-a34b-c30e02002614"
+
+    private fun process(
+        pid: Long,
+        startedAt: Long = 0,
+    ) = tools.automatis.aiagentdashboard.harness
+        .ProcessId(pid, java.time.Instant.ofEpochSecond(startedAt))
+
+    @Test
+    fun theConversationThatAProcessReportedIsTheOneItRuns() {
+        append("a", "11,10 Conversation $one 1764000100")
+
+        assertTrue(refresh())
+
+        assertEquals(one, files.conversation(process(10, 1764000000)))
+        assertEquals("the shell above it reported nothing of its own", null, files.conversation(process(12, 1764000000)))
+    }
+
+    @Test
+    fun theLastLineOfAProcessWinsAndASwitchBackIsASwitch() {
+        append("a", "10 Conversation $one 1764000100", "10 Conversation $two 1764000200", "10 Conversation $one 1764000300")
+        refresh()
+
+        assertEquals(one, files.conversation(process(10, 1764000000)))
+    }
+
+    @Test
+    fun twoTerminalsOfOneFolderKeepTheirConversationsApart() {
+        append("a", "10 Conversation $one 1764000100")
+        append("b", "20 Conversation $two 1764000100")
+        refresh()
+
+        assertEquals(one, files.conversation(process(10, 1764000000)))
+        assertEquals(two, files.conversation(process(20, 1764000000)))
+    }
+
+    @Test
+    fun aLineThatIsOlderThanTheProcessIsOfAnotherProcessThatHadTheSameId() {
+        append("a", "10 Conversation $one 1764000100")
+        refresh()
+
+        assertEquals(null, files.conversation(process(10, 1764000500)))
+        assertEquals("a second of slack: the time of the line is in whole seconds", one, files.conversation(process(10, 1764000101)))
+    }
+
+    @Test
+    fun aNewConversationLineIsAChangeAndASameOneIsNot() {
+        append("a", "10 Conversation $one 1764000100")
+        assertTrue(refresh())
+
+        append("a", "10 Conversation $one 1764000100")
+        assertFalse(refresh())
+        append("a", "10 Conversation $two 1764000200")
+        assertTrue(refresh())
+    }
+
+    @Test
+    fun aConversationLineIsNoQuestionAndNoFailure() {
+        append("a", "10 Conversation $one 1764000100")
+        refresh()
+
+        assertFalse(files.isAsking(10))
+        assertEquals(0, files.failures(10))
+    }
 }

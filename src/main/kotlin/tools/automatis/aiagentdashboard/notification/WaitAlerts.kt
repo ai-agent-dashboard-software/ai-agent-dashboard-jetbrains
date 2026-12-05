@@ -1,7 +1,6 @@
 package tools.automatis.aiagentdashboard.notification
 
 import com.intellij.notification.Notification
-import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ModalityState
@@ -138,6 +137,7 @@ internal object WaitingTexts {
         when (kind) {
             AgentState.YOUR_TURN -> if (withTerminal) "notification.agentWaits.yourTurn" else "notification.agentWaits.yourTurn.agentOnly"
             AgentState.FINISHED -> if (withTerminal) "notification.agentWaits.finished" else "notification.agentWaits.finished.agentOnly"
+            AgentState.FAILED -> if (withTerminal) "notification.agentWaits.failed" else "notification.agentWaits.failed.agentOnly"
             else -> throw IllegalArgumentException("$kind is not a state that waits for the user")
         }
 
@@ -176,8 +176,10 @@ internal class IdeWaitAlerts(
             .getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(WaitingTexts.htmlTitle(alert), WaitingTexts.htmlContent(alert), NotificationType.INFORMATION)
-            .setIcon(alert.harness?.let { HarnessMarkIcon(HarnessMarks.icon(it)) } ?: AiAgentDashboardIcons.ToolWindow)
-            .addAction(NotificationAction.createSimple(AiAgentDashboardBundle.message("notification.agentWaits.switch"), onSwitch))
+            .forPlugin(
+                icon = alert.harness?.let { HarnessMarkIcon(HarnessMarks.icon(it)) } ?: AiAgentDashboardIcons.ToolWindow,
+                pluginActions = listOf(PluginAction(AiAgentDashboardBundle.message("notification.agentWaits.switch"), onClick = onSwitch)),
+            )
 
     override fun showBalloon(
         alert: WaitingAlert,

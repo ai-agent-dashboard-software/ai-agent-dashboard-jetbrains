@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/state-hook.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

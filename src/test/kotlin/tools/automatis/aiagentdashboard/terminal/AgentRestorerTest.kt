@@ -194,6 +194,22 @@ class AgentRestorerTest {
     }
 
     @Test
+    fun aFreshStartIsMadeWhileAnAgentOfTheSameHarnessRunsBecauseItContinuesNothing() {
+        val tab = notStarted("a")
+        val command = checkNotNull(RestoreCommands.newSession("codex"))
+        mayContinueAnswer = { false }
+
+        val results =
+            restoreWith(
+                AgentLaunch.bare,
+                AgentRestorer.Target(commandStep(tab, command).copy(freshStart = true), tab),
+            )
+
+        assertEquals(listOf("codex"), tab.sent)
+        assertEquals(RestoreOutcome.RESTORED, results.single().outcome)
+    }
+
+    @Test
     fun aLatestSessionIsNotContinuedWhileAnAgentOfTheSameHarnessRunsAndTheTabIsNotStarted() {
         val tab = notStarted("a")
         val command = checkNotNull(RestoreCommands.continueCommand("codex"))

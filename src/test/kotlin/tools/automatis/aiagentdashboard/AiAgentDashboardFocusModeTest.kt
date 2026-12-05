@@ -91,7 +91,7 @@ internal class AiAgentDashboardFocusModeTest : ColumnsTestCase() {
 
         val listed = columns.blocks.associate { (it.header.item as ProjectEntry).name to it.rows.size - 1 }
         assertEquals(
-            mapOf("IDLE" to 1, "WORKING" to 0, "YOUR_TURN" to 1, "EXTERNAL_WAIT" to 1, "FINISHED" to 1, "shell" to 0),
+            mapOf("IDLE" to 1, "WORKING" to 0, "YOUR_TURN" to 1, "EXTERNAL_WAIT" to 1, "FINISHED" to 1, "FAILED" to 1, "shell" to 0),
             listed,
         )
         assertEquals(
@@ -104,6 +104,8 @@ internal class AiAgentDashboardFocusModeTest : ColumnsTestCase() {
                 "EXTERNAL_WAIT",
                 "tab s0",
                 "FINISHED",
+                "tab s0",
+                "FAILED",
                 "tab s0",
                 "shell",
             ),

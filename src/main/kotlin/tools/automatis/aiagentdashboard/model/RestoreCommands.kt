@@ -120,6 +120,7 @@ enum class RestoreOutcome {
  * line continues the latest session or the terminal is not restored. The restore tells the tracker that the terminal resumed it
  * @property command what is sent, from which the line of the terminal is made with the program that the user chose, or null for a step that
  * sends [commandLine] as it is
+ * @property freshStart whether the step starts the agent anew, because it had no session of its own: it continues no session, whatever else runs
  */
 data class RestoreStep(
     val terminalId: String,
@@ -131,6 +132,7 @@ data class RestoreStep(
     val recordName: String? = null,
     val sessionId: String? = null,
     val command: AgentCommand? = null,
+    val freshStart: Boolean = false,
 )
 
 /**
@@ -163,20 +165,24 @@ internal class MatchedAgent(
 )
 
 /**
- * The steps for the matched terminals, in their order. An agent with a session id resumes it. Every other terminal continues the
- * latest session of the directory of its shell, only when it is the only matched terminal of its harness, because two terminals would
+ * The steps for the matched terminals, in their order. An agent with a session id resumes it. An agent that had no session of its own
+ * ([AgentRecord.fresh]) starts anew, as a new session of its harness does. Every other terminal continues the latest session of the
+ * directory of its shell, only when it is the only matched terminal of its harness that has no fresh record, because two terminals would
  * both open the same session; otherwise it is not restored. A harness without a command is not restored.
  */
 internal fun planRestore(matched: List<MatchedAgent>): List<RestoreStep> {
-    val perHarness = matched.groupingBy { it.record.harnessId }.eachCount()
+    // A fresh agent opens no session that another one could open, so it does not count against the others of its harness.
+    val perHarness = matched.filterNot { it.record.fresh }.groupingBy { it.record.harnessId }.eachCount()
     return matched.mapNotNull { agent ->
         val harness = harnessCatalogue.firstOrNull { it.harness.id == agent.record.harnessId }?.harness ?: return@mapNotNull null
         val resume = RestoreCommands.resumeCommand(harness.id, agent.record.sessionId)
         val latest = RestoreCommands.continueCommand(harness.id)
+        val start = RestoreCommands.newSession(harness.id)
 
         fun step(
             command: AgentCommand?,
             skip: RestoreOutcome?,
+            freshStart: Boolean = false,
         ) = RestoreStep(
             agent.terminalId,
             agent.title,
@@ -187,12 +193,26 @@ internal fun planRestore(matched: List<MatchedAgent>): List<RestoreStep> {
             agent.record.name.takeIf { agent.byPosition },
             if (resume != null && command === resume) SessionIds.forCommand(harness.id, agent.record.sessionId) else null,
             command,
+            freshStart,
         )
         when {
             resume != null -> step(resume, null)
+
+            // The agent had no session of its own: the latest session of the folder is not its session, so it starts anew.
+            agent.record.fresh && start != null -> step(start, null, freshStart = true)
+
             latest == null -> step(null, RestoreOutcome.NOT_SUPPORTED)
+
             perHarness.getValue(harness.id) == 1 -> step(latest, null)
+
             else -> step(null, RestoreOutcome.SEVERAL_TERMINALS)
         }
     }
 }
+
+/**
+ * The ids of the harnesses of the steps that continue the latest session of the folder by guess: they have no id and are not fresh starts, because the
+ * plugin could not tell whether the agent had a session of its own. The log names them.
+ */
+internal fun guessedContinues(steps: List<RestoreStep>): List<String> =
+    steps.filter { it.command != null && it.sessionId == null && !it.freshStart }.map { it.harness.id }

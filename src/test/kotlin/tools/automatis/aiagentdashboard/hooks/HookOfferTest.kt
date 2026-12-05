@@ -6,10 +6,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tools.automatis.aiagentdashboard.harness.Harness
+import tools.automatis.aiagentdashboard.kimi.KimiHookInstaller
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
+import java.nio.file.Files
 
 class HookOfferTest {
     private val kimiHarness = Harness("kimi-code", "Kimi Code")
@@ -273,6 +275,32 @@ class HookOfferTest {
         assertEquals(1, kimi.adds)
         assertEquals(0, agy.adds)
         assertEquals(emptyList<String>(), alerts.events)
+    }
+
+    @Test
+    fun theStartRepairsAKimiFileThatHoldsTheHooksTwiceWithoutAWord() {
+        val root = Files.createTempDirectory("tmp_offer_twice")
+        try {
+            val home = root.resolve(".kimi-code")
+            Files.createDirectories(home)
+            val config = home.resolve("config.toml")
+            Files.writeString(config, "a = 1\n")
+            val installer = KimiHookInstaller { home }
+            installer.add()
+            val block = Files.readString(config).removePrefix("a = 1\n\n")
+            val withoutComments = block.lines().filter { !it.startsWith("#") }.joinToString("\n")
+            Files.writeString(config, "a = 1\n\n" + withoutComments + block)
+            val hooks = { Regex("state-hook\\.sh").findAll(Files.readString(config)).count() }
+            assertEquals(24, hooks())
+
+            offer(installer).keepCurrent()
+
+            assertEquals(12, hooks())
+            assertEquals("a = 1\n\n" + block, Files.readString(config))
+            assertEquals(emptyList<String>(), alerts.events)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
     }
 
     @Test

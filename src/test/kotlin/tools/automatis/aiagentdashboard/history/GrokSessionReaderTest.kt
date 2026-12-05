@@ -143,6 +143,15 @@ class GrokSessionReaderTest {
     }
 
     @Test
+    fun theStartTimeThatGrokWritesInMicrosecondsIsUnderstood() {
+        session(1, generatedTitle = "running")
+        active("""[{"session_id":"${id(1)}","pid":111,"pid_start":1796420345032210,"cwd":"/x"}]""")
+        alive += 111
+        assertEquals(true, reader.sessions(project, 10).single().live)
+        assertTrue(seen.contains(111L to Instant.ofEpochSecond(1_796_420_345L, 32_210_000L)))
+    }
+
+    @Test
     fun withoutActiveSessionsLiveIsUnknown() {
         session(1, generatedTitle = "one")
         assertNull(reader.sessions(project, 10).single().live)

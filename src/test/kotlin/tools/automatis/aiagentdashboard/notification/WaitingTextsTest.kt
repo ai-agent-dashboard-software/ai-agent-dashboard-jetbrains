@@ -82,6 +82,22 @@ class WaitingTextsTest : BasePlatformTestCase() {
         assertEquals("Agent finished: {0} 'x' {1}", WaitingTexts.plainContent(a))
     }
 
+    fun testAnAgentThatStoppedWithAnErrorSaysSo() {
+        assertEquals(
+            "Kimi Code stopped with an error: Local",
+            WaitingTexts.plainContent(alert("Local", kind = AgentState.FAILED, agent = "Kimi Code")),
+        )
+        assertEquals("Agent stopped with an error: tab", WaitingTexts.plainContent(alert("tab", kind = AgentState.FAILED)))
+        assertEquals(
+            "Kimi Code stopped with an error",
+            WaitingTexts.plainContent(alert("Kimi Code", kind = AgentState.FAILED, agent = "Kimi Code")),
+        )
+        assertEquals(
+            "&lt;A&gt; stopped with an error: &amp;",
+            WaitingTexts.htmlContent(alert("&", kind = AgentState.FAILED, agent = "<A>")),
+        )
+    }
+
     fun testAStateThatDoesNotWaitHasNoText() {
         assertThrows(IllegalArgumentException::class.java) { WaitingTexts.plainContent(alert("t", kind = AgentState.IDLE)) }
     }

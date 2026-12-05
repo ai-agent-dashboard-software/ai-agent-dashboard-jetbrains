@@ -23,6 +23,11 @@ import java.util.concurrent.atomic.AtomicLong
  * @property harnessId the harness that runs in the terminal, or that the plugin resumed there, when it is known
  * @property sessionId the session that the plugin knows the harness of the terminal runs: the one that the session file of Claude Code
  * names, or the one that the plugin resumed in the terminal itself; null when unknown
+ * @property agentStartedAt when the process of the agent began, in milliseconds, or null when it is not known or the terminal has no agent
+ * @property agentDirectory the real path of the working directory of the process of the agent, or null when it is not known; only asked for an agent
+ * whose session is not known, see [OwnSessions]
+ * @property sessionExact whether [sessionId] was tied to the process of the agent by the agent's own files (the thread of its turn, the conversation that it
+ * reports), and not guessed from what the stores show: a session that is exact is never replaced by one of the stores, see [OwnSessions]
  */
 internal data class HistoryTerminal(
     val id: String,
@@ -30,6 +35,9 @@ internal data class HistoryTerminal(
     val shellPid: Long?,
     val harnessId: String?,
     val sessionId: String?,
+    val agentStartedAt: Long? = null,
+    val agentDirectory: Path? = null,
+    val sessionExact: Boolean = false,
 )
 
 /**
@@ -85,6 +93,15 @@ internal interface HistoryEnvironment {
         harnessId: String,
         sessionId: String,
     )
+
+    /**
+     * Tells that the agent of [harnessId] in the terminal [terminalId] has no session of its own, as far as the stores show, see [OwnSessions]. It is
+     * told again at each look.
+     */
+    fun noSessionOfItsOwn(
+        terminalId: String,
+        harnessId: String,
+    ) = Unit
 }
 
 /**
@@ -245,6 +262,7 @@ internal class SessionHistory(
                     }.sortedWith(NEWEST_FIRST)
             }
         here.report()
+        reportOwnSessions(terminals, stored, folder, here, claimed)
         val byAgent =
             sessions.entries
                 .filter { it.value.isNotEmpty() }
@@ -259,6 +277,34 @@ internal class SessionHistory(
                 .sortedWith(CLOSED_LAST_FIRST)
                 .take(HistoryView.NEWEST)
         return HistoryView(newest, byAgent)
+    }
+
+    // What the stores say of the agents that no marker names: the session that an agent runs, or that it has none. See [OwnSessions].
+    private fun reportOwnSessions(
+        terminals: List<HistoryTerminal>,
+        stored: Map<String, List<StoredSession>>,
+        folder: Path,
+        here: Holders,
+        claimed: Set<Pair<String, String>>,
+    ) {
+        val holders =
+            stored.values.flatten().mapNotNull { session ->
+                here.holder(session)?.let {
+                    it.id to
+                        (session.harnessId to session.sessionId)
+                }
+            }
+        // A session that a terminal holds is no candidate for another, and a terminal that a marker told the session of just now has its answer.
+        val held = holders.mapTo(HashSet<Pair<String, String>>()) { it.second } + claimed
+        val running = terminals.filter { it.running && it.id !in here.foundTerminals() }
+        val answers = OwnSessions.of(running, stored, folder, held)
+        for ((terminalId, answer) in answers) {
+            val harnessId = running.first { it.id == terminalId }.harnessId ?: continue
+            when (answer) {
+                is OwnSession.Found -> environment.sessionFound(terminalId, harnessId, answer.sessionId)
+                OwnSession.None -> environment.noSessionOfItsOwn(terminalId, harnessId)
+            }
+        }
     }
 
     /**
@@ -446,6 +492,9 @@ internal class SessionHistory(
             }
             return terminal
         }
+
+        /** The terminals whose session was found by the process in this look. */
+        fun foundTerminals(): Set<String> = found.keys.mapTo(HashSet()) { it.first }
 
         // What the plugin did not know of the terminals that were found by the process.
         fun report() {

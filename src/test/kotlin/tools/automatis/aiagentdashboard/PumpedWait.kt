@@ -1,6 +1,12 @@
 package tools.automatis.aiagentdashboard
 
 import com.intellij.testFramework.PlatformTestUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import java.util.concurrent.TimeUnit
 
@@ -18,5 +24,24 @@ internal fun waitFor(
         assertTrue("timed out after $seconds seconds waiting for $what", System.nanoTime() < deadline)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         Thread.yield()
+    }
+}
+
+/**
+ * Runs [block], which can wait for a call that [PlatformCall][tools.automatis.aiagentdashboard.terminal.PlatformCall] queued for the event
+ * dispatch thread, on the thread of a platform test: the events of the IDE queue run while the test waits, and a failure of [block] is thrown.
+ */
+internal fun <T> runPumped(
+    what: String = "the call to end",
+    seconds: Long = 30,
+    block: suspend () -> T,
+): T {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+        val result = scope.async { block() }
+        waitFor(what, seconds) { result.isCompleted }
+        return runBlocking { result.await() }
+    } finally {
+        scope.cancel()
     }
 }

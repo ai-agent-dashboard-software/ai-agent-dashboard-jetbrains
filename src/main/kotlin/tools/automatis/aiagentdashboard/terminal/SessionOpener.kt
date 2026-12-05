@@ -3,11 +3,15 @@ package tools.automatis.aiagentdashboard.terminal
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import tools.automatis.aiagentdashboard.history.SessionIds
 import tools.automatis.aiagentdashboard.model.AgentCommand
 import tools.automatis.aiagentdashboard.model.AgentLaunch
 import tools.automatis.aiagentdashboard.model.RestoreCommands
 import tools.automatis.aiagentdashboard.model.RestoreOutcome
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -20,6 +24,9 @@ import java.nio.file.Path
  * What reaches the shell is the line of [AgentLaunch]: the bare name of the program of the agent, or the program that the user chose for it,
  * quoted for the shell of the tab, and the arguments of [RestoreCommands], whose only variable part is the id that [SessionIds.forCommand]
  * accepted. The title of the session names the tab and nothing else: it is never part of a command line.
+ *
+ * The same agents can be started in a terminal that exists already, see [openHere] and [openNewHere]: the line is typed into that terminal when it
+ * is a plain shell that waits at an empty prompt, and in the right directory for a past session, and nothing else is typed into it, ever.
  *
  * When the line of a resume was sent, [resumed] is told which session the terminal resumed, so that the tracker gives the entry of that
  * terminal the session id once the agent runs there, and the restore of the agents after a restart resumes that session by its id.
@@ -71,6 +78,74 @@ internal class SessionOpener(
     ): Boolean {
         val command = RestoreCommands.newSession(harnessId) ?: return false
         return send(command, directory, title) != null
+    }
+
+    /**
+     * Resumes the session [sessionId] of [harnessId] in [terminal], which is the terminal of the user and not a new tab: the line is typed there
+     * when the terminal is at its prompt with nothing typed, and its shell is in [directory], the folder of the session, because an agent finds
+     * its session from that folder only. Returns [SessionPlace.SENT] when it was typed, and then [resumed] is told and the terminal takes the
+     * keyboard focus; [SessionPlace.FALLBACK] when the terminal is not at such a prompt (it runs a program, something is typed, its directory is
+     * another or not known, or it is gone), so that the caller opens a new tab; and [SessionPlace.REFUSED] when nothing may be started, with the
+     * user told when the program of the agent cannot be used. Call it on the event dispatch thread, in the context of no modal dialog.
+     */
+    suspend fun openHere(
+        terminal: TerminalHandle,
+        harnessId: String,
+        sessionId: String,
+        directory: Path,
+    ): SessionPlace {
+        val id = SessionIds.forCommand(harnessId, sessionId) ?: return SessionPlace.REFUSED
+        val command = RestoreCommands.resumeCommand(harnessId, id) ?: return SessionPlace.REFUSED
+        val place = sendHere(terminal, command, directory)
+        if (place == SessionPlace.SENT) resumed(terminal, harnessId, id)
+        return place
+    }
+
+    /**
+     * Starts a new session of [harnessId] in [terminal], in the directory where its shell is, under the same conditions as [openHere], except
+     * for the directory, which is the one of the terminal. Returns what [openHere] returns.
+     */
+    suspend fun openNewHere(
+        terminal: TerminalHandle,
+        harnessId: String,
+    ): SessionPlace {
+        val command = RestoreCommands.newSession(harnessId) ?: return SessionPlace.REFUSED
+        return sendHere(terminal, command, null)
+    }
+
+    // Types the line into the terminal when it is at an empty prompt, in [directory] when that is asked. Everything is decided at this moment:
+    // the terminal asks again, in the turn in which it types, whether it is a plain shell at a prompt and whether something is typed there.
+    private suspend fun sendHere(
+        terminal: TerminalHandle,
+        command: AgentCommand,
+        directory: Path?,
+    ): SessionPlace {
+        val harnessId = command.harnessId
+        if (project.isDisposed) return SessionPlace.REFUSED
+        if (!launch.isUsable(harnessId)) {
+            programRefused(harnessId)
+            return SessionPlace.REFUSED
+        }
+        if (!terminal.atPrompt) return SessionPlace.FALLBACK
+        if (directory != null && !DirectoryMatch.same(terminal.currentDirectory, directory)) return SessionPlace.FALLBACK
+        return try {
+            val line = launch.line(command, terminal.shellKind)
+            if (line == null) {
+                programRefused(harnessId)
+                SessionPlace.REFUSED
+            } else if (terminal.sendToEmptyPrompt(line) { !project.isDisposed }) {
+                terminal.focus()
+                SessionPlace.SENT
+            } else {
+                SessionPlace.FALLBACK
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LOG.warn("An agent of $harnessId could not be started in a terminal", e)
+            notStarted(harnessId)
+            SessionPlace.REFUSED
+        }
     }
 
     // The terminal in which the line of the command was sent, or null when it was not.
@@ -128,5 +203,49 @@ internal class SessionOpener(
 
     private companion object {
         val LOG = logger<SessionOpener>()
+    }
+}
+
+/** What became of the start of an agent in a terminal that exists already, see [SessionOpener.openHere]. */
+internal enum class SessionPlace {
+    /** The line was typed into the terminal, which has the keyboard focus now. */
+    SENT,
+
+    /** The terminal cannot take the line now, and nothing was typed: the agent is to be opened in a new tab. */
+    FALLBACK,
+
+    /** Nothing was typed and no tab is to be opened: the session is not valid, is claimed already, or its program cannot be used. */
+    REFUSED,
+}
+
+/** Whether the directory that a shell reports is the folder of a session. */
+internal object DirectoryMatch {
+    /**
+     * Whether [reported], the text that the shell integration of a terminal gave, names the same folder as [expected]. False for a text that is
+     * not known, empty, or no absolute path of this machine (a shell in WSL or a container reports a path of its own), and for another folder.
+     * A folder that is spelled differently (a link, another case of the letters) is compared on the file system, off the calling thread.
+     */
+    suspend fun same(
+        reported: String?,
+        expected: Path,
+    ): Boolean {
+        if (reported.isNullOrBlank()) return false
+        val actual =
+            try {
+                Path.of(reported)
+            } catch (_: InvalidPathException) {
+                return false
+            }
+        if (!actual.isAbsolute) return false
+        if (actual.normalize() == expected.normalize()) return true
+        return withContext(Dispatchers.IO) {
+            try {
+                Files.isSameFile(actual, expected)
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
     }
 }

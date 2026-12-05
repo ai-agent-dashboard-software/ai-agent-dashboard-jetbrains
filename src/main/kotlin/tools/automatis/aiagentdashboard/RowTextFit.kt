@@ -100,6 +100,27 @@ internal fun fitText(
 }
 
 /**
+ * Whether a name that a row paints as [shown] is still readable, for the room that an optional text took: the whole [name] is shown, or
+ * its first [NAME_BEFORE_COMPACT] characters or more are, a character being what the user sees as one. The ellipsis that closes a cut is
+ * no character of the name. A row paints the time of a wait only when this holds for the room that the time leaves, see [fitText].
+ */
+internal fun nameStaysReadable(
+    shown: String,
+    name: String,
+): Boolean {
+    if (shown == name) return true
+    val kept = shown.removeSuffix(ELLIPSIS)
+    if (kept.length < NAME_BEFORE_COMPACT) return false
+    val iterator = BreakIterator.getCharacterInstance()
+    iterator.setText(kept)
+    var characters = 0
+    while (iterator.next() != BreakIterator.DONE) {
+        if (++characters >= NAME_BEFORE_COMPACT) return true
+    }
+    return false
+}
+
+/**
  * The cuts of a name, between its characters, the extended grapheme clusters of the JDK. They are found once, in the first
  * [MAX_SCAN_UNITS] units of the name, so the work and the array do not depend on its length.
  */

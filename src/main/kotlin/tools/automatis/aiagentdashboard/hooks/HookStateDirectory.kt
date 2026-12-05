@@ -23,7 +23,8 @@ internal class HookStateDirectory(
             null
         }
 
-    private fun ensureDirectory() {
+    /** Makes the directory when it is missing, readable and writable by the user only where the file system has such modes. */
+    fun ensureDirectory() {
         if (Files.isDirectory(path)) return
         val permissions = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE)
         try {

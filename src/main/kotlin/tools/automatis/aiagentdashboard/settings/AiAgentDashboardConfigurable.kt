@@ -1,5 +1,6 @@
 package tools.automatis.aiagentdashboard.settings
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.service
@@ -9,9 +10,10 @@ import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.openapi.ui.ValidationInfo
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.COLUMNS_LARGE
-import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
@@ -31,7 +33,7 @@ import javax.swing.JButton
 import javax.swing.JLabel
 
 /**
- * Settings | Tools | AI Agent Dashboard: the terminal frame and the panel in all project windows (two checkboxes, on by default, applied with the page) and
+ * Settings | Tools | AI Agent Dashboard: the on/off options (checkboxes of [AiAgentDashboardSettings.toggles], on by default, applied with the page) and
  * the agents, one row for each of them: its name, the path of its program, and for an agent that has a hook, the status of the hook (added, not added
  * or not installed) and one button, which acts at once, as the offer does, and tells the result in the same notifications. One short comment above the rows
  * says what a hook is for.
@@ -71,6 +73,11 @@ internal class AiAgentDashboardConfigurable(
     @Volatile private var live = false
     private var component: DialogPanel? = null
 
+    // The on/off options of the page: their check boxes, and the value that each box showed last, which the page compares with.
+    private val boxes = LinkedHashMap<ToggleSetting, JBCheckBox>()
+    private val shown = HashMap<ToggleSetting, Boolean>()
+    private var pageLife: Disposable? = null
+
     override fun createPanel(): DialogPanel {
         val settings = service<AiAgentDashboardSettings>()
         live = true
@@ -85,11 +92,23 @@ internal class AiAgentDashboardConfigurable(
         }
         val page =
             panel {
-                row {
-                    checkBox(AiAgentDashboardBundle.message("settings.frame")).bindSelected(settings::frameFocusedTerminal)
-                }
-                row {
-                    checkBox(AiAgentDashboardBundle.message("settings.panelInAllWindows")).bindSelected(settings::panelInAllWindows)
+                for (toggle in settings.toggles) {
+                    row {
+                        val box = checkBox(AiAgentDashboardBundle.message(toggle.textKey))
+                        boxes[toggle] = box.component
+                        shown[toggle] = toggle.get()
+                        box.component.isSelected = toggle.get()
+                        // The page writes only what the user changed on it: a value that the quick menu changed while the page was open stays.
+                        box
+                            .onReset {
+                                shown[toggle] = toggle.get()
+                                box.component.isSelected = toggle.get()
+                            }.onIsModified { box.component.isSelected != shown[toggle] }
+                            .onApply {
+                                if (box.component.isSelected != shown[toggle]) toggle.set(box.component.isSelected)
+                                shown[toggle] = box.component.isSelected
+                            }
+                    }
                 }
                 group(AiAgentDashboardBundle.message("settings.agents.title")) {
                     // Without it the button of a hook has no explanation.
@@ -118,6 +137,10 @@ internal class AiAgentDashboardConfigurable(
                 onReset { refreshHooks() }
             }
         component = page
+        // A change from the quick menu while the page is open shows in the box that the user did not touch, and leaves the others as they are.
+        val life = Disposer.newDisposable("AiAgentDashboardConfigurable")
+        pageLife = life
+        settings.onChanged(life) { ApplicationManager.getApplication().invokeLater({ if (live) followSettings() }, ModalityState.any()) }
         refreshHooks()
         return page
     }
@@ -129,9 +152,23 @@ internal class AiAgentDashboardConfigurable(
         super.apply()
     }
 
+    // The box of an option that the setting changed under the page takes the new value, unless the user changed that box: his choice is not lost.
+    internal fun followSettings() {
+        for ((toggle, box) in boxes) {
+            val now = toggle.get()
+            if (shown[toggle] == now) continue
+            if (box.isSelected == shown[toggle]) box.isSelected = now
+            shown[toggle] = now
+        }
+    }
+
     override fun disposeUIResources() {
         live = false
         component = null
+        pageLife?.let { Disposer.dispose(it) }
+        pageLife = null
+        boxes.clear()
+        shown.clear()
         super.disposeUIResources()
     }
 

@@ -513,6 +513,8 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         val (toolWindow, second) = listedProjectWithTwoRestoredTabs()
 
         applicationModel.focusTerminal(AiAgentDashboardModel.idOf(project), second.id)
+        // The selection is made by the event queue, in a later turn, see PlatformCall.
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
         assertEquals("Second", toolWindow.contentManager.selectedContent?.displayName)
     }
@@ -526,6 +528,8 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         }
 
         applicationModel.focusTerminal(AiAgentDashboardModel.idOf(project), second.id)
+        // The selection is made by the event queue, in a later turn, see PlatformCall.
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         steps += "selected ${toolWindow.contentManager.selectedContent?.displayName}"
 
         assertEquals(listOf("raise ${AiAgentDashboardModel.idOf(project)} with First", "selected Second"), steps)

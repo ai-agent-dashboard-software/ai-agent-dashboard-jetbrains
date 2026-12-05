@@ -8,7 +8,8 @@ import tools.automatis.aiagentdashboard.model.AgentState
 /** The icons of the states of a harness: their files, how the row icon of a state is picked and sized, and what is animated. */
 class AiAgentDashboardIconsTest : BasePlatformTestCase() {
     private val names =
-        listOf("idle", "your-turn-attention", "external-wait", "unread") + (1..AiAgentDashboardIcons.WORKING_FRAMES).map { "works-$it" }
+        listOf("idle", "your-turn-attention", "external-wait", "unread", "failed") +
+            (1..AiAgentDashboardIcons.WORKING_FRAMES).map { "works-$it" }
 
     private fun resourceOf(
         name: String,
@@ -108,6 +109,29 @@ class AiAgentDashboardIconsTest : BasePlatformTestCase() {
         }
     }
 
+    // The icon of Failed is the disc of Finished with a cross cut out of it instead of the check mark, in red.
+    fun testTheIconOfFailedIsASolidDiscWithACutOutCrossInRed() {
+        val colours = mapOf("" to "#DB3B4B", "_dark" to "#DB5C5C")
+        val unread = textOf(resourceOf("unread", ""))
+        val disc = "M1 8a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z"
+
+        for ((variant, colour) in colours) {
+            val path = resourceOf("failed", variant)
+            val text = textOf(path)
+
+            assertEquals("$path has one path", 1, Regex("<path ").findAll(text).count())
+            assertTrue("$path is filled in $colour", text.contains("fill=\"$colour\""))
+            assertTrue("$path cuts the cross out of the disc", text.contains("fill-rule=\"evenodd\""))
+            assertTrue("$path has the disc of Finished", text.contains(disc) && unread.contains(disc))
+            assertTrue("$path has a cut-out beyond the disc", text.substringAfter(disc).contains("M"))
+            assertFalse("$path has a stroke", text.contains("stroke"))
+            assertFalse("$path has a circle", text.contains("<circle"))
+            for (background in listOf("#F7F8FA", "#2B2D30")) {
+                assertFalse("$path has the colour $background of a background", text.contains(background))
+            }
+        }
+    }
+
     // The disc of Your Turn and the one of Finished are solid, and the clock of External Wait and the dots are not.
     fun testOnlyTheDiscsAreSolidAndTheOtherStateIconsAreRingsOrDots() {
         fun text(name: String) =
@@ -119,6 +143,7 @@ class AiAgentDashboardIconsTest : BasePlatformTestCase() {
 
         assertTrue(text("your-turn-attention").contains("fill-rule=\"evenodd\""))
         assertTrue(text("unread").contains("fill-rule=\"evenodd\""))
+        assertTrue(text("failed").contains("fill-rule=\"evenodd\""))
         assertTrue(text("external-wait").contains("stroke"))
         assertFalse(text("external-wait").contains("fill-rule"))
         assertTrue(text("idle").contains("stroke"))

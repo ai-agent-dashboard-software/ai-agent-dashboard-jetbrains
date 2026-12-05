@@ -50,6 +50,62 @@ class AiAgentDashboardSettingsTest {
     }
 
     @Test
+    fun `the flashes are on by default and written only when off, and a change is told once`() {
+        val settings = AiAgentDashboardSettings()
+        assertTrue(settings.flashes)
+        assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
+        val parent = Disposer.newDisposable()
+        var told = 0
+        settings.onChanged(parent) { told++ }
+
+        settings.flashes = false
+        settings.flashes = false
+
+        assertEquals(1, told)
+        val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
+        assertEquals(false, XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java).flashes)
+        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).flashes)
+        Disposer.dispose(parent)
+    }
+
+    @Test
+    fun `the restore of the terminal layout is on by default and written only when off, and a change is told once`() {
+        val settings = AiAgentDashboardSettings()
+        assertTrue(settings.restoreTerminalLayout)
+        assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
+        val parent = Disposer.newDisposable()
+        var told = 0
+        settings.onChanged(parent) { told++ }
+
+        settings.restoreTerminalLayout = false
+        settings.restoreTerminalLayout = false
+
+        assertEquals(1, told)
+        val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
+        assertEquals(false, XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java).restoreTerminalLayout)
+        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).restoreTerminalLayout)
+        Disposer.dispose(parent)
+    }
+
+    @Test
+    fun `the page lists every on-off option in its order, and each one says whether the quick menu lists it`() {
+        val toggles = AiAgentDashboardSettings().toggles
+
+        assertEquals(
+            listOf("settings.frame", "settings.flash", "settings.restoreLayout", "settings.panelInAllWindows"),
+            toggles.map { it.textKey },
+        )
+        assertEquals(listOf(true, true, true, false), toggles.map { it.inQuickMenu })
+        assertEquals(
+            "the place in the menu: the restore of the layout, the frames, the flashes",
+            listOf(1, 2, 0, null),
+            toggles.map {
+                it.quickMenuPlace
+            },
+        )
+    }
+
+    @Test
     fun `a change is told to the listeners once, and a listener ends with its parent`() {
         val settings = AiAgentDashboardSettings()
         val parent = Disposer.newDisposable()

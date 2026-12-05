@@ -110,11 +110,41 @@ jobs:
       - name: Run the Plugin Verifier
         run: ./gradlew verifyPlugin -PverifyIdes=${{ matrix.ide }}
 
-  # The only job with a token that can write: it creates the GitHub Release. It starts when the preflight job and
-  # all the verify jobs have passed, so the commit is on the default branch and the version of the tag is right.
+  # Runs the tests in the newest IDE that the plugin supports. The release job runs them in the lowest one.
+  test-newest:
+    name: Tests in the newest IDE
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      # The tests of the shell function for Antigravity CLI run the shells that the machine has (see ci.yml).
+      - name: Install the shells for the tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh fish
+
+      - name: Run the tests
+        run: ./gradlew test -PplatformVersion=2026.3.0.1
+
+  # The only job with a token that can write: it creates the GitHub Release. It starts when the preflight job, all
+  # the verify jobs and the tests in the newest IDE have passed, so the commit is on the default branch and the version
+  # of the tag is right.
   release:
     name: Build and publish the release
-    needs: [preflight, verify]
+    needs: [preflight, verify, test-newest]
     runs-on: ubuntu-latest
     permissions:
       contents: write

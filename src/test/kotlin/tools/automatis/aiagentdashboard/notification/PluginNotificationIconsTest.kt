@@ -4,6 +4,7 @@ import com.intellij.notification.Notification
 import com.intellij.notification.Notifications
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.RowIcon
 import tools.automatis.aiagentdashboard.AiAgentDashboardIcons
 import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.hooks.HookAgent
@@ -44,7 +45,14 @@ class PluginNotificationIconsTest : BasePlatformTestCase() {
 
     private fun assertAllHaveThePluginIcon(expected: Int) {
         assertEquals(expected, posted.size)
-        for (notification in posted) assertSame(notification.content, AiAgentDashboardIcons.ToolWindow, notification.icon)
+        // The icon is held by a platform icon that lets go of it when the notification expires, see [forPlugin].
+        for (notification in posted) {
+            assertSame(
+                notification.content,
+                AiAgentDashboardIcons.ToolWindow,
+                (notification.icon as RowIcon).getIcon(0),
+            )
+        }
     }
 
     fun testTheOfferAndTheResultOfTheRestoreHaveThePluginIcon() {

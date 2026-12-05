@@ -32,6 +32,11 @@ internal class AgyQuestions {
                 val index = if (line.callId == null) 0 else indexOfCall(line.callId)
                 if (index in open.indices) open.removeAt(index)
             }
+
+            // The end of a turn with an error and the id of a conversation are no part of a question; see AgyFailures and AgyConversations.
+            AgyEvent.StopFailure, AgyEvent.Conversation -> {
+                Unit
+            }
         }
     }
 

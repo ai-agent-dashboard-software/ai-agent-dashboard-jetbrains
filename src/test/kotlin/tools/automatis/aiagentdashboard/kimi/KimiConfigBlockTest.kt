@@ -111,17 +111,6 @@ class KimiConfigBlockTest {
     }
 
     @Test
-    fun aDamagedBlockIsNotTouched() {
-        val damaged = user + "\n" + KimiConfigBlock.BEGIN + "\n[[hooks]]\n"
-        assertEquals(KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.DAMAGED_BLOCK), KimiConfigBlock.add(damaged, script))
-        assertEquals(KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.DAMAGED_BLOCK), KimiConfigBlock.remove(damaged))
-        val endOnly = user + KimiConfigBlock.END + "\n"
-        assertEquals(KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.DAMAGED_BLOCK), KimiConfigBlock.add(endOnly, script))
-        val twice = added(user) + added(user).substring(user.length)
-        assertEquals(KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.DAMAGED_BLOCK), KimiConfigBlock.remove(twice))
-    }
-
-    @Test
     fun anotherSpellingOfTheHooksIsNotMixedWith() {
         for (text in listOf("hooks = []\n", "  hooks=[{event='x'}]\n", "[hooks]\nx = 1\n", "[hooks.a]\n", "hooks.x = 1\n", "[ hooks ]\n")) {
             assertEquals(text, KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.OTHER_HOOKS), KimiConfigBlock.add(text, script))
@@ -148,5 +137,275 @@ class KimiConfigBlockTest {
             KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.BAD_PATH),
             KimiConfigBlock.add("", "/home/user/x\n/state-hook.sh"),
         )
+    }
+
+    // ---- The hooks of the plugin are found by their command, with or without the marker comments, in any layout of a TOML writer.
+
+    private val toolEvents = setOf(KimiEvent.PreToolUse, KimiEvent.PostToolUse, KimiEvent.PostToolUseFailure)
+    private val matcher = "^(AskUserQuestion|ExitPlanMode)$"
+    private val command = "exec /bin/sh '$script'"
+    private val eventNames = KimiEvent.entries.map { it.name }
+
+    private fun matcherOf(event: KimiEvent): String? = if (event in toolEvents) matcher else null
+
+    /** The twelve entries of the plugin in the layout that [style] names, separated by one empty line, without a line ending after the last. */
+    private fun entries(
+        style: Int,
+        eol: String = "\n",
+    ): String =
+        KimiEvent.entries
+            .joinToString("") { event ->
+                val m = matcherOf(event)
+                val lines =
+                    when (style) {
+                        // Another order of the keys, the way a writer that sorts keys makes it.
+                        0 -> {
+                            listOfNotNull(
+                                "[[hooks]]",
+                                "command = \"$command\"",
+                                "event = \"${event.name}\"",
+                                m?.let { "matcher = \"$it\"" },
+                                "timeout = 5",
+                            )
+                        }
+
+                        // A quoted header and keys, literal strings, spaces, the quote of the shell written as an escape.
+                        1 -> {
+                            listOfNotNull(
+                                "[[ \"hooks\" ]]",
+                                "\"timeout\"  =  5",
+                                "'event'= '${event.name}'",
+                                "\"command\" =   \"exec /bin/sh \\u0027$script\\u0027\"",
+                                m?.let { "matcher = '$it'" },
+                            )
+                        }
+
+                        // A comment at the end of a line, and a multi-line literal string that ends with the quote.
+                        2 -> {
+                            listOfNotNull(
+                                "[[hooks]] # ours",
+                                "event = \"${event.name}\" # the event",
+                                "command = '''$command'''",
+                                "timeout = 5",
+                                m?.let { "matcher = \"$it\"" },
+                            )
+                        }
+
+                        else -> {
+                            error("style")
+                        }
+                    }
+                lines.joinToString(eol, postfix = eol + eol)
+            }.removeSuffix(eol + eol)
+            .plus(eol)
+
+    private fun withoutMarkers(text: String) =
+        text
+            .lines()
+            .filter {
+                it != KimiConfigBlock.BEGIN && it != KimiConfigBlock.END
+            }.joinToString("\n")
+            .trimEnd('\n') + "\n"
+
+    @Test
+    fun theHooksAreFoundWithoutTheMarkerComments() {
+        val text = user + "\n" + withoutMarkers(KimiConfigBlock.block(script, "\n"))
+
+        assertTrue(KimiConfigBlock.isPresent(text))
+        assertEquals(KimiConfigBlock.Edit.Unchanged, KimiConfigBlock.add(text, script))
+        val removed = KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed
+        assertEquals(user, removed.text)
+    }
+
+    @Test
+    fun aCopyWithoutCommentsAndACopyWithThemLeaveOneCopyAfterAnAddAndNoneAfterARemove() {
+        val before = "[[hooks]]\nevent = \"SessionStart\"\ncommand = \"other\"\ntimeout = 10\n\n"
+        val after = "[providers]\ntype = \"kimi\"\n\n[models]\nx = 1\n\n"
+        val marked = KimiConfigBlock.block(script, "\n")
+        val text = before + entries(0) + "\n" + after + marked
+
+        val repaired = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals(before + after + marked, repaired)
+        assertEquals(KimiConfigBlock.Edit.Unchanged, KimiConfigBlock.add(repaired, script))
+        val removed = (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text
+        assertEquals(before + after.removeSuffix("\n"), removed)
+        assertFalse(removed.contains("state-hook"))
+        assertFalse(KimiConfigBlock.isPresent(removed))
+    }
+
+    @Test
+    fun twoCopiesWithoutCommentsBecomeOneBlock() {
+        val text = user + "\n" + entries(0) + "\n" + entries(1)
+
+        val repaired = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals(user + "\n" + KimiConfigBlock.block(script, "\n"), repaired)
+    }
+
+    @Test
+    fun aCompleteCopyInAnotherLayoutIsRightAlreadyAndIsNotWritten() {
+        for (style in 0..2) {
+            val text = user + "\n" + entries(style)
+
+            assertTrue("$style", KimiConfigBlock.isPresent(text))
+            assertEquals("$style", KimiConfigBlock.Edit.Unchanged, KimiConfigBlock.add(text, script))
+            val removed = (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text
+            assertEquals("$style", user, removed)
+        }
+    }
+
+    @Test
+    fun theLayoutOfAWriterWithCrLfIsRemovedWithoutTouchingTheLineEndings() {
+        val crlfUser = user.replace("\n", "\r\n")
+        val text = crlfUser + "\r\n" + entries(0, "\r\n") + "\r\n" + "[tail]\r\nx = 1\r\n"
+
+        val removed = (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals(crlfUser + "\r\n" + "[tail]\r\nx = 1\r\n", removed)
+    }
+
+    @Test
+    fun anIncompleteCopyIsCompletedAndTheOldEntriesAreNotKeptTwice() {
+        val partial = entries(0).split("\n\n").take(4).joinToString("\n\n") + "\n"
+        val text = user + "\n" + partial
+
+        val repaired = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals(user + "\n" + KimiConfigBlock.block(script, "\n"), repaired)
+    }
+
+    @Test
+    fun aCopyThatNamesAnotherHomeOfTheSameScriptIsOursAndIsReplaced() {
+        val moved = "/Users/user/.kimi-code/ai-agent-dashboard/state-hook.sh"
+        val text = user + "\n" + KimiConfigBlock.block(moved, "\n")
+
+        assertTrue(KimiConfigBlock.isPresent(text))
+        val repaired = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+        assertEquals(user + "\n" + KimiConfigBlock.block(script, "\n"), repaired)
+        assertEquals(user, (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text)
+    }
+
+    @Test
+    fun entriesAndCommentsOfTheUserBetweenOursAreNeverTouched() {
+        val parts = KimiConfigBlock.block(script, "\n").split("\n\n").toMutableList()
+        val mine = "[[hooks]]\nevent = \"Notification\"\ncommand = \"say done\"\n"
+        parts.add(3, "# keep this comment\n" + mine.trimEnd('\n'))
+        val text = "a = 1\n\n" + parts.joinToString("\n\n") + "\n[tools]\nb = 2\n"
+
+        val removed = (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals("a = 1\n\n# keep this comment\n$mine\n[tools]\nb = 2\n", removed)
+    }
+
+    @Test
+    fun anEntryOfTheUserBetweenTheMarkersStaysWhenTheDuplicateIsRemoved() {
+        val mine = "[[hooks]]\nevent = \"Notification\"\ncommand = \"say done\"\n\n"
+        val inside = KimiConfigBlock.block(script, "\n").replaceFirst("[[hooks]]\nevent = \"Stop\"", mine + "[[hooks]]\nevent = \"Stop\"")
+        val text = entries(0) + "\n" + inside
+
+        val repaired = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals(inside, repaired)
+    }
+
+    @Test
+    fun whatIsNotSurelyOursStays() {
+        val others =
+            listOf(
+                // Another script with a similar name.
+                "[[hooks]]\nevent = \"Stop\"\ncommand = \"exec /bin/sh '/x/other-state-hook.sh'\"\n",
+                // More than the script runs.
+                "[[hooks]]\nevent = \"Stop\"\ncommand = \"exec /bin/sh '$script' && say done\"\n",
+                "[[hooks]]\nevent = \"Stop\"\ncommand = \"echo exec /bin/sh '$script'\"\n",
+                // The command of ours with a key that the plugin does not write, and for an event that it does not report.
+                "[[hooks]]\nevent = \"Stop\"\ncommand = \"$command\"\nenabled = false\n",
+                "[[hooks]]\nevent = \"Notification\"\ncommand = \"$command\"\n",
+                // The text of an entry inside a string or a comment is not an entry.
+                "notes = \"\"\"\n[[hooks]]\nevent = \"Stop\"\ncommand = \"$command\"\n\"\"\"\n",
+                "# [[hooks]]\n# command = \"$command\"\n",
+            )
+        for (other in others) {
+            val text = "a = 1\n\n$other"
+
+            assertFalse(other, KimiConfigBlock.isPresent(text))
+            assertEquals(other, KimiConfigBlock.Edit.Unchanged, KimiConfigBlock.remove(text))
+            val added = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+            assertTrue(other, added.startsWith(text))
+            assertEquals(other, text, (KimiConfigBlock.remove(added) as KimiConfigBlock.Edit.Changed).text)
+        }
+    }
+
+    @Test
+    fun theInlineFormIsRemovedItemByItemAndTheItemsOfTheUserStay() {
+        val ours = eventNames.take(3).map { """{ event = "$it", command = "$command", timeout = 5 }""" }
+        val mine = """{ event = "Notification", command = "say done" }"""
+        val oneLine = ours.joinToString(", ")
+        val ownLines = ours.joinToString(",\n") { "  $it" }
+
+        for ((text, expected) in listOf(
+            "hooks = [$mine, $oneLine]\nb = 1\n" to "hooks = [$mine]\nb = 1\n",
+            "hooks = [$oneLine, $mine]\n" to "hooks = [$mine]\n",
+            "hooks = [\n  $mine,\n$ownLines,\n]\nb = 1\n" to "hooks = [\n  $mine,\n]\nb = 1\n",
+            "a = 1\nhooks = [$oneLine]\nb = 1\n" to "a = 1\nb = 1\n",
+        )) {
+            assertTrue(text, KimiConfigBlock.isPresent(text))
+            assertEquals(text, expected, (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text)
+        }
+    }
+
+    @Test
+    fun aCompleteInlineCopyIsRightAlreadyAndAnIncompleteOneIsNotAppendedToAStaticArray() {
+        val withoutMatchers = eventNames.joinToString(", ") { """{ event = "$it", command = "$command", timeout = 5 }""" }
+        assertEquals(
+            KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.OTHER_HOOKS),
+            KimiConfigBlock.add("hooks = [$withoutMatchers]\n", script),
+        )
+        val exact =
+            KimiEvent.entries.joinToString(", ") { e ->
+                val m = matcherOf(e)?.let { """, matcher = "$it"""" } ?: ""
+                """{ event = "${e.name}"$m, command = "$command", timeout = 5 }"""
+            }
+        assertEquals(KimiConfigBlock.Edit.Unchanged, KimiConfigBlock.add("hooks = [$exact]\n", script))
+    }
+
+    @Test
+    fun aFileThatCannotBeReadAsTomlIsNotTouched() {
+        for (text in listOf("a = \"open\n", "[[hooks\nx = 1\n", "a = [1, 2\n", "= 3\n", "a = 1 b = 2\n", "t = \"\"\"never closed\n")) {
+            val withBlock = text + "\n" + KimiConfigBlock.block(script, "\n")
+            assertEquals(text, KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.UNREADABLE), KimiConfigBlock.add(withBlock, script))
+            assertEquals(text, KimiConfigBlock.Edit.Refused(KimiConfigBlock.Reason.UNREADABLE), KimiConfigBlock.remove(withBlock))
+            assertFalse(text, KimiConfigBlock.isPresent(withBlock))
+        }
+    }
+
+    @Test
+    fun theTextOfTheUserSurvivesEvenWhenItLooksLikeOurs() {
+        val tricky =
+            "title = \"# BEGIN\"\nnote = \"\"\"\n${KimiConfigBlock.BEGIN}\n[[hooks]]\n\"\"\"\nlit = '''\n${KimiConfigBlock.END}\n'''\n" +
+                "list = [\n  # ${KimiConfigBlock.END}\n  [1, 2],\n]\n[table]\nk = { a = [1, {b = 2}] } # c\n"
+        val added = (KimiConfigBlock.add(tricky, script) as KimiConfigBlock.Edit.Changed).text
+
+        assertTrue(added.startsWith(tricky))
+        assertEquals(tricky, (KimiConfigBlock.remove(added) as KimiConfigBlock.Edit.Changed).text)
+    }
+
+    @Test
+    fun aLoneMarkerCommentIsOursAndLeavesWithTheRemove() {
+        val text = user + "\n" + KimiConfigBlock.BEGIN + "\n"
+
+        assertFalse(KimiConfigBlock.isPresent(text))
+        assertEquals(user, (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text)
+        val repaired = (KimiConfigBlock.add(text, script) as KimiConfigBlock.Edit.Changed).text
+        assertEquals(user + "\n" + KimiConfigBlock.block(script, "\n"), repaired)
+    }
+
+    @Test
+    fun theTextOutsideTheEntriesIsKeptByteForByte() {
+        val text = "\uFEFF# top\r\n\ta = 1   # tab\r\n\r\n" + entries(1, "\r\n") + "\r\n   \r\n[x]\r\n  y = 2\r\n"
+
+        val removed = (KimiConfigBlock.remove(text) as KimiConfigBlock.Edit.Changed).text
+
+        assertEquals("\uFEFF# top\r\n\ta = 1   # tab\r\n\r\n   \r\n[x]\r\n  y = 2\r\n", removed)
     }
 }

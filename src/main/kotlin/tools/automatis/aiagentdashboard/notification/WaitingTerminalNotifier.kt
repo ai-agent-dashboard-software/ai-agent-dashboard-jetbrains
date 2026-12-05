@@ -17,14 +17,16 @@ import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 
-/** Whether an agent in this state waits for the user: it asks, or it has finished and the user has not looked yet. */
-internal fun AgentState.waitsForUser(): Boolean = this == AgentState.YOUR_TURN || this == AgentState.FINISHED
+/** Whether an agent in this state waits for the user: it asks, or it has finished or stopped with an error and the user has not looked yet. */
+internal fun AgentState.waitsForUser(): Boolean = this in WAITING_STATES
+
+private val WAITING_STATES = setOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.FAILED)
 
 /**
  * Tells the user that an agent waits for them: one notification of the IDE for each terminal, a notification of the system for it
  * while the IDE is not the active application, and the number of the waiting terminals as the badge of the Dock icon.
  *
- * **The waiting set** is the one view of the model that gives the events and the count: the terminals in Your Turn or Finished
+ * **The waiting set** is the one view of the model that gives the events and the count: the terminals in Your Turn, Failed or Finished
  * of the projects that are not hidden. It does not depend on the keyboard focus, so the number is what the panel shows.
  *
  * **When a terminal notifies.** A terminal that enters the waiting set notifies once, with its project and its name, unless
@@ -34,7 +36,7 @@ internal fun AgentState.waitsForUser(): Boolean = this == AgentState.YOUR_TURN |
  *   agent in the snapshot before (an agent that is first found is in Your Turn at once, and it may have been waiting for long),
  *   and a terminal that is shown again because its project is not hidden any more. So the terminals that wait when the plugin
  *   starts, when a project opens and when the user shows a project do not notify in a burst.
- * A terminal that changes from Finished to Your Turn, or back, while it waits gets a new notification in place of the old one.
+ * A terminal that changes from one of these states to another while it waits gets a new notification in place of the old one.
  *
  * **When a notification goes.** It is expired when the terminal leaves the waiting set (the agent works or rests again, the
  * terminal or its project closes, the project is hidden), when the terminal gets the keyboard focus, when the user uses its action,
@@ -43,6 +45,14 @@ internal fun AgentState.waitsForUser(): Boolean = this == AgentState.YOUR_TURN |
  * **The click on the system notification** does what the action of the balloon does, see [clicked], also for a terminal that does not
  * wait any more, because the system keeps the notification and the plugin cannot withdraw it. The outputs hold the clicks that the
  * platform may still hold, and the notifier releases them when it is disposed, so that no click reaches a notifier that ended.
+ *
+ * **The flash.** A terminal that notifies also flashes its row in the panels, once, in the colour of its state. It is the same decision, so a
+ * terminal that only counts does not flash, and it does not depend on what the notification does: a user who turned the balloon of the
+ * group off, or whose output failed, still gets it. It ends when the notification goes for a reason of the terminal: it leaves the waiting set
+ * or gets the keyboard focus. A new notification of the terminal starts it again.
+ *
+ * **The flash of the frame.** The click on a notification and its action also ask the blue frame of the terminal to flash, once, when the
+ * frame shows after the switch, see [FrameFlashes]. It is asked in the same task as the switch, so it is dropped with it.
  *
  * **The Dock.** The number is the size of the waiting set, always while a terminal waits, also while the IDE is the active application.
  * The platform clears the badge when the IDE becomes active, so it is set again then. It is cleared when the notifier is disposed.
@@ -63,6 +73,9 @@ internal fun AgentState.waitsForUser(): Boolean = this == AgentState.YOUR_TURN |
  * @param projects the projects of the model
  * @param focused the terminal that has the keyboard focus, of the model
  * @param switchTo brings the window of the terminal to the front and focuses the terminal, the code of the Switch to Terminal action
+ * @param flasher the rows of the panels: they flash for each terminal that notifies, see [RowFlashes]
+ * @param frameFlasher the blue frames of the terminals: the frame of the terminal that the user opens by a click on a notification or on its
+ * action flashes, see [FrameFlashes]
  * @param whenNoModalDialog runs the switch when no modal dialog is open and drops it when [expired] is true by then; the tests run it in place
  */
 internal class WaitingTerminalNotifier(
@@ -72,6 +85,8 @@ internal class WaitingTerminalNotifier(
     private val badge: DockBadge,
     private val activity: IdeActivity,
     private val switchTo: (projectId: String, terminalId: String) -> Unit,
+    private val flasher: RowFlasher = RowFlasher.None,
+    private val frameFlasher: FrameFlasher = FrameFlasher.None,
     private val whenNoModalDialog: (expired: () -> Boolean, task: () -> Unit) -> Unit = { expired, task ->
         ApplicationManager.getApplication().invokeLater(Runnable(task), ModalityState.nonModal()) { expired() }
     },
@@ -128,18 +143,25 @@ internal class WaitingTerminalNotifier(
                     val (target, entry) = iterator.next()
                     if (target in now) continue
                     expire(entry)
+                    guarded { flasher.end(target) }
                     iterator.remove()
                 }
             }
             for ((target, alert) in now) {
                 val known = waiting[target]
                 if (known != null && known.kind == alert.kind) {
-                    if (target == focus) expire(known)
+                    if (target == focus) {
+                        expire(known)
+                        guarded { flasher.end(target) }
+                    }
                     continue
                 }
                 known?.let(::expire)
                 val seenGettingThere = known != null || (previous != null && cameFrom(stateBefore(previous, target), alert.kind))
-                val notification = if (seenGettingThere && target != focus) announce(target, alert) else null
+                val announces = seenGettingThere && target != focus
+                val notification = if (announces) announce(target, alert) else null
+                // A flash of the state that it had before does not go on for a terminal that only counts now.
+                if (!announces) guarded { flasher.end(target) }
                 waiting[target] = Waiting(alert.kind, notification)
             }
             refreshBadge(force = false)
@@ -184,6 +206,8 @@ internal class WaitingTerminalNotifier(
         target: TerminalTarget,
         alert: WaitingAlert,
     ): ShownNotification? {
+        // The row flashes whatever the notification does: the user can have turned the balloon of the group off.
+        guarded { flasher.call(target, alert.kind) }
         guarded { alerts.showSystem(alert) { clicked(target) } }
         return guarded { alerts.showBalloon(alert) { switched(target) } }
     }
@@ -214,7 +238,12 @@ internal class WaitingTerminalNotifier(
     // The switch activates a tool window and moves the keyboard focus, which the platform does not allow in the context of a modal dialog,
     // so it is a task of no modality: it waits until the dialog closes, and is dropped when the notifier has ended in the meantime.
     private fun switchWhenNoModalDialog(target: TerminalTarget) {
-        whenNoModalDialog({ synchronized(this) { disposed } }) { switchTo(target.projectId, target.terminalId) }
+        whenNoModalDialog({ synchronized(this) { disposed } }) {
+            // The frame of the terminal flashes when it shows, which is after this switch: so the request comes first, and only a switch that
+            // the user asked for through a notification makes it. A click on a row of the panel does not come here.
+            guarded { frameFlasher.opened(target) }
+            switchTo(target.projectId, target.terminalId)
+        }
     }
 
     private fun expire(entry: Waiting) {
@@ -228,6 +257,7 @@ internal class WaitingTerminalNotifier(
         synchronized(this) {
             if (disposed) return
             refreshBadge(force = true)
+            guarded { flasher.ideActivated() }
         }
     }
 
@@ -246,6 +276,7 @@ internal class WaitingTerminalNotifier(
             job?.cancel()
             job = null
             waiting.values.forEach(::expire)
+            waiting.keys.forEach { target -> guarded { flasher.end(target) } }
             waiting.clear()
             // After this, a click that the system delivers finds a task that was released, and does nothing.
             guarded { alerts.releaseSystemClicks() }

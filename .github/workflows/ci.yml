@@ -1,10 +1,13 @@
 name: CI
 
+# A change of these files alone changes nothing that the jobs check.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['docs/**', AGENTS.md, CLAUDE.md]
   push:
     branches: [main]
+    paths-ignore: ['docs/**', AGENTS.md, CLAUDE.md]
 
 permissions:
   contents: read
@@ -67,9 +70,11 @@ jobs:
   # Runs the tests in the newest IDE that the plugin supports. The build job above runs them in the lowest one (the plugin
   # is compiled against IDE 2026.1), and the plugin uses a different path there for some members of the platform. This
   # job compiles the same sources against IDE 2026.3 (-PplatformVersion, see build.gradle.kts) and runs the same tests.
+  # It runs only in a public repository, where the minutes are free: in 65 runs it found one failure that the build job
+  # did not. The release workflow runs these tests in any case.
   test-newest:
     name: Tests in the newest IDE
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repository
@@ -108,9 +113,11 @@ jobs:
   # and WebStorm, PyCharm, PhpStorm and GoLand in the lowest and the newest release. A release between them has the
   # platform of the IntelliJ IDEA of that release, which is verified. The checks are named "Verify the plugin (IU:261)",
   # "(IU:262)", "(IU:263)", "(WS:261)" and so on: the product code and the release of -PverifyIdes.
+  # These jobs take most of the minutes of a run, so they run only in a public repository, where the minutes are free. In a
+  # private one run `./gradlew verifyPlugin` before a push. The release workflow verifies every IDE in any case.
   verify:
     name: Verify the plugin (${{ matrix.ide }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     strategy:
       # A product that fails must not hide the result of the others.

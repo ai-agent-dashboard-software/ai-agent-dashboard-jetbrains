@@ -9,6 +9,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import tools.automatis.aiagentdashboard.model.AgentState
 import java.awt.Component
 import java.awt.KeyboardFocusManager
 import java.beans.PropertyChangeEvent
@@ -17,11 +18,14 @@ import javax.swing.JPanel
 
 class TerminalFocusFrameTest {
     private class Surface : FrameSurface {
-        val shown = mutableListOf<Component?>()
-        val current: Component? get() = shown.lastOrNull()
+        val shown = mutableListOf<List<PaneFrame>>()
+        val frames: List<PaneFrame> get() = shown.lastOrNull() ?: emptyList()
 
-        override fun show(pane: Component?) {
-            shown += pane
+        // The pane with the blue frame, which is what the focus asks for.
+        val current: Component? get() = frames.firstOrNull { it.kind == FrameKind.FOCUS }?.pane
+
+        override fun show(frames: List<PaneFrame>) {
+            shown.add(frames)
         }
     }
 
@@ -45,8 +49,21 @@ class TerminalFocusFrameTest {
     private val focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
     private val listenersBefore = mutableListOf<PropertyChangeListener>()
 
+    private val states = mutableMapOf<TerminalHandle, AgentState>()
+    private var toolWindow: Component? = null
+
     private val frame =
-        TerminalFocusFrame(source, surface, parent, { focus }, { it !in notShown }, { tasks += it }, { enabled })
+        TerminalFocusFrame(
+            source,
+            surface,
+            parent,
+            { focus },
+            { it !in notShown },
+            { tasks += it },
+            { enabled },
+            { states[it] ?: AgentState.NONE },
+            { toolWindow },
+        )
 
     @Before
     fun rememberTheListenersOfTheFocusManager() {
@@ -291,5 +308,167 @@ class TerminalFocusFrameTest {
         Disposer.dispose(parent)
 
         assertEquals(0, source.openRegistrations)
+    }
+
+    private fun kinds(): Map<Component, FrameKind> = surface.frames.associate { it.pane to it.kind }
+
+    @Test
+    fun `a pane whose agent asks is yellow and one whose agent failed is red, with no focus in the terminals`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.YOUR_TURN
+        states[right.terminal] = AgentState.FAILED
+        frame.start()
+
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN, right.pane to FrameKind.FAILED), kinds())
+    }
+
+    @Test
+    fun `a finished or working agent has no frame`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.FINISHED
+        states[right.terminal] = AgentState.WORKING
+        frame.start()
+
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+    }
+
+    @Test
+    fun `the focus turns the frame of a state blue, and it returns when the focus leaves`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.YOUR_TURN
+        frame.start()
+
+        focusMoves(left.view)
+        assertEquals(mapOf(left.pane to FrameKind.FOCUS), kinds())
+
+        focusMoves(right.view)
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN, right.pane to FrameKind.FOCUS), kinds())
+    }
+
+    @Test
+    fun `one terminal whose agent asks is framed around the tool window while the user is in the editor`() {
+        val only = split("only")
+        toolWindow = JPanel().also { it.add(window) }
+        source.existing(only.terminal)
+        states[only.terminal] = AgentState.YOUR_TURN
+        frame.start()
+
+        assertEquals(mapOf(toolWindow!! to FrameKind.YOUR_TURN), kinds())
+    }
+
+    @Test
+    fun `one terminal that has the focus has no frame of any kind`() {
+        val only = split("only")
+        source.existing(only.terminal)
+        states[only.terminal] = AgentState.YOUR_TURN
+        frame.start()
+
+        focusMoves(only.view)
+
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+    }
+
+    @Test
+    fun `a frame of a state shows without any focus, as while the IDE is not the active application`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[right.terminal] = AgentState.FAILED
+        frame.start()
+        focusMoves(left.view)
+
+        focusMoves(null)
+
+        assertEquals(mapOf(right.pane to FrameKind.FAILED), kinds())
+    }
+
+    @Test
+    fun `a change of the state is shown at the next turn, and the frame goes when the agent works again`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+
+        states[left.terminal] = AgentState.YOUR_TURN
+        frame.refreshLater()
+        runTasks()
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN), kinds())
+
+        states[left.terminal] = AgentState.WORKING
+        frame.refreshLater()
+        runTasks()
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+    }
+
+    @Test
+    fun `turning the frames off removes the frames of the states as well`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.YOUR_TURN
+        frame.start()
+        assertEquals(1, surface.frames.size)
+
+        enabled = false
+        frame.refresh()
+        assertEquals(emptyList<PaneFrame>(), surface.frames)
+
+        enabled = true
+        frame.refresh()
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN), kinds())
+    }
+
+    @Test
+    fun `turning the frames off removes the yellow frame of a terminal that asks and the red frame of one that failed`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.YOUR_TURN
+        states[right.terminal] = AgentState.FAILED
+        frame.start()
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN, right.pane to FrameKind.FAILED), kinds())
+
+        enabled = false
+        frame.refresh()
+        assertEquals(emptyList<PaneFrame>(), surface.frames)
+
+        enabled = true
+        frame.refresh()
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN, right.pane to FrameKind.FAILED), kinds())
+    }
+
+    @Test
+    fun `a hidden tool window removes the frames of the states`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.YOUR_TURN
+        frame.start()
+
+        notShown += left.view
+        notShown += right.view
+        frame.refresh()
+
+        assertEquals(emptyList<PaneFrame>(), surface.frames)
+    }
+
+    @Test
+    fun `the disposal removes the frames of the states`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.YOUR_TURN
+        frame.start()
+
+        Disposer.dispose(parent)
+
+        assertEquals(emptyList<PaneFrame>(), surface.frames)
     }
 }

@@ -75,13 +75,16 @@ class AiAgentDashboardToolWindowFactoryTest : BasePlatformTestCase() {
     }
 
     // The switch sits in the title of the tool window, next to the gear, so that the panel keeps all its height.
-    fun testFactoryPutsFocusModeIntoTheTitleOfTheToolWindowAndNothingElse() {
+    fun testFactoryPutsFocusModeAndThenTheQuickSettingsIntoTheTitleOfTheToolWindowAndNothingElse() {
         val toolWindow = RecordingToolWindow(registerToolWindow("AI Agent Dashboard title test"))
 
         AiAgentDashboardToolWindowFactory().createToolWindowContent(project, toolWindow)
 
         assertEquals(
-            listOf(ActionManager.getInstance().getAction("AiAgentDashboard.FocusMode")),
+            listOf(
+                ActionManager.getInstance().getAction("AiAgentDashboard.FocusMode"),
+                ActionManager.getInstance().getAction("AiAgentDashboard.QuickSettings"),
+            ),
             toolWindow.recordedTitleActions,
         )
     }
@@ -94,7 +97,7 @@ class AiAgentDashboardToolWindowFactoryTest : BasePlatformTestCase() {
         AiAgentDashboardToolWindowFactory().createToolWindowContent(project, toolWindow)
 
         val content = toolWindow.contentManager.getContent(0)!!
-        assertEquals("AI Agent Dashboard", content.displayName)
+        assertEquals(AiAgentDashboardBuildLabelTest.expectedHeader("AI Agent Dashboard"), content.displayName)
         assertSame(AiAgentDashboardIcons.ToolWindow, content.icon)
         assertEquals(true, content.getUserData(ToolWindow.SHOW_CONTENT_ICON))
         // Without it the platform paints the label of the single content as a selected tab.
@@ -172,6 +175,8 @@ class AiAgentDashboardToolWindowFactoryTest : BasePlatformTestCase() {
             MouseEvent(columns, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, point.x, point.y, 1, false, MouseEvent.BUTTON1),
             1,
         )
+        // The selection is made by the event queue, in a later turn, see PlatformCall.
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
         assertEquals(
             "Second",

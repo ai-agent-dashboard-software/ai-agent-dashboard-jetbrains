@@ -6,6 +6,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.util.Disposer
 import com.intellij.platform.util.coroutines.childScope
+import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBPanelWithEmptyText
@@ -15,14 +16,19 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
+import tools.automatis.aiagentdashboard.notification.RowFlashStyle
+import tools.automatis.aiagentdashboard.notification.RowFlashes
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
@@ -114,7 +120,14 @@ import kotlin.math.min
  * view keeps the component of every block and row that stays, so an update that changes nothing repaints nothing, a block
  * that moves to another column keeps its rows, and the highlight of the pointer stays.
  *
- * The view collects the flows on the EDT in coroutines that are cancelled when [parentDisposable] is disposed.
+ * A terminal row whose agent waits for the user shows the grey time of the wait at its right, before the mark, once the wait is a second
+ * old, see [ColumnRow.waitText]. The text comes from [clock] when the row is painted, and one job of the view looks at the rows every
+ * [WAIT_LOOK_MILLIS] milliseconds while the view is shown and repaints only a row whose text changed, see [refreshWaits]. The period is
+ * shorter than a second, so no second of the first minute is skipped on the screen, whatever the phase of the job and the start of the
+ * wait; a wait that begins while the job sleeps counts from its own start, which the text takes from the entry and not from the job.
+ *
+ * The view collects the flows on the EDT in coroutines that are cancelled when [parentDisposable] is disposed; the job of the times is one
+ * of them.
  *
  * @param currentProjectId the id of the project of the window that shows the view; its name is bold
  * @param dashboardModel the model that keeps what is collapsed and whether Focus Mode is on
@@ -126,6 +139,8 @@ import kotlin.math.min
  *   id, or last when that is null
  * @param renaming the terminal that the user renames in this window, which Focus Mode lists too, see [RowPresentation.isListed]; the
  *   view is the [RenameSite] of that rename and holds its field in the row, see [ColumnRow.attachEditor]
+ * @param clock the wall time in milliseconds, which the times of the waits are counted against
+ * @param flashes the flashes of the rows, which the notifier starts, see [showFlashes]
  */
 internal class AiAgentDashboardColumns(
     private val currentProjectId: String,
@@ -137,6 +152,8 @@ internal class AiAgentDashboardColumns(
     moveTerminal: (projectId: String, terminalId: String, beforeId: String?) -> Unit,
     parentDisposable: Disposable,
     private val renaming: StateFlow<TerminalTarget?> = MutableStateFlow(null),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val flashes: RowFlashes = dashboardModel.flashes,
 ) : JBPanelWithEmptyText(ColumnsLayout()),
     Scrollable,
     RenameSite {
@@ -152,6 +169,12 @@ internal class AiAgentDashboardColumns(
         // The terminal that is renamed while Focus Mode is on, which lists it, and null otherwise, for the same reason.
         val renaming: TerminalTarget?,
     )
+
+    // The scope of the view: it ends with the lifetime of the view and holds the collections of the flows, the job of the times of the waits and
+    // the job of a flash.
+    private val scope = service<AiAgentDashboardCoroutineScope>().scope.childScope("AiAgentDashboardColumns", Dispatchers.EDT)
+    private var flashJob: Job? = null
+    private var flashedRows: List<ColumnRow> = emptyList()
 
     private var shown: Inputs? = null
     private var visibleEntries: List<ProjectEntry> = emptyList()
@@ -186,8 +209,9 @@ internal class AiAgentDashboardColumns(
             onArrowClick = ::toggleArrow,
             moreAnchorAt = ::moreAnchorAt,
             projectMenuOpened = { project -> dashboardModel.refreshSessionHistory(project.id) },
+            terminalMenuOpened = { terminal -> dashboardModel.refreshSessionHistory(terminal.projectId) },
         ).apply {
-            afterSessionsLooked = { project, then -> dashboardModel.afterSessionsLooked(project.id, then) }
+            afterSessionsLooked = { projectId, then -> dashboardModel.afterSessionsLooked(projectId, then) }
         }
 
     /** Drag and drop of the project rows and the terminal rows of the blocks. */
@@ -275,8 +299,11 @@ internal class AiAgentDashboardColumns(
         // input after a temporary loss of the focus, which would keep the view, and the plugin with it, in memory after an unload.
         enableInputMethods(false)
         emptyText.text = AiAgentDashboardBundle.message("aiAgentDashboard.empty")
-        val scope = service<AiAgentDashboardCoroutineScope>().scope.childScope("AiAgentDashboardColumns", Dispatchers.EDT)
         Disposer.register(parentDisposable) { scope.cancel() }
+        // The notifier ends its flashes when it is disposed, which can be on another thread at the end of the IDE: the view is touched on the EDT only.
+        flashes.onChanged(parentDisposable) {
+            if (SwingUtilities.isEventDispatchThread()) syncFlashes() else SwingUtilities.invokeLater(::syncFlashes)
+        }
         // Started undispatched, so a view created on the EDT shows the current list at once.
         val flows: List<StateFlow<Any?>> =
             listOf(
@@ -289,6 +316,62 @@ internal class AiAgentDashboardColumns(
             )
         for (flow in flows) scope.launch(start = CoroutineStart.UNDISPATCHED) { flow.collect { refresh() } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { dashboardModel.focusedTerminal.collect { markFocusedRow() } }
+        // The times of the waits grow with the clock, and nothing else tells the rows. The job ends with the view.
+        scope.launch {
+            while (isActive) {
+                delay(WAIT_LOOK_MILLIS)
+                if (isShowing) refreshWaits()
+            }
+        }
+    }
+
+    /** Whether the job of the flashes runs: it exists only while some flash plays. */
+    internal val flashTicking: Boolean get() = flashJob?.isActive == true
+
+    // Shows the flashes now, and starts the job that shows them until none plays. Nothing runs while no flash plays.
+    private fun syncFlashes() {
+        val playing = showFlashes()
+        if (!playing || flashTicking) return
+        flashJob =
+            scope.launch {
+                while (isActive) {
+                    delay(RowFlashStyle.FRAME_MILLIS)
+                    if (!showFlashes()) break
+                }
+            }
+    }
+
+    /**
+     * Gives every row the flash that it has now and repaints the rows whose flash changed, and only those: a flash paints and lays
+     * nothing out. The row of a terminal that is listed flashes; the row of a terminal that is not listed (a collapsed project, or Focus
+     * Mode that does not list it) is not there, and the row of its project flashes in its place. Two flashes of one row show the stronger one.
+     * Returns whether some flash plays, which is when it has to be called again.
+     */
+    internal fun showFlashes(): Boolean {
+        val levels = flashes.levels()
+        val bright = JBColor.isBright()
+        val now = HashMap<ColumnRow, Color>(levels.size * 2)
+        for (level in levels) {
+            val row = rowToFlash(level.target) ?: continue
+            val colour = StateColours.of(level.state) ?: continue
+            val alpha = RowFlashStyle.alpha(level.strength, bright)
+            if (alpha <= (now[row]?.alpha ?: 0)) continue
+            now[row] = Color(colour.red, colour.green, colour.blue, alpha)
+        }
+        for (row in flashedRows) if (row !in now) row.flash = null
+        for ((row, colour) in now) row.flash = colour
+        flashedRows = now.keys.toList()
+        return levels.isNotEmpty()
+    }
+
+    private fun rowToFlash(target: TerminalTarget): ColumnRow? {
+        val block = components.firstOrNull { it is ProjectBlock && it.key == target.projectId } as ProjectBlock? ?: return null
+        return block.rows.firstOrNull { it.key == target.terminalId } ?: block.header
+    }
+
+    /** Looks at the time of the wait of every terminal row and repaints the rows whose text changed. The job of the view calls it. */
+    internal fun refreshWaits() {
+        for (block in components) for (row in (block as ProjectBlock).components) (row as ColumnRow).refreshWait()
     }
 
     /** The row at the point ([x], [y]) of the view, or null when no row is there. */
@@ -538,7 +621,7 @@ internal class AiAgentDashboardColumns(
         return line?.let { DropPosition(beforeId, it) }
     }
 
-    override fun getToolTipText(event: MouseEvent): String? = rowAt(event.x, event.y)?.toolTip
+    override fun getToolTipText(event: MouseEvent): String? = rowAt(event.x, event.y)?.currentToolTip()
 
     /**
      * Moves the highlight to the row under the pointer, or removes it when the pointer is not over the visible part of the
@@ -578,8 +661,14 @@ internal class AiAgentDashboardColumns(
         hoveredRow?.hovered = false
         row?.hovered = true
         hoveredRow = row
-        // The menu of a project lists its sessions: they are read in the background while the pointer comes to the row.
+        // The menu of a project lists its sessions: they are read in the background while the pointer comes to the row. So does the menu of a
+        // terminal that runs no agent, which can wait at its prompt.
         (row?.item as? ProjectEntry)?.let { dashboardModel.refreshSessionHistory(it.id) }
+        row
+            ?.takeIf { (it.item as? TerminalEntry)?.harness == null }
+            ?.let(
+                ::terminalOf,
+            )?.let { dashboardModel.refreshSessionHistory(it.projectId) }
     }
 
     // A click on the arrow of a header row toggles it, and so does every click of a quick
@@ -664,7 +753,14 @@ internal class AiAgentDashboardColumns(
                         RowSpec::key,
                         ColumnRow::key,
                         {
-                            ColumnRow(it.key, it.item, indented = it.key !== HEADER, count = it.count, arrow = it.arrow).also {
+                            ColumnRow(
+                                it.key,
+                                it.item,
+                                indented = it.key !== HEADER,
+                                count = it.count,
+                                arrow = it.arrow,
+                                clock = clock,
+                            ).also {
                                 it.markScale = screenScale
                                 fill(it)
                             }
@@ -682,6 +778,8 @@ internal class AiAgentDashboardColumns(
                         } else {
                             // A change of the state alone is not a change of the content: it paints the icon, and it lays nothing out.
                             (rowSpec.item as? TerminalEntry)?.let { row.agentIcon.state = it.agentState }
+                            // The start of a wait is no content either: the row is painted with it and not laid out.
+                            row.refreshWait()
                         }
                         row.summary = rowSpec.summary
                     }
@@ -692,6 +790,8 @@ internal class AiAgentDashboardColumns(
         // A removed row, or a row of a removed block, does not keep the highlight.
         if (hoveredRow?.parent?.parent !== this) hoveredRow = null
         markFocusedRow()
+        // The row of a flash can be another one now: the terminal was hidden by a collapsed project, or came back.
+        if (flashedRows.isNotEmpty() || flashes.isPlaying()) syncFlashes()
         // Adding, removing and moving components only invalidates the view: it is laid out and painted again only when it
         // is asked to. An update that changes no structure leaves the view as it is.
         if (structureChanged) {
@@ -923,7 +1023,8 @@ internal class ProjectBlock(
  * the header
  * @property count the grey number after the name of a project, or null
  * @property arrow what the arrow of a header row shows
- * @property toolTip the tooltip of the row, or null
+ * @property toolTip the tooltip of the row that does not change with the clock, or null; [currentToolTip] adds the wait
+ * @param clock the wall time in milliseconds, which the time of a wait is counted against
  */
 internal class ColumnRow(
     val key: Any,
@@ -931,6 +1032,7 @@ internal class ColumnRow(
     private val indented: Boolean,
     var count: String?,
     arrow: Arrow,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : SimpleColoredComponent() {
     var arrow: Arrow = arrow
         set(value) {
@@ -942,12 +1044,53 @@ internal class ColumnRow(
 
     var toolTip: String? = null
 
+    /**
+     * The tooltip as the pointer asks for it now: [toolTip], and for a terminal whose agent has waited for a second or more also the
+     * wait, as in `Claude Code · Waiting 5s` or `Claude Code · Waiting 12m`. It is computed from the clock when asked, so it is current also when the row
+     * is not filled again, and it is the same when the row has no room for the time.
+     */
+    internal fun currentToolTip(now: Long = clock()): String? =
+        (item as? TerminalEntry)?.let { RowPresentation.terminalToolTip(it, now) } ?: toolTip
+
+    // The text of the time of the wait that the row painted or looked at last, so that [refreshWait] repaints a row only when it changed.
+    private var waitShown: String? = null
+
+    /**
+     * The time that the agent of the row has waited for the user at [now], as `12m` (see [RowPresentation.waitingTime]), or null for a row
+     * that has none to show: a header row, an agent that does not wait, an unknown start and a wait of less than a second.
+     */
+    internal fun waitText(now: Long = clock()): String? = (item as? TerminalEntry)?.let { RowPresentation.waitingTime(it, now) }
+
+    /**
+     * Repaints the row when its [waitText] is not the one that was painted or looked at last, and returns whether it did. It lays nothing
+     * out: the time is painted in the room that the text of the row gives up, see [shown].
+     */
+    internal fun refreshWait(now: Long = clock()): Boolean {
+        val text = waitText(now)
+        if (text == waitShown) return false
+        waitShown = text
+        repaint()
+        return true
+    }
+
     /** Where the icon of an indented row starts: the place of the text of the header row, see [textStart]. */
     var indent = 0
         set(value) {
             if (field == value) return
             field = value
             applyIndent()
+        }
+
+    /**
+     * The colour that the flash of the row paints over its background, with its opacity, or null while the row does not flash. The view
+     * sets it for every picture of the flash. A change repaints this row only and lays nothing out: the colour is painted under the text,
+     * in the area of the highlight of the row.
+     */
+    var flash: Color? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            repaint()
         }
 
     var hovered = false
@@ -1106,8 +1249,36 @@ internal class ColumnRow(
         parts: List<TextPart> = parts(),
         left: Int = textLeft(),
         metricsOf: (Font) -> FontMetrics = ::getFontMetrics,
+        now: Long = clock(),
+    ): List<String> = shown(parts, left, metricsOf, now).first
+
+    /**
+     * The texts that [shownText] gives and the time of the wait that the row paints at its right, or null when it paints none. The time
+     * ends where the right padding starts, which is before the mark, so the times of a column stand in one line, and the text ends a gap
+     * before it. The time is painted only when the name stays readable in the room that it leaves, see [nameStaysReadable], and not while
+     * the name is renamed in a field.
+     */
+    internal fun shown(
+        parts: List<TextPart> = parts(),
+        left: Int = textLeft(),
+        metricsOf: (Font) -> FontMetrics = ::getFontMetrics,
+        now: Long = clock(),
+    ): Pair<List<String>, String?> {
+        val wait = if (editor == null) waitText(now) else null
+        if (wait != null) {
+            val room = textRight() - left - metricsOf(fontOf(WAIT_ATTRIBUTES)).stringWidth(wait) - iconTextGap
+            val texts = fitWidth(parts, room, metricsOf)
+            if (room >= 0 && nameStaysReadable(texts.first(), parts.first().text)) return texts to wait
+        }
+        return fitWidth(parts, textRight() - left, metricsOf) to null
+    }
+
+    private fun fitWidth(
+        parts: List<TextPart>,
+        room: Int,
+        metricsOf: (Font) -> FontMetrics,
     ): List<String> =
-        fitText(parts, textRight() - left) { text, attributes ->
+        fitText(parts, room) { text, attributes ->
             metricsOf(fontOf(attributes)).stringWidth(text)
         }
 
@@ -1147,7 +1318,9 @@ internal class ColumnRow(
         val baseline = getTextBaseLine(g.getFontMetrics(getBaseFont()), height)
         val parts = parts()
         val left = textLeftFor(textStart)
-        val texts = shownText(parts, left, g::getFontMetrics)
+        val now = clock()
+        waitShown = waitText(now)
+        val (texts, wait) = shown(parts, left, g::getFontMetrics, now)
         val clip = g.clip
         g.clipRect(0, 0, width - ipad.right, height)
         try {
@@ -1157,6 +1330,11 @@ internal class ColumnRow(
                 g.color = getActiveTextColor(parts[index].attributes.fgColor)
                 g.drawString(text, x, baseline)
                 x += g.fontMetrics.stringWidth(text)
+            }
+            if (wait != null) {
+                g.font = fontOf(WAIT_ATTRIBUTES)
+                g.color = getActiveTextColor(WAIT_ATTRIBUTES.fgColor)
+                g.drawString(wait, width - ipad.right - g.fontMetrics.stringWidth(wait), baseline)
             }
             return x
         } finally {
@@ -1248,20 +1426,11 @@ internal class ColumnRow(
                     null
                 }
             }
-        if (highlight != null) {
-            g.color = highlight
-            RectanglePainter.FILL.paint(
-                g as Graphics2D,
-                0,
-                0,
-                width,
-                height,
-                JBUI.CurrentTheme.Tree.ARC
-                    .get(),
-            )
-        }
+        paintBackground(g as Graphics2D, highlight)
+        // The flash is painted over the highlight and under the text, so the highlight shows through and the letters stay as they are.
+        flash?.let { paintBackground(g, it) }
         super.paintComponent(g)
-        paintMark(g as Graphics2D, highlight)
+        paintMark(g, highlight)
         if (summary != AgentState.NONE) {
             val icon = AiAgentDashboardIcons.terminal(summary)
             icon.paintIcon(this, g, summaryLeft(), (height - icon.iconHeight) / 2)
@@ -1278,6 +1447,24 @@ internal class ColumnRow(
         val area = arrowArea()
         val x = area.first + (arrowPlaceWidth() - arrowIcon.iconWidth) / 2
         arrowIcon.paintIcon(this, g, x, (height - arrowIcon.iconHeight) / 2)
+    }
+
+    // The rounded area of the row in [colour], the shape of the highlight of a tree row. Nothing is painted for a row that has no colour.
+    private fun paintBackground(
+        g: Graphics2D,
+        colour: Color?,
+    ) {
+        if (colour == null) return
+        g.color = colour
+        RectanglePainter.FILL.paint(
+            g,
+            0,
+            0,
+            width,
+            height,
+            JBUI.CurrentTheme.Tree.ARC
+                .get(),
+        )
     }
 
     // The button has the background that a toolbar button has under the pointer, and the icon of the platform for "more".
@@ -1301,6 +1488,17 @@ internal class ColumnRow(
         icon.paintIcon(this, g, area.first + (moreWidth() - icon.iconWidth) / 2, (height - icon.iconHeight) / 2)
     }
 
+    // The highlight of the row as it is on the screen with the flash over it, in one opaque colour, which the choice of the ink reads; the
+    // highlight itself when the row does not flash.
+    private fun highlightWithFlash(
+        highlight: Color?,
+        base: Int,
+    ): Color? {
+        val flash = flash ?: return highlight
+        val under = if (highlight == null) base else HarnessMarks.composite(highlight.rgb, base)
+        return Color(HarnessMarks.composite(flash.rgb, under))
+    }
+
     // The mark is painted only where it stands wholly to the right of the icon at the left and the gap after it, which a row that is
     // narrower than the minimum column does not leave it: it is not painted over the icon, and the tooltip and the accessible
     // description still give the name of the harness. Its colour is read on the background that the row is painted on.
@@ -1311,11 +1509,12 @@ internal class ColumnRow(
         val mark = markIcon() ?: return
         val left = markLeft()
         if (left < textStart()) return
+        val base = HarnessMarks.paintedBackground(this)
         val ink =
             HarnessMarks.inkOn(
                 { getActiveTextColor(RowPresentation.nameAttributes(this)?.fgColor) },
-                highlight,
-                HarnessMarks.paintedBackground(this),
+                highlightWithFlash(highlight, base),
+                base,
             )
         mark.paintWith(g, left, (height - HarnessMarks.height(markScale)) / 2, markScale, ink)
     }
@@ -1350,10 +1549,19 @@ internal class ColumnRow(
         // Unscaled pixels: the room between the icon of the "more" button and the edge of its box.
         const val MORE_PADDING = 3
 
+        // The time of a wait is grey, as the other secondary texts of a row.
+        val WAIT_ATTRIBUTES: SimpleTextAttributes = SimpleTextAttributes.GRAYED_ATTRIBUTES
+
         // Unscaled pixels: the rounding of the hover background of the "more" button.
         const val MORE_ARC = 6
     }
 }
+
+/**
+ * How often the job of the view looks at the times of the waits while the view is shown. It is shorter than the second that the time of a
+ * young wait counts in. A look only compares texts and repaints the rows whose text changed.
+ */
+internal const val WAIT_LOOK_MILLIS = 500L
 
 // Unscaled pixels.
 private const val COLUMN_PADDING = 12

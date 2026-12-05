@@ -6,6 +6,7 @@ import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import tools.automatis.aiagentdashboard.AiAgentDashboardPanel
@@ -69,6 +70,8 @@ class SwitchToTerminalActionTest : BasePlatformTestCase() {
         val target = TerminalTarget(AiAgentDashboardModel.idOf(project), tabs.second.id)
 
         ActionUtil.performAction(action, TestActionEvent.createTestEvent(action, contextOf(target)))
+        // The selection is made by the event queue, in a later turn, see PlatformCall.
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
         assertEquals(
             "Second",

@@ -1,0 +1,5 @@
+{
+  "name": "ai-agent-dashboard",
+  "version": "1.0.0",
+  "description": "Reports to the AI Agent Dashboard plugin of the IDE that a turn of Claude Code ended with an error. It is loaded in the terminals of the IDE only."
+}

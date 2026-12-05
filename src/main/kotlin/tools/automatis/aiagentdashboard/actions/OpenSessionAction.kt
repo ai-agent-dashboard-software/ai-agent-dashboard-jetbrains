@@ -14,6 +14,7 @@ import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
 import tools.automatis.aiagentdashboard.AiAgentDashboardCoroutineScope
 import tools.automatis.aiagentdashboard.HarnessMarkIcon
 import tools.automatis.aiagentdashboard.HarnessMarks
+import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.harness.Harness
 import tools.automatis.aiagentdashboard.history.AgentSession
 import tools.automatis.aiagentdashboard.history.Running
@@ -33,6 +34,10 @@ import java.time.Instant
  * is not opened and the user is told with the text of the hint, and only a session that does not run is opened. A session that is being opened
  * already (its tab waits for the prompt) is not opened a second time.
  *
+ * In the menu of a terminal ([terminal] is not null) a session that does not run is resumed in that terminal, which takes the focus, when the
+ * terminal is at an empty prompt and its shell is in the folder of the session, see [AiAgentDashboardModel.openSessionIn]; in any other case
+ * at the moment of the click it is opened in a new tab as in the menu of the project, and nothing is typed into a running program.
+ *
  * The text is the title, the agent when [withAgent] says so, and how long ago it was: in Recently Closed ([withAgent] is true) a session that
  * was closed in this run of the IDE counts from its closing, see [AgentSession.closedAt], so that the first item is the newest one; in the
  * submenu of an agent, and for any other session, from its last activity, see [SessionAge]. The icon is the mark of the harness. The title comes
@@ -41,6 +46,7 @@ import java.time.Instant
  * The instances are made by the menu for each time it opens, and are not registered.
  *
  * @param projectId the id of the project whose menu lists the session
+ * @param terminal the terminal whose menu lists the session, or null for the menu of the project
  * @param focus goes to the terminal of the project, the model's by default
  * @param recheck the state of the session at the moment of the click, the model's by default
  * @param tell tells the user that the session runs outside this IDE, with the title of the session
@@ -52,6 +58,7 @@ internal class OpenSessionAction(
     private val projectId: String,
     private val session: AgentSession,
     private val withAgent: Boolean,
+    private val terminal: TerminalTarget? = null,
     private val focus: (projectId: String, terminalId: String) -> Unit = { project, terminal ->
         service<AiAgentDashboardModel>().focusTerminal(project, terminal)
     },
@@ -60,7 +67,11 @@ internal class OpenSessionAction(
     },
     private val tell: (projectId: String, title: String) -> Unit = SessionNotes::runsOutside,
     private val open: suspend (projectId: String, session: AgentSession) -> Boolean = { project, session ->
-        service<AiAgentDashboardModel>().openSession(project, session)
+        if (terminal != null) {
+            service<AiAgentDashboardModel>().openSessionIn(terminal, session)
+        } else {
+            service<AiAgentDashboardModel>().openSession(project, session)
+        }
     },
     private val launch: (block: suspend () -> Unit) -> Unit = { block ->
         service<AiAgentDashboardCoroutineScope>().scope.launch(Dispatchers.EDT + ModalityState.nonModal().asContextElement()) { block() }
@@ -88,9 +99,19 @@ internal class OpenSessionAction(
         presentation.isEnabled = session.running != Running.OUTSIDE
         presentation.description =
             when (session.running) {
-                Running.OUTSIDE -> AiAgentDashboardBundle.message("aiAgentDashboard.session.runningOutside")
-                Running.HERE -> AiAgentDashboardBundle.message("aiAgentDashboard.session.runningHere")
-                else -> AiAgentDashboardBundle.message("aiAgentDashboard.session.open")
+                Running.OUTSIDE -> {
+                    AiAgentDashboardBundle.message("aiAgentDashboard.session.runningOutside")
+                }
+
+                Running.HERE -> {
+                    AiAgentDashboardBundle.message("aiAgentDashboard.session.runningHere")
+                }
+
+                else -> {
+                    AiAgentDashboardBundle.message(
+                        if (terminal != null) "aiAgentDashboard.session.open.inTerminal" else "aiAgentDashboard.session.open",
+                    )
+                }
             }
     }
 

@@ -22,6 +22,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.plugins.terminal.session.TerminalStartupOptions
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalShellIntegration
+import tools.automatis.aiagentdashboard.runPumped
+import tools.automatis.aiagentdashboard.unload.StackRecorder
 import java.lang.reflect.Proxy
 import java.nio.file.Path
 import javax.swing.JLabel
@@ -33,6 +35,7 @@ import javax.swing.JLabel
 class IdeTerminalSourceOpenTabTest : BasePlatformTestCase() {
     private val viewScope = CoroutineScope(Job())
     private val calls = mutableListOf<String>()
+    private val stacks = StackRecorder()
     private val tabs = mutableListOf<TerminalToolWindowTab>()
 
     private fun view(): TerminalView {
@@ -86,6 +89,7 @@ class IdeTerminalSourceOpenTabTest : BasePlatformTestCase() {
             ) { proxy, method, args ->
                 when (method.name) {
                     "createTab" -> {
+                        stacks.record()
                         calls += "createTab"
                         newTab(toolWindow)
                     }
@@ -141,7 +145,7 @@ class IdeTerminalSourceOpenTabTest : BasePlatformTestCase() {
     fun testTheTabIsOpenedInTheDirectoryWithTheNameAndItsShellStartsAtOnce() {
         val source = source()
 
-        source.openTab(Path.of("/work/project"), "Fix the build")
+        runPumped { source.openTab(Path.of("/work/project"), "Fix the build") }
 
         assertEquals(
             listOf(
@@ -160,7 +164,7 @@ class IdeTerminalSourceOpenTabTest : BasePlatformTestCase() {
         val appeared = mutableListOf<TerminalHandle>()
         source.onTerminalAppeared { appeared += it }
 
-        val terminal = source.openTab(Path.of("/work/project"), "Fix the build")
+        val terminal = runPumped { source.openTab(Path.of("/work/project"), "Fix the build") }
 
         assertNotNull(terminal)
         assertTrue(terminal!!.inToolWindow)
@@ -168,12 +172,22 @@ class IdeTerminalSourceOpenTabTest : BasePlatformTestCase() {
         assertEquals("the tracker is told once", listOf(terminal), appeared)
     }
 
+    // The platform builds the terminal in the call that creates the tab, see PlatformCall.
+    fun testTheTabIsCreatedByTheEventQueueWithNoFrameOfThePlugin() {
+        val source = source()
+
+        runPumped { source.openTab(Path.of("/work/project"), "Fix the build") }
+
+        assertEquals(1, stacks.stacks.size)
+        assertEquals(emptyList<String>(), stacks.pluginFrames().single())
+    }
+
     fun testNothingIsOpenedAfterTheSourceEnded() {
         val parent = Disposer.newDisposable(testRootDisposable, "source")
         val source = source(parent)
         Disposer.dispose(parent)
 
-        assertNull(source.openTab(Path.of("/work/project"), "x"))
+        assertNull(runPumped { source.openTab(Path.of("/work/project"), "x") })
         assertEquals(emptyList<String>(), calls)
     }
 }

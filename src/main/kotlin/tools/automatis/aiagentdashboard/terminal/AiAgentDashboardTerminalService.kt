@@ -17,14 +17,23 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.plugins.terminal.TerminalToolWindowFactory
+import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.agent.BoundedSessionReader
+import tools.automatis.aiagentdashboard.agent.BoundedTurnReader
 import tools.automatis.aiagentdashboard.agent.ClaudeSessionFile
+import tools.automatis.aiagentdashboard.agent.SystemTurnFailures
+import tools.automatis.aiagentdashboard.agent.TurnFailures
 import tools.automatis.aiagentdashboard.agy.AgyHookState
 import tools.automatis.aiagentdashboard.agy.AgyQuestionSignals
+import tools.automatis.aiagentdashboard.claude.ClaudeFailureSignals
+import tools.automatis.aiagentdashboard.claude.ClaudeHookState
 import tools.automatis.aiagentdashboard.harness.HarnessDetector
 import tools.automatis.aiagentdashboard.harness.HarnessReading
 import tools.automatis.aiagentdashboard.harness.ProcessTreeReader
@@ -37,9 +46,13 @@ import tools.automatis.aiagentdashboard.kimi.KimiSignals
 import tools.automatis.aiagentdashboard.model.AgentCommand
 import tools.automatis.aiagentdashboard.model.AgentLaunch
 import tools.automatis.aiagentdashboard.model.AgentPrograms
+import tools.automatis.aiagentdashboard.model.AgentState
+import tools.automatis.aiagentdashboard.model.AiAgentDashboardExpansionState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.RestoreResult
 import tools.automatis.aiagentdashboard.model.RestoreStep
+import tools.automatis.aiagentdashboard.model.guessedContinues
+import tools.automatis.aiagentdashboard.notification.FrameFlashStyle
 import tools.automatis.aiagentdashboard.notification.SessionNotes
 import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import java.awt.Component
@@ -81,11 +94,26 @@ internal object TerminalServiceParts {
     /** The time between two readings of the state files of Kimi Code, while a terminal runs it. */
     var kimiPeriod: Duration = 400.milliseconds
 
+    /** What the hook of Claude Code says about the turns that failed: the state files of the IDE. */
+    var claudeSignals: () -> ClaudeFailureSignals = { service<ClaudeHookState>().files }
+
+    /** How the last turn of Grok and of Codex ended: their files in the home of the user. */
+    var turnFailures: () -> TurnFailures = { SystemTurnFailures.create() }
+
     /** What the hook of Antigravity says: the state files of the IDE. */
     var agySignals: () -> AgyQuestionSignals = { service<AgyHookState>().files }
 
     /** The time between two readings of the state files of Antigravity, while a terminal runs it. */
     var agyPeriod: Duration = 400.milliseconds
+
+    /** The mark of a project that tells that this run of the IDE decided the layout of its Terminal tool window, see [ProjectLayoutRun]. */
+    var layoutRun: (Project) -> LayoutRun = ::ProjectLayoutRun
+
+    /** The timer that delays the storing of a layout. */
+    var layoutTimer: (CoroutineScope) -> LayoutTimer = ::ScopeLayoutTimer
+
+    /** The keyboard focus that the layout gives back. */
+    var layoutFocus: (Project) -> LayoutFocus = ::IdeLayoutFocus
 }
 
 /**
@@ -105,7 +133,9 @@ internal object TerminalServiceParts {
  * The state of Kimi Code comes from its hooks, which the plugin adds to its settings on the user's request, see [KimiHookState]: while some terminal
  * of the project runs Kimi Code, a job reads the state files of the IDE every [TerminalServiceParts.kimiPeriod]. The hook of Antigravity tells
  * that it asks a question, which its title does not say, see [AgyHookState]: a job reads its state files every [TerminalServiceParts.agyPeriod]
- * while some terminal runs Antigravity.
+ * while some terminal runs Antigravity. The hook of Claude Code tells that a turn failed, see [ClaudeHookState]: the tracker reads its state files
+ * in the flush that decides the end of a turn. The files of Grok and of Codex tell how a turn ended, see [tools.automatis.aiagentdashboard.grok.GrokTurns] and [tools.automatis.aiagentdashboard.codex.CodexTurns]: the tracker reads
+ * the end of them in that flush too, through the [BoundedTurnReader] of the project.
  *
  * The service opens a session of the history in a new tab, see [openSession], and remembers which session it resumed in which terminal, see
  * [sessionOfTerminal]. It also runs the restore of the agents of the project after an IDE restart, see [restore], and tells the model when the tabs of
@@ -121,8 +151,10 @@ class AiAgentDashboardTerminalService(
     private var focusFollowing: Job? = null
     private var tabsListening: AutoCloseable? = null
     private var focusFrame: TerminalFocusFrame? = null
+    private var frameFollowing: Job? = null
     private val sessionReader =
         BoundedSessionReader(ClaudeSessionFile(Path.of(System.getProperty("user.home"), ".claude", "sessions"))::read)
+    private val turnReader = BoundedTurnReader(TerminalServiceParts.turnFailures())
     private val source = TerminalServiceParts.source(project, scope, this)
     private var restoring: Job? = null
     private var restoreRunning = false
@@ -175,7 +207,22 @@ class AiAgentDashboardTerminalService(
                     }
                 AutoCloseable { job.cancel() }
             },
+            claudeHooks = TerminalServiceParts.claudeSignals(),
+            turnRead = { harnessId, process, since, ended, late -> turnReader.outcome(harnessId, process, since, ended, late) },
             followSessions = { if (!project.isDisposed) project.service<ProjectSessionHistory>().history.refresh() },
+        )
+    private val layout =
+        TerminalLayoutKeeper(
+            source,
+            StateLayoutStore(projectId) { service<AiAgentDashboardExpansionState>() },
+            TerminalServiceParts.layoutRun(project),
+            LayoutRecords(),
+            TerminalServiceParts.layoutFocus(project),
+            TerminalServiceParts.layoutTimer(scope),
+            IdeLayoutLog,
+            // The calls of the platform that build a terminal are made by the event queue and waited for, in the context of no modal dialog.
+            { block -> scope.launch(Dispatchers.EDT + ModalityState.nonModal().asContextElement()) { block() } },
+            { service<AiAgentDashboardSettings>().restoreTerminalLayout },
         )
     private val opener =
         SessionOpener(
@@ -195,15 +242,19 @@ class AiAgentDashboardTerminalService(
     fun start() {
         tracker.start()
         startFocusFrame()
-        // The tabs that the IDE restores come when the tool window is first shown: from then on the model knows which records have no tab.
+        layout.start()
+        // The tabs that the IDE restores come when the tool window is first shown: from then on the model knows which records have no tab. The
+        // records are bound to the tabs first, in the order in which the IDE restored them, and then the layout of the panes is restored, which may
+        // start tabs and move them, so that no record is matched with a tab that is not the one that the IDE restored at that place.
         tabsListening =
             tabsListening ?: source.onTabsListed { selected ->
                 service<AiAgentDashboardModel>().tabsListed(projectId, selected?.let(tracker::idOf))
+                layout.tabsListed()
             }
         if (focusFollowing == null) {
             focusFollowing =
                 scope.launch {
-                    service<AiAgentDashboardModel>().focusedTerminal.collect { focused ->
+                    service<AiAgentDashboardModel>().seenTerminal.collect { focused ->
                         tracker.focusedTerminalChanged(focused?.takeIf { it.projectId == projectId }?.terminalId)
                     }
                 }
@@ -214,9 +265,30 @@ class AiAgentDashboardTerminalService(
     // window shown or hidden changes which terminals are in the window, and the frame follows it.
     private fun startFocusFrame() {
         if (focusFrame != null || project.isDisposed || synchronized(this) { disposed }) return
-        val frame = TerminalFocusFrame(source, LayeredPaneFrame(this), this)
+        val frame =
+            TerminalFocusFrame(
+                source,
+                LayeredPaneFrame(this),
+                this,
+                stateOf = ::agentStateOf,
+                toolWindow = { ToolWindowManager.getInstance(project).getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)?.component },
+                flashes = service<AiAgentDashboardModel>().frameFlashes,
+                projectId = projectId,
+                targetOf = { handle -> tracker.idOf(handle)?.let { TerminalTarget(projectId, it) } },
+                repeatWhile = ::repeatOnEdt,
+            )
         focusFrame = frame
         frame.start()
+        // The frames of the states follow what the model publishes for the terminals of this project: only a change of who has a frame
+        // looks at the terminals again.
+        frameFollowing =
+            scope.launch {
+                service<AiAgentDashboardModel>()
+                    .projects
+                    .map { projects -> projects.firstOrNull { it.id == projectId }?.let(TerminalPanes::stateFramesOf) }
+                    .distinctUntilChanged()
+                    .collect { frame.refreshLater() }
+            }
         // Turning the frame off or on on the settings page shows at once.
         service<AiAgentDashboardSettings>().onChanged(frame) { frame.refreshLater() }
         project.messageBus.connect(this).subscribe(
@@ -231,6 +303,27 @@ class AiAgentDashboardTerminalService(
                 override fun toolWindowShown(toolWindow: ToolWindow) = frame.refreshLater()
             },
         )
+    }
+
+    // Runs the task every picture of a flash on the event dispatch thread until it says to stop: one job of the scope, which ends with the service.
+    private fun repeatOnEdt(task: () -> Boolean): AutoCloseable {
+        val job =
+            scope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                while (isActive) {
+                    delay(FrameFlashStyle.FRAME_MILLIS)
+                    if (!task()) break
+                }
+            }
+        return AutoCloseable { job.cancel() }
+    }
+
+    // What the agent of a terminal does as the model publishes it, which is what the panel shows. A project that the user hid is silent,
+    // as for the notifications, so its terminals have no frame of a state.
+    internal fun agentStateOf(handle: TerminalHandle): AgentState {
+        val id = tracker.idOf(handle) ?: return AgentState.NONE
+        val project = service<AiAgentDashboardModel>().projects.value.firstOrNull { it.id == projectId } ?: return AgentState.NONE
+        if (project.hidden) return AgentState.NONE
+        return project.terminals.firstOrNull { it.id == id }?.agentState ?: AgentState.NONE
     }
 
     /** The live terminal of the project with that id, or null when there is none, for example after it closed. */
@@ -284,6 +377,46 @@ class AiAgentDashboardTerminalService(
     }
 
     /**
+     * Resumes the session [sessionId] of the harness [harnessId] in the terminal [terminalId], which exists already, see [SessionOpener.openHere]:
+     * the session is claimed for the turn, as [openSession] does. [SessionPlace.FALLBACK] says that nothing was typed and the session is to be
+     * opened in a new tab, for example when the terminal is gone. Call it on the event dispatch thread, in the context of no modal dialog.
+     */
+    internal suspend fun openSessionIn(
+        terminalId: String,
+        harnessId: String,
+        sessionId: String,
+        directory: Path,
+    ): SessionPlace {
+        val id = SessionIds.forCommand(harnessId, sessionId) ?: return SessionPlace.REFUSED
+        val terminal = tracker.terminal(terminalId) ?: return SessionPlace.FALLBACK
+        if (!tracker.claimSession(harnessId, id)) return SessionPlace.REFUSED
+        opening.merge(harnessId, 1, Int::plus)
+        try {
+            return opener.openHere(terminal, harnessId, id, directory)
+        } finally {
+            opening.merge(harnessId, -1, Int::plus)
+            tracker.releaseSession(harnessId, id)
+        }
+    }
+
+    /**
+     * Starts a new session of the agent of the harness [harnessId] in the terminal [terminalId], which exists already, in the directory of its
+     * shell, see [SessionOpener.openNewHere]. Call it on the event dispatch thread, in the context of no modal dialog.
+     */
+    internal suspend fun openNewSessionIn(
+        terminalId: String,
+        harnessId: String,
+    ): SessionPlace {
+        val terminal = tracker.terminal(terminalId) ?: return SessionPlace.FALLBACK
+        opening.merge(harnessId, 1, Int::plus)
+        try {
+            return opener.openNewHere(terminal, harnessId)
+        } finally {
+            opening.merge(harnessId, -1, Int::plus)
+        }
+    }
+
+    /**
      * The session that the plugin resumed in the live terminal with that id, as the id of the harness and the id of the session, while the
      * agent that resumed it runs there; null for an unknown terminal and for any other terminal.
      */
@@ -307,6 +440,12 @@ class AiAgentDashboardTerminalService(
         harnessId: String,
         sessionId: String,
     ) = tracker.sessionFound(terminalId, harnessId, sessionId)
+
+    /** The history found that the agent of [harnessId] in the terminal [terminalId] has no session of its own, see [TerminalTracker.noSessionOfItsOwn]. */
+    internal fun noSessionOfItsOwn(
+        terminalId: String,
+        harnessId: String,
+    ) = tracker.noSessionOfItsOwn(terminalId, harnessId)
 
     /** The id of the live terminal of the project that holds the component, or null when none does. Call it on the event dispatch thread. */
     fun terminalHolding(component: Component): String? = tracker.terminalHolding(component)
@@ -333,6 +472,13 @@ class AiAgentDashboardTerminalService(
         guard: RestoreGuard,
         onEnd: (List<RestoreResult>?) -> Unit,
     ): Boolean {
+        val guessed = guessedContinues(steps)
+        if (guessed.isNotEmpty()) {
+            // Only harness ids. The plugin could not tell whether these agents had a session of their own, so the restore continues the latest one.
+            LOG.info(
+                "Restore of agents: ${guessed.joinToString()} continue the latest session of the folder, the plugin could not tell if they had a session of their own",
+            )
+        }
         val request = Request(steps, guard, onEnd)
         val job =
             synchronized(this) {
@@ -416,14 +562,35 @@ class AiAgentDashboardTerminalService(
             }
         } != null
 
+    /**
+     * The project starts to close: the layout of the panes is not stored any more, because the tabs end with their processes, and the project that
+     * opens again restores its layout. Call it on the event dispatch thread.
+     */
+    internal fun layoutProjectClosing() = layout.freeze()
+
+    /** Whether the layout of the panes is decided: the tests wait for it. */
+    internal val layoutSettled: Boolean get() = layout.isSettled
+
+    // What the layout tells the records of the agents, by the ids that the tracker gave to the terminals.
+    private inner class LayoutRecords : LayoutAgents {
+        override fun building(tabs: Collection<TerminalHandle>) = service<AiAgentDashboardModel>().layoutBuilding(projectId, idsOf(tabs))
+
+        override fun done(built: Collection<TerminalHandle>) = service<AiAgentDashboardModel>().layoutDone(projectId, idsOf(built))
+
+        private fun idsOf(tabs: Collection<TerminalHandle>) = tabs.mapNotNullTo(HashSet(), tracker::idOf)
+    }
+
     override fun dispose() {
         synchronized(this) {
             disposed = true
             restoring?.cancel()
         }
+        layout.close()
         tabsListening?.close()
+        frameFollowing?.cancel()
         tracker.dispose()
         sessionReader.close()
+        turnReader.close()
     }
 
     private companion object {

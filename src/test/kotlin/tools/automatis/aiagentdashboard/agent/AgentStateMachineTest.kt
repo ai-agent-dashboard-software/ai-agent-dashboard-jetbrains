@@ -13,6 +13,7 @@ class AgentStateMachineTest {
     private val asking = AgentObservation.ASKS
     private val resting = AgentObservation.RESTING
     private val shell = AgentObservation.SHELL
+    private val failed = AgentObservation.FAILED
 
     private fun look(
         observation: AgentObservation?,
@@ -281,5 +282,93 @@ class AgentStateMachineTest {
         look(null)
 
         assertEquals(AgentState.IDLE, look(resting, process = ProcessId(11, null)))
+    }
+
+    // Failed is the Finished of a turn that ended with an error: the same look at the focus, the same stay while the terminal has none.
+    @Test
+    fun whenWorkEndsWithAnErrorInATerminalThatIsNotFocusedTheStateIsFailedAndItStays() {
+        look(working)
+
+        assertEquals(AgentState.FAILED, look(failed))
+        assertEquals(AgentState.FAILED, look(failed))
+    }
+
+    @Test
+    fun whenWorkEndsWithAnErrorInTheFocusedTerminalTheStateIsIdleAtOnce() {
+        look(working, focused = true)
+
+        assertEquals(AgentState.IDLE, look(failed, focused = true))
+    }
+
+    @Test
+    fun failedBecomesIdleWhenTheTerminalGetsTheFocusAndStaysIdleWhenTheFocusLeavesWhileTheSignalStays() {
+        look(working)
+        look(failed)
+
+        assertEquals(AgentState.IDLE, look(failed, focused = true))
+        assertEquals(AgentState.IDLE, look(failed, focused = false))
+        assertEquals(AgentState.IDLE, look(resting))
+    }
+
+    @Test
+    fun failedStaysWhileTheHarnessRestsAndTheTerminalHasNoFocus() {
+        look(working)
+        look(failed)
+
+        assertEquals(AgentState.FAILED, look(resting))
+        assertEquals(AgentState.FAILED, look(shell))
+        assertEquals(AgentState.FAILED, look(resting))
+    }
+
+    @Test
+    fun failedBecomesIdleWhenTheTerminalGetsTheFocusWhileTheHarnessRests() {
+        look(working)
+        look(failed)
+
+        assertEquals(AgentState.IDLE, look(resting, focused = true))
+        assertEquals(AgentState.IDLE, look(resting))
+    }
+
+    @Test
+    fun workAndAQuestionReplaceFailed() {
+        look(working)
+        look(failed)
+        assertEquals(AgentState.WORKING, look(working))
+
+        look(failed)
+        assertEquals(AgentState.YOUR_TURN, look(asking))
+    }
+
+    @Test
+    fun aFailureAfterAQuestionOrAnUnseenFinishIsFailed() {
+        look(asking)
+        assertEquals(AgentState.FAILED, look(failed))
+
+        look(working)
+        look(resting)
+        assertEquals(AgentState.FINISHED, look(resting))
+        assertEquals(AgentState.FAILED, look(failed))
+    }
+
+    @Test
+    fun aFailureThatTheHarnessStillSignalsAfterTheUserLookedIsTheIdleLook() {
+        look(resting)
+        assertEquals(AgentState.IDLE, look(failed))
+
+        look(shell)
+        assertEquals(AgentState.IDLE, look(failed))
+    }
+
+    @Test
+    fun aFailureThatIsSeenForTheFirstTimeIsTheIdleLook() {
+        assertEquals(AgentState.IDLE, look(failed))
+    }
+
+    @Test
+    fun aHarnessThatReplacesOneThatFailedStartsFromIdleAndNotFromFailed() {
+        look(working)
+        look(failed)
+
+        assertEquals(AgentState.IDLE, look(resting, process = ProcessId(11, Instant.ofEpochSecond(11))))
     }
 }

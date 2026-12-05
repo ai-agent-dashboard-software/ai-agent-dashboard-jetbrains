@@ -34,7 +34,7 @@ internal enum class HookStatus {
 internal enum class HookRefusal {
     /** The agent is not installed. */
     NOT_INSTALLED,
-    DAMAGED_BLOCK,
+    UNREADABLE,
     OTHER_HOOKS,
     NOT_TEXT,
     BAD_PATH,
@@ -73,4 +73,10 @@ internal interface HookInstalling {
     fun add(): HookOutcome
 
     fun remove(): HookOutcome
+
+    /**
+     * Whether the hook files that are installed are older than the files of this plugin, see [HookFormat]: another IDE with an older version of the
+     * plugin wrote them. False when nothing is installed, and for equal or newer files, which [add] leaves as they are.
+     */
+    fun isOutdated(): Boolean = false
 }

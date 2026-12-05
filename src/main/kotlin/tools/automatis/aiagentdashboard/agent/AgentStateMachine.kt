@@ -16,6 +16,9 @@ internal enum class AgentObservation {
 
     /** The harness neither works nor asks, and a shell that it started in the background still runs. */
     SHELL,
+
+    /** The harness neither works nor asks, and its last turn ended with an error: an API error, a usage limit, no network. */
+    FAILED,
 }
 
 /**
@@ -28,6 +31,9 @@ internal enum class AgentObservation {
  * - When a turn ends, the state is Finished, unless the terminal has the keyboard focus at that moment, because then the user
  *   is looking and the state is the idle look. Finished stays while the terminal has no focus, whatever else the harness says,
  *   so that nothing takes the invitation away, and becomes the idle look when the terminal gets the focus.
+ * - A turn that ends with an error is Failed, and it is a Finished of its own kind: the same look at the focus, the same stay while the
+ *   terminal has no focus, the same end when it gets the focus, and work or a question replaces it. It comes from Working, Your Turn,
+ *   Finished and Failed. From any other state the signal of the error gives the idle look, because the signal of a source can stay after the user looked.
  * - The idle look is Idle, or External Wait while a shell that the harness started in the background still runs: a harness that
  *   is not working and not asking and has such a shell shows the clock in place of the plain agent icon. It is a state of rest,
  *   not a wait of the agent: the focus does not matter, and when the shell ends and nothing follows the state is Idle, quietly.
@@ -73,8 +79,15 @@ internal class AgentStateMachine {
         when {
             observation == AgentObservation.WORKING -> AgentState.WORKING
             observation == AgentObservation.ASKS -> AgentState.YOUR_TURN
+            observation == AgentObservation.FAILED && !focused && previous in FAILS_FROM -> AgentState.FAILED
+            observation != AgentObservation.FAILED && !focused && previous == AgentState.FAILED -> AgentState.FAILED
             !focused && (previous == AgentState.WORKING || previous == AgentState.FINISHED) -> AgentState.FINISHED
             observation == AgentObservation.SHELL -> AgentState.EXTERNAL_WAIT
             else -> AgentState.IDLE
         }
+
+    private companion object {
+        // The states from which an error of the harness is a failure that the user has not seen.
+        val FAILS_FROM = setOf(AgentState.WORKING, AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.FAILED)
+    }
 }

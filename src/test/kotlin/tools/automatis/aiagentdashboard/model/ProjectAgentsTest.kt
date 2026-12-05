@@ -2,6 +2,7 @@ package tools.automatis.aiagentdashboard.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tools.automatis.aiagentdashboard.harness.Harness
@@ -28,6 +29,8 @@ class ProjectAgentsTest {
         commandRan: Boolean = false,
         conversationStarted: Boolean = true,
         resuming: Pair<String, String>? = null,
+        workedHere: Boolean = false,
+        noSessionOfItsOwn: Boolean = false,
     ) = TerminalEntry(
         id,
         title,
@@ -40,6 +43,8 @@ class ProjectAgentsTest {
         commandRan,
         conversationStarted,
         resuming,
+        workedHere = workedHere,
+        noSessionOfItsOwn = noSessionOfItsOwn,
     )
 
     private fun notStarted(
@@ -374,6 +379,250 @@ class ProjectAgentsTest {
         assertEquals(listOf("t1"), agents.steps.map { it.terminalId })
         assertEquals(listOf(true), agents.steps.map { it.ideStarted })
         assertEquals(listOf(record()), agents.records)
+    }
+
+    // ---- an agent that had no session of its own
+
+    @Test
+    fun anAgentThatTheStoresShowNoSessionOfItsOwnIsRememberedAsFresh() {
+        val agents = ProjectAgents(emptyList())
+
+        agents.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = true)), agents.records)
+    }
+
+    @Test
+    fun anAgentWhoseSessionTheStoresCannotTellIsRememberedAsOneThatContinuesTheLatestSession() {
+        val agents = ProjectAgents(emptyList())
+
+        agents.update(listOf(running("t1", harness = codex)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = false)), agents.records)
+    }
+
+    @Test
+    fun anAgentThatWasSeenAtWorkIsNeverFreshWhateverTheStoresSay() {
+        val agents = ProjectAgents(emptyList())
+
+        agents.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true, workedHere = true)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = false)), agents.records)
+    }
+
+    @Test
+    fun anAgentWithAnIdIsRememberedByItsIdWhetherOrNotItWorkedHere() {
+        val agents = ProjectAgents(emptyList())
+
+        agents.update(listOf(running("t1", harness = claude, sessionId = first)))
+
+        assertEquals(listOf(record()), agents.records)
+    }
+
+    @Test
+    fun aFreshAgentIsRestoredAsAFreshStartAndNeverAsTheLatestSessionOfTheFolder() {
+        val agents = afterRestart(AgentRecord("Local", 0, "codex", null, fresh = true))
+        agents.update(listOf(notStarted("t1")))
+
+        agents.tabsListed(null)
+
+        val step = agents.steps.single()
+        assertEquals("codex", step.commandLine)
+        assertTrue(step.freshStart)
+        assertNull(step.sessionId)
+        assertNull(step.skip)
+    }
+
+    @Test
+    fun severalFreshAgentsOfOneHarnessAreAllRestoredBecauseNoneOfThemContinuesTheSameSession() {
+        val agents = afterRestart(AgentRecord("one", 0, "codex", null, fresh = true), AgentRecord("two", 0, "codex", null, fresh = true))
+        agents.update(listOf(notStarted("a", "one", 0), notStarted("b", "two", 1)))
+
+        agents.tabsListed(null)
+
+        assertEquals(listOf("codex", "codex"), agents.steps.map { it.commandLine })
+        assertEquals(listOf(null, null), agents.steps.map { it.skip })
+    }
+
+    @Test
+    fun anAgentThatWorkedAndHasNoIdStillContinuesTheLatestSessionOfTheFolder() {
+        val agents = afterRestart(AgentRecord("Local", 0, "codex", null, fresh = false))
+        agents.update(listOf(notStarted("t1")))
+
+        agents.tabsListed(null)
+
+        assertEquals("codex resume --last", agents.steps.single().commandLine)
+        assertFalse(agents.steps.single().freshStart)
+    }
+
+    @Test
+    fun aSessionThatTheRestoreContinuedStaysOneThatHasAConversationWhenTheAgentHasNotWorkedYet() {
+        val agents = afterRestart(AgentRecord("Local", 0, "codex", null, fresh = false))
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed(null)
+
+        // The restore continued the latest session; the agent runs and nobody has typed in it yet.
+        agents.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = false)), agents.records)
+    }
+
+    @Test
+    fun aFreshStartThatTheRestoreMadeStaysFreshUntilTheAgentWorks() {
+        val agents = afterRestart(AgentRecord("Local", 0, "codex", null, fresh = true))
+        agents.update(listOf(notStarted("t1")))
+        agents.tabsListed(null)
+
+        agents.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true)))
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = true)), agents.records)
+
+        agents.update(listOf(running("t1", harness = codex, workedHere = true)))
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = false)), agents.records)
+    }
+
+    // ---- a session that an agent was resumed in is its session until another one shows
+
+    @Test
+    fun anIdThatAnAgentHadIsNotLostWhenTheTrackerCannotNameItAnymoreAndTheStoresShowNoSession() {
+        val agents = ProjectAgents(emptyList())
+        agents.update(listOf(running("t1", harness = codex, sessionId = first)))
+
+        // The plugin was updated or the tracker forgot the id: the agent runs, nobody has typed in it, and no session was active since it began.
+        agents.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", first)), agents.records)
+    }
+
+    @Test
+    fun anotherIdThatTheAgentShowsReplacesTheOneItHad() {
+        val agents = ProjectAgents(emptyList())
+        agents.update(listOf(running("t1", harness = codex, sessionId = first)))
+
+        agents.update(listOf(running("t1", harness = codex, sessionId = second)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", second)), agents.records)
+    }
+
+    @Test
+    fun anAgentThatEndsLeavesNoIdForTheNextAgentOfTheTerminal() {
+        val agents = ProjectAgents(emptyList())
+        agents.update(listOf(running("t1", harness = codex, sessionId = first)))
+        agents.update(listOf(notStarted("t1")))
+        assertEquals(emptyList<AgentRecord>(), agents.records)
+
+        agents.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true)))
+
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", null, fresh = true)), agents.records)
+    }
+
+    @Test
+    fun anAgentThatWasResumedByItsIdIsResumedByItAgainAfterTwoRestartsWithoutWorkInBetween() {
+        val one = ProjectAgents(emptyList())
+        one.update(listOf(running("t1", harness = codex, sessionId = first)))
+        val storedBeforeFirstRestart = one.records
+
+        // The first restart: the tab is restored, the plugin resumes the session by its id, and the agent runs; nothing is typed in it.
+        val two = afterRestart(*storedBeforeFirstRestart.toTypedArray())
+        two.update(listOf(notStarted("t1")))
+        two.tabsListed(null)
+        assertEquals("codex resume $first", two.steps.single().commandLine)
+        two.update(listOf(running("t1", harness = codex, sessionId = first, noSessionOfItsOwn = true)))
+        two.update(listOf(running("t1", harness = codex, noSessionOfItsOwn = true)))
+        val storedBeforeSecondRestart = two.records
+
+        // The second restart.
+        val three = afterRestart(*storedBeforeSecondRestart.toTypedArray())
+        three.update(listOf(notStarted("t1")))
+        three.tabsListed(null)
+
+        assertEquals("codex resume $first", three.steps.single().commandLine)
+        assertEquals(listOf(AgentRecord("Local", 0, "codex", first)), storedBeforeSecondRestart)
+    }
+
+    // ---- tabs that the layout of the panes starts: it selects and moves tabs, and a selected tab starts its shell
+
+    @Test
+    fun aTabThatTheLayoutStartedKeepsItsRecordAndIsOfferedAsAnIdleShellOfTheIde() {
+        val agents = afterRestart(record("one", 0, "claude-code", first), record("two", 0, "codex", null))
+        agents.update(listOf(notStarted("a", "one", 0), notStarted("b", "two", 1)))
+        agents.tabsListed(null)
+
+        agents.layoutBuilding(setOf("a", "b"))
+        agents.update(listOf(running("a", "one", tabPosition = 0), notStarted("b", "two", 1)))
+        agents.layoutDone(setOf("a"))
+
+        assertEquals(listOf(record("one", 0, "claude-code", first), record("two", 0, "codex", null)), agents.records)
+        assertEquals(listOf("a", "b"), agents.steps.map { it.terminalId })
+        assertEquals(listOf(true, false), agents.steps.map { it.ideStarted })
+    }
+
+    @Test
+    fun theRecordOfATabThatTheLayoutIsAboutToStartIsKeptAtEverySnapshotBetweenTheAnnouncementAndTheEnd() {
+        val agents = afterRestart(record("one", 0, "claude-code", first))
+        agents.update(listOf(notStarted("a", "one", 0), notStarted("b", "two", 1)))
+        agents.tabsListed(null)
+
+        agents.layoutBuilding(setOf("a", "b"))
+        // The session of the tab can report that it runs before the layout is over, in a snapshot that the tracker publishes on its own thread.
+        agents.update(listOf(running("a", "one", tabPosition = 0), notStarted("b", "two", 1)))
+
+        assertEquals(listOf(record("one", 0, "claude-code", first)), agents.records)
+        assertEquals(listOf("a"), agents.steps.map { it.terminalId })
+    }
+
+    @Test
+    fun aTabThatTheLayoutDidNotStartAndTheUserDidIsTheTabOfTheUserAsBefore() {
+        val agents = afterRestart(record("one", 0, "claude-code", first), record("two", 0, "codex", null))
+        agents.update(listOf(notStarted("a", "one", 0), notStarted("b", "two", 1)))
+        agents.tabsListed(null)
+        agents.layoutBuilding(setOf("a", "b"))
+        agents.layoutDone(setOf("a"))
+
+        // The user selects the tab b later: it was announced, but the layout did not start it.
+        agents.update(listOf(running("a", "one", tabPosition = 0), running("b", "two", tabPosition = 1)))
+
+        assertEquals(listOf(record("one", 0, "claude-code", first)), agents.records)
+        assertEquals(listOf("a"), agents.steps.map { it.terminalId })
+    }
+
+    @Test
+    fun aTabThatTheLayoutStartedLosesItsRecordWhenACommandRanInItAsTheTabOfTheIdeDoes() {
+        val agents = afterRestart(record("one", 0, "claude-code", first))
+        agents.update(listOf(notStarted("a", "one", 0), notStarted("b", "two", 1)))
+        agents.tabsListed(null)
+        agents.layoutBuilding(setOf("a"))
+        agents.update(listOf(running("a", "one", tabPosition = 0), notStarted("b", "two", 1)))
+        agents.layoutDone(setOf("a"))
+
+        agents.update(listOf(running("a", "one", tabPosition = 0, commandRan = true), notStarted("b", "two", 1)))
+
+        assertEquals(emptyList<AgentRecord>(), agents.records)
+        assertEquals(emptyList<RestoreStep>(), agents.steps)
+    }
+
+    @Test
+    fun theLayoutAnnouncesNothingBeforeTheTabsAreListedAndTheAnnouncementIsIgnored() {
+        val agents = afterRestart(record("one", 0, "claude-code", first))
+        agents.update(listOf(notStarted("a", "one", 0)))
+
+        val changed = agents.layoutBuilding(setOf("a"))
+
+        assertFalse(changed)
+        assertEquals(emptyList<RestoreStep>(), agents.steps)
+    }
+
+    @Test
+    fun theTabThatTheIdeStartedItselfAndTheTabsThatTheLayoutStartedAreOfferedTogether() {
+        val agents = afterRestart(record("one", 0, "claude-code", first), record("two", 0, "codex", null))
+        agents.update(listOf(running("a", "one", tabPosition = 0), notStarted("b", "two", 1)))
+        agents.tabsListed("a")
+
+        agents.layoutBuilding(setOf("b"))
+        agents.update(listOf(running("a", "one", tabPosition = 0), running("b", "two", tabPosition = 1)))
+        agents.layoutDone(setOf("b"))
+
+        assertEquals(listOf("a", "b"), agents.steps.map { it.terminalId })
+        assertEquals(listOf(true, true), agents.steps.map { it.ideStarted })
     }
 
     // ---- tabs of a split pane that the IDE restores as separate tabs, in another order

@@ -12,6 +12,7 @@ import com.intellij.util.xmlb.annotations.Transient
 import com.intellij.util.xmlb.annotations.XCollection
 import tools.automatis.aiagentdashboard.harness.harnessCatalogue
 import tools.automatis.aiagentdashboard.history.SessionIds
+import kotlin.math.roundToInt
 
 /** The most projects whose choices are stored: when more have choices, the ones that were used least recently are forgotten. */
 internal const val MAX_STORED_PROJECTS = 200
@@ -77,6 +78,9 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
         @get:Property(surroundWithTag = false)
         @get:XCollection
         var agents: List<RememberedAgents> = emptyList(),
+        @get:Property(surroundWithTag = false)
+        @get:XCollection
+        var layouts: List<RememberedLayout> = emptyList(),
         /** The projects that were opened or used, least recent first. Only the limit of the projects reads it, the panel never does. */
         @get:Property(surroundWithTag = false)
         @get:XCollection
@@ -129,6 +133,48 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
         var harness: String = "",
         @get:Attribute
         var sessionId: String? = null,
+        @get:Attribute
+        var fresh: Boolean = false,
+    )
+
+    /**
+     * How the Terminal tool window of a project was divided into panes: the nodes of the tree, depth first, each split before its two sides
+     * ([LayoutSplit]) and each pane as it comes ([LayoutPane]).
+     */
+    @Tag("layout")
+    data class RememberedLayout(
+        @get:Transient
+        override var path: String = "",
+        @get:Property(surroundWithTag = false)
+        @get:XCollection(elementTypes = [LayoutSplit::class, LayoutPane::class])
+        var nodes: List<Any> = emptyList(),
+    ) : ProjectIdElement()
+
+    /** A split: whether the first side is above the second one, and the share of the first side in thousandths. */
+    @Tag("split")
+    data class LayoutSplit(
+        @get:Attribute
+        var vertical: Boolean = false,
+        @get:Attribute
+        var share: Int = 500,
+    )
+
+    /** A pane: its tabs in order, and the number of the selected one among them, or -1. */
+    @Tag("pane")
+    data class LayoutPane(
+        @get:Attribute
+        var selected: Int = -1,
+        @get:Property(surroundWithTag = false)
+        @get:XCollection
+        var tabs: List<LayoutTab> = emptyList(),
+    )
+
+    @Tag("tab")
+    data class LayoutTab(
+        @get:Attribute
+        var name: String = "",
+        @get:Attribute
+        var ordinal: Int = 0,
     )
 
     @Tag("terminal")
@@ -178,6 +224,26 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
         updateState { current ->
             val others = current.agents.filterNot { it.path == projectId }
             current.copy(agents = if (kept.isEmpty()) others else others + RememberedAgents(projectId, kept.map(::elementOf)))
+        }
+    }
+
+    /** How the Terminal tool window of the project was divided into panes, or null when nothing is stored for it. */
+    internal fun terminalLayout(projectId: String): SavedNode? =
+        state.layouts.firstOrNull { it.path == projectId }?.let { layoutOf(it.nodes) }
+
+    /**
+     * Stores how the Terminal tool window of the project is divided, for the next start of the IDE, or removes what is stored when [layout] is
+     * null or is no layout that can be stored (see [cleaned]). Does nothing when the stored layout is this one already.
+     */
+    internal fun setTerminalLayout(
+        projectId: String,
+        layout: SavedNode?,
+    ) {
+        val kept = layout?.cleaned()
+        if (terminalLayout(projectId) == kept) return
+        updateState { current ->
+            val others = current.layouts.filterNot { it.path == projectId }
+            current.copy(layouts = if (kept == null) others else others + RememberedLayout(projectId, elementsOf(kept)))
         }
     }
 
@@ -258,6 +324,7 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
         current.collapsed.mapTo(withChoices) { it.path }
         current.terminalOrders.mapTo(withChoices) { it.path }
         current.agents.mapTo(withChoices) { it.path }
+        current.layouts.mapTo(withChoices) { it.path }
         val surplus = withChoices.size - MAX_STORED_PROJECTS
         val forgotten =
             if (surplus > 0) {
@@ -284,6 +351,7 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
                 order = latest.order.filterNot { it.path in forgotten },
                 terminalOrders = latest.terminalOrders.filterNot { it.path in forgotten },
                 agents = latest.agents.filterNot { it.path in forgotten },
+                layouts = latest.layouts.filterNot { it.path in forgotten },
                 recent = keptRecent,
             )
         }
@@ -296,10 +364,11 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
     private fun recordOf(element: RememberedAgent): AgentRecord? {
         val harness = harnessCatalogue.firstOrNull { it.harness.id == element.harness }?.harness ?: return null
         val sessionId = SessionIds.forCommand(harness.id, element.sessionId)
-        return AgentRecord(storedNameOf(element.name), maxOf(element.ordinal, 0), harness.id, sessionId)
+        return AgentRecord(storedNameOf(element.name), maxOf(element.ordinal, 0), harness.id, sessionId, element.fresh && sessionId == null)
     }
 
-    private fun elementOf(record: AgentRecord) = RememberedAgent(record.name, record.ordinal, record.harnessId, record.sessionId)
+    private fun elementOf(record: AgentRecord) =
+        RememberedAgent(record.name, record.ordinal, record.harnessId, record.sessionId, record.fresh)
 
     // The valid records of a stored list, at most [MAX_STORED_AGENTS], each place once.
     private fun cleanedRecords(elements: List<RememberedAgent>): List<AgentRecord> =
@@ -309,6 +378,45 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
             .distinctBy { it.name to it.ordinal }
             .take(MAX_STORED_AGENTS)
             .toList()
+
+    private fun elementsOf(node: SavedNode): List<Any> =
+        when (node) {
+            is SavedPane -> {
+                listOf(LayoutPane(node.selected?.let(node.tabs::indexOf) ?: -1, node.tabs.map { LayoutTab(it.name, it.ordinal) }))
+            }
+
+            is SavedSplit -> {
+                listOf(LayoutSplit(node.vertical, (node.proportion * 1000).roundToInt())) + elementsOf(node.first) +
+                    elementsOf(node.second)
+            }
+        }
+
+    // The layout of a stored list of nodes, or null when the list is not exactly one tree, or the tree is no layout that can be stored.
+    private fun layoutOf(nodes: List<Any>): SavedNode? {
+        val iterator = nodes.iterator()
+
+        fun read(depth: Int): SavedNode? {
+            if (!iterator.hasNext() || depth > MAX_LAYOUT_DEPTH) return null
+            return when (val element = iterator.next()) {
+                is LayoutPane -> {
+                    val tabs = element.tabs.map { TabPlace(storedNameOf(it.name), maxOf(it.ordinal, 0)) }
+                    SavedPane(tabs, tabs.getOrNull(element.selected))
+                }
+
+                is LayoutSplit -> {
+                    val first = read(depth + 1) ?: return null
+                    val second = read(depth + 1) ?: return null
+                    SavedSplit(element.vertical, element.share / 1000f, first, second)
+                }
+
+                else -> {
+                    null
+                }
+            }
+        }
+        val tree = read(0)
+        return tree?.takeIf { !iterator.hasNext() }?.cleaned()
+    }
 
     override fun loadState(state: State) {
         super.loadState(
@@ -327,6 +435,11 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
                         .filter { it.path.isNotEmpty() }
                         .map { entry -> entry.copy(records = cleanedRecords(entry.records).map(::elementOf)) }
                         .filter { it.records.isNotEmpty() },
+                layouts =
+                    state.layouts
+                        .filter { it.path.isNotEmpty() }
+                        .distinctBy { it.path }
+                        .mapNotNull { entry -> layoutOf(entry.nodes)?.let { entry.copy(nodes = elementsOf(it)) } },
             ),
         )
     }

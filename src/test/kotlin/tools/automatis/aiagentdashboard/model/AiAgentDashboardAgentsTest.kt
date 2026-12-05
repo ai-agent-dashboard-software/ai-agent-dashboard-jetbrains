@@ -51,6 +51,7 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
         name: String,
         harness: Harness?,
         sessionId: String? = null,
+        noSession: Boolean = false,
     ) = TerminalEntry(
         id,
         name,
@@ -60,6 +61,7 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
         name,
         sessionId,
         conversationStarted = sessionId != null,
+        noSessionOfItsOwn = noSession,
     )
 
     private fun claudeAt(
@@ -449,6 +451,28 @@ class AiAgentDashboardAgentsTest : BasePlatformTestCase() {
             listOf(RestoreOutcome.SEVERAL_TERMINALS, RestoreOutcome.SEVERAL_TERMINALS, null, null),
             steps.map { it.skip },
         )
+    }
+
+    fun testAgentsThatHadNoSessionOfTheirOwnAreOfferedAsFreshStartsAndKeepTheirRecordsAfterTheRestart() {
+        val run = newModel()
+        run.setTerminals(
+            alpha,
+            listOf(
+                running("a", "one", codex, noSession = true),
+                running("b", "two", codex, noSession = true),
+                running("c", "three", codex),
+            ),
+        )
+        closeProject(run)
+        val restart = newModel()
+        restart.setTerminals(alpha, listOf("one", "two", "three").mapIndexed { index, name -> notStarted("x$index", name) })
+        restart.tabsListed(alphaId, null)
+
+        val steps = stepsOf(restart)
+
+        assertEquals(listOf("codex", "codex", "codex resume --last"), steps.map { it.commandLine })
+        assertEquals(listOf(true, true, false), steps.map { it.freshStart })
+        assertEquals(listOf(null, null, null), steps.map { it.skip })
     }
 
     // ---- the project and the terminals that the restore acts on

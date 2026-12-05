@@ -1,6 +1,5 @@
 package tools.automatis.aiagentdashboard.hooks
 
-import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
@@ -11,7 +10,8 @@ import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
 import tools.automatis.aiagentdashboard.agy.AgyHookInstaller
 import tools.automatis.aiagentdashboard.kimi.KimiHookInstaller
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
-import tools.automatis.aiagentdashboard.withPluginIcon
+import tools.automatis.aiagentdashboard.notification.PluginAction
+import tools.automatis.aiagentdashboard.notification.forPlugin
 
 /** The id of the notification group of the hooks in `plugin.xml`. */
 internal const val HOOK_NOTIFICATION_GROUP_ID = "AiAgentDashboard.AgentHooks"
@@ -45,11 +45,13 @@ internal class IdeHookAlerts : HookAlerts {
         val add = AiAgentDashboardBundle.message(if (many) "notification.hooks.offer.addMany" else "notification.hooks.offer.add")
         group()
             .createNotification(TITLE, text, NotificationType.INFORMATION)
-            .withPluginIcon()
-            .addAction(
-                NotificationAction.createSimpleExpiring(add) { ApplicationManager.getApplication().executeOnPooledThread(onAdd) },
-            ).addAction(NotificationAction.createSimpleExpiring(AiAgentDashboardBundle.message("notification.hooks.offer.never"), onNever))
-            .notify(null)
+            .forPlugin(
+                pluginActions =
+                    listOf(
+                        PluginAction(add, expiring = true) { ApplicationManager.getApplication().executeOnPooledThread(onAdd) },
+                        PluginAction(AiAgentDashboardBundle.message("notification.hooks.offer.never"), expiring = true, onClick = onNever),
+                    ),
+            ).notify(null)
     }
 
     override fun showAdded(agents: List<HookAgent>) {
@@ -69,12 +71,15 @@ internal class IdeHookAlerts : HookAlerts {
                 TITLE,
                 AiAgentDashboardBundle.message("notification.hooks.refused", agent.name, why),
                 NotificationType.WARNING,
-            ).withPluginIcon()
+            ).forPlugin()
             .notify(null)
     }
 
     private fun info(content: String) {
-        group().createNotification(TITLE, content, NotificationType.INFORMATION).withPluginIcon().notify(null)
+        group()
+            .createNotification(TITLE, content, NotificationType.INFORMATION)
+            .forPlugin()
+            .notify(null)
     }
 
     private fun group() = NotificationGroupManager.getInstance().getNotificationGroup(HOOK_NOTIFICATION_GROUP_ID)

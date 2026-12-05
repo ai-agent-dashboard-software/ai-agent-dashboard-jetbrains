@@ -5,15 +5,19 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentFactory
+import com.intellij.ui.content.impl.ContentImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import tools.automatis.aiagentdashboard.model.TerminalState
+import tools.automatis.aiagentdashboard.runPumped
 import tools.automatis.aiagentdashboard.waitFor
 import javax.swing.JLabel
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What [IdeTerminalSource] adds for the restore of agents, as far as a test can reach it without a terminal shell: the name of a tab, the
@@ -230,11 +234,50 @@ class IdeTerminalSourceRestoreTest : BasePlatformTestCase() {
         terminal.show()
         val handle = source.terminals().last()
 
-        val started = runBlocking { handle.start(50.milliseconds) }
+        val started = runPumped { handle.start(50.milliseconds) }
 
         assertEquals("no session starts here", StartResult.FAILED, started)
         assertSame("the tab of the terminal is selected", second, terminal.contentManager.selectedContent)
         assertEquals(TerminalState.NOT_STARTED, handle.state)
+    }
+
+    // The selection that starts the tab is not made when the tab left its manager before the turn of the call, and then nothing starts: the
+    // restore of the next agents does not wait for the time that the session of this tab would have had.
+    fun testAStartWhoseSelectionIsSkippedFailsAtOnceAndDoesNotWaitForTheLimit() {
+        val terminal = LazyTerminalToolWindow.install(project, testRootDisposable)
+        val tab = restoredTab("First")
+        terminal.contentManager.addContent(tab)
+        val source = createSource()
+        terminal.show()
+        val handle = source.terminals().single()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        Disposer.register(testRootDisposable) { scope.cancel() }
+
+        val started = scope.async { handle.start(60.seconds) }
+        (tab as ContentImpl).setManager(null)
+        waitFor("the start to end before its limit", seconds = 10) { started.isCompleted }
+
+        assertEquals(StartResult.FAILED, runBlocking { started.await() })
+    }
+
+    // The restore does not wait for the selection that it makes at its end, so a turn of the queue that does not come cannot hold it.
+    fun testTheRestoreEndsBeforeTheSelectionAtItsEndIsMade() {
+        val terminal = LazyTerminalToolWindow.install(project, testRootDisposable)
+        val first = restoredTab("First")
+        val second = restoredTab("Second")
+        terminal.contentManager.addContent(first)
+        terminal.contentManager.addContent(second)
+        val source = createSource()
+        terminal.show()
+        terminal.visible = true
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        Disposer.register(testRootDisposable) { scope.cancel() }
+
+        val ended = scope.async { source.restoring { terminal.contentManager.setSelectedContent(second, false) } }
+
+        assertTrue("the restore ended with no turn of the event queue", ended.isCompleted)
+        assertSame("the selection is made by the event queue", second, terminal.contentManager.selectedContent)
+        waitFor("the selection at the end") { terminal.contentManager.selectedContent === first }
     }
 
     fun testNothingIsSentToATerminalThatIsNotRunning() {
@@ -244,8 +287,8 @@ class IdeTerminalSourceRestoreTest : BasePlatformTestCase() {
         terminal.show()
         val handle = source.terminals().single()
 
-        assertFalse(runBlocking { handle.send("claude --continue") { true } })
-        assertFalse(runBlocking { handle.awaitPrompt(10.milliseconds) })
+        assertFalse(runPumped { handle.send("claude --continue") { true } })
+        assertFalse(runPumped { handle.awaitPrompt(10.milliseconds) })
     }
 
     fun testTheRestoreKeepsTheSelectedTabAndSelectsItAgainOnceWhenItEnds() {
@@ -259,7 +302,7 @@ class IdeTerminalSourceRestoreTest : BasePlatformTestCase() {
         assertSame(first, terminal.contentManager.selectedContent)
 
         val result =
-            runBlocking {
+            runPumped {
                 source.restoring {
                     terminal.contentManager.setSelectedContent(second, false)
                     assertSame(second, terminal.contentManager.selectedContent)
@@ -282,7 +325,7 @@ class IdeTerminalSourceRestoreTest : BasePlatformTestCase() {
 
         val failure =
             runCatching {
-                runBlocking {
+                runPumped {
                     source.restoring<Unit> {
                         terminal.contentManager.setSelectedContent(second, false)
                         throw IllegalStateException("the restore failed")
@@ -303,7 +346,7 @@ class IdeTerminalSourceRestoreTest : BasePlatformTestCase() {
         val source = createSource()
         terminal.show()
 
-        runBlocking {
+        runPumped {
             source.restoring {
                 terminal.contentManager.setSelectedContent(second, false)
                 terminal.contentManager.removeContent(first, true)

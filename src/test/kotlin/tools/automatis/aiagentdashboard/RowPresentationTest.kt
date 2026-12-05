@@ -29,7 +29,7 @@ class RowPresentationTest : TestCase() {
     }
 
     fun testFocusModeListsTheTerminalsWhereAnAgentRunsAndDoesNotWorkForEveryState() {
-        val listed = setOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.IDLE, AgentState.EXTERNAL_WAIT)
+        val listed = setOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.FAILED, AgentState.IDLE, AgentState.EXTERNAL_WAIT)
         // The state of a terminal without a harness is none, so every other state is the state of a terminal with a harness.
         for (state in AgentState.entries - AgentState.NONE) {
             val terminal = agent.copy(id = "state-${state.name}", agentState = state)

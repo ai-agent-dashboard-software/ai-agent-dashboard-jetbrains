@@ -5,6 +5,7 @@ import tools.automatis.aiagentdashboard.harness.ProgramCheck
 import tools.automatis.aiagentdashboard.harness.ProgramPath
 import tools.automatis.aiagentdashboard.harness.ProgramSearch
 import tools.automatis.aiagentdashboard.hooks.HookAgent
+import tools.automatis.aiagentdashboard.hooks.HookFormat
 import tools.automatis.aiagentdashboard.hooks.HookInstalling
 import tools.automatis.aiagentdashboard.hooks.HookOutcome
 import tools.automatis.aiagentdashboard.hooks.HookRefusal
@@ -124,10 +125,31 @@ internal class AgyHookInstaller(
         val program = executable() ?: return HookOutcome.NotInstalled
         val directory = pluginDirectory() ?: return HookOutcome.Refused(HookRefusal.IO_ERROR)
         return when (pluginAt(directory)) {
-            Plugin.OTHERS -> HookOutcome.Refused(HookRefusal.NAME_TAKEN)
-            Plugin.OURS -> if (isCurrent(directory)) HookOutcome.Nothing else install(program, directory)
-            Plugin.MISSING -> install(program, directory)
+            Plugin.OTHERS -> {
+                HookOutcome.Refused(HookRefusal.NAME_TAKEN)
+            }
+
+            // Files with a higher number come from a newer plugin, which an older one never replaces.
+            Plugin.OURS -> {
+                if (installedFormat(directory) > AgyHookPlugin.FORMAT ||
+                    isCurrent(directory)
+                ) {
+                    HookOutcome.Nothing
+                } else {
+                    install(program, directory)
+                }
+            }
+
+            Plugin.MISSING -> {
+                install(program, directory)
+            }
         }
+    }
+
+    override fun isOutdated(): Boolean {
+        if (executable() == null) return false
+        val directory = pluginDirectory() ?: return false
+        return pluginAt(directory) == Plugin.OURS && installedFormat(directory) < AgyHookPlugin.FORMAT
     }
 
     override fun remove(): HookOutcome {
@@ -205,6 +227,9 @@ internal class AgyHookInstaller(
             Plugin.OTHERS
         }
     }
+
+    // The number of the format of the installed files, see HookFormat: 0 for files that have none.
+    private fun installedFormat(directory: Path): Int = HookFormat.of(directory.resolve("scripts").resolve("state-hook.sh"))
 
     // Whether the installed files are the files of this version of the plugin.
     private fun isCurrent(directory: Path): Boolean =

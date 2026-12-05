@@ -1,7 +1,6 @@
 package tools.automatis.aiagentdashboard.notification
 
 import com.intellij.notification.Notification
-import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -15,7 +14,6 @@ import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.RestoreOutcome
 import tools.automatis.aiagentdashboard.model.RestoreReport
 import tools.automatis.aiagentdashboard.model.RestoreResult
-import tools.automatis.aiagentdashboard.withPluginIcon
 
 /** The id of the notification group of the restore of agents in `plugin.xml`. The user's choices for the group (balloon, sticky, log) are stored under it. */
 internal const val RESTORE_NOTIFICATION_GROUP_ID = "AiAgentDashboard.RestoreAgents"
@@ -178,9 +176,11 @@ internal class IdeRestoreAlerts(
                     StringUtil.escapeXmlEntities(WaitingTexts.plainName(projectName)),
                     RestoreTexts.offerContent(count),
                     NotificationType.INFORMATION,
-                ).withPluginIcon()
-                .addAction(
-                    NotificationAction.createSimple(AiAgentDashboardBundle.message("notification.restore.offer.action"), onRestore),
+                ).forPlugin(
+                    pluginActions =
+                        listOf(
+                            PluginAction(AiAgentDashboardBundle.message("notification.restore.offer.action"), onClick = onRestore),
+                        ),
                 )
         notification.notify(projectOf(projectId))
         return ShownNotification { notification.expire() }
@@ -196,7 +196,7 @@ internal class IdeRestoreAlerts(
                     StringUtil.escapeXmlEntities(WaitingTexts.plainName(report.projectName)),
                     lines.joinToString("<br>"),
                     NotificationType.INFORMATION,
-                ).withPluginIcon()
+                ).forPlugin()
         notification.notify(projectOf(report.projectId))
         later(RESULT_BALLOON_MILLIS) { fadeOut(notification) }
         return ShownNotification { notification.expire() }

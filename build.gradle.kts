@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.2.9"
+version = "1.3.28"
 
 repositories {
     mavenCentral()
@@ -52,6 +52,53 @@ tasks.processResources {
     from(files("LICENSE", "NOTICE")) {
         into("META-INF")
     }
+}
+
+// True in the build of a release: the release workflow passes -PreleaseTag=v<version> to that build and to no other.
+val isReleaseBuild: Provider<Boolean> = providers.gradleProperty("releaseTag").map { true }.orElse(false)
+
+// Writes the version of the plugin into a resource of the plugin jar, in a build that is not a release. The header of the tool
+// window shows it after the name, so that the person who tests such a build sees which version is installed. The build of a
+// release gets no resource, and its header is the name alone. The version and the kind of the build are inputs, so that a change
+// of the version or of the property runs the task again, and the task removes what it wrote earlier, so that a resource of an
+// earlier run does not stay in the jar. The task is an abstract class with typed properties and does not capture the build script,
+// which keeps it safe for the configuration cache.
+abstract class WriteBuildVersion : DefaultTask() {
+    @get:Input
+    abstract val pluginVersion: Property<String>
+
+    @get:Input
+    abstract val releaseBuild: Property<Boolean>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val directory = outputDirectory.get().asFile
+        directory.deleteRecursively()
+        directory.mkdirs()
+        if (!releaseBuild.get()) {
+            val file = directory.resolve("tools/automatis/aiagentdashboard/build-version.txt")
+            file.parentFile.mkdirs()
+            file.writeText(pluginVersion.get())
+        }
+    }
+}
+
+val buildVersion = version.toString()
+
+val writeBuildVersion =
+    tasks.register<WriteBuildVersion>("writeBuildVersion") {
+        group = "build"
+        description = "Writes the version of the plugin into a resource of the jar, unless the build is a release (-PreleaseTag)."
+        pluginVersion.set(buildVersion)
+        releaseBuild.set(isReleaseBuild)
+        outputDirectory.set(layout.buildDirectory.dir("generated/build-version"))
+    }
+
+tasks.processResources {
+    from(writeBuildVersion)
 }
 
 kotlin {
@@ -299,6 +346,9 @@ class TestSummaryListener : TestListener {
 }
 
 tasks.test {
+    // Tells the tests whether this is the build of a release (-PreleaseTag), which has no version resource in the jar and shows no
+    // version in the header of the tool window. The release workflow runs the tests with the property, so they must pass both ways.
+    systemProperty("aiAgentDashboard.releaseBuild", isReleaseBuild.get().toString())
     // No test may read or write the files of the Kimi Code or the Antigravity of the person who runs it: the directories and the program below
     // do not exist, so neither is "installed" for any test, and the tests of the hooks use directories and programs of their own.
     systemProperty(
@@ -321,6 +371,21 @@ tasks.test {
         "aiAgentDashboard.programDirectories",
         layout.buildDirectory
             .dir("no-agents")
+            .get()
+            .asFile.path,
+    )
+    // The same for the files of Grok and Codex that tell how a turn ended: the directories do not exist.
+    systemProperty(
+        "aiAgentDashboard.grokDirectory",
+        layout.buildDirectory
+            .dir("no-grok")
+            .get()
+            .asFile.path,
+    )
+    systemProperty(
+        "aiAgentDashboard.codexDirectory",
+        layout.buildDirectory
+            .dir("no-codex")
             .get()
             .asFile.path,
     )

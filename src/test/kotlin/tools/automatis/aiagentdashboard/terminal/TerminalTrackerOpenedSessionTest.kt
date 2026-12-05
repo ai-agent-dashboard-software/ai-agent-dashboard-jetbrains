@@ -279,15 +279,23 @@ class TerminalTrackerOpenedSessionTest {
     }
 
     @Test
-    fun theHistoryIsNotAskedToFollowTheSessionOfAgentsWhoseSessionTheTrackerReadsOrCannotRead() {
+    fun theHistoryIsNotAskedToFollowTheSessionOfAgentsWhoseSessionTheTrackerReadsOrOfNoAgent() {
         terminal(claude)
-        runDetection()
-        harnessOfShell[100] = codex
         runDetection()
         harnessOfShell[100] = null
         runDetection()
 
         assertEquals(0, followed)
+    }
+
+    @Test
+    fun theHistoryIsAskedToFollowTheSessionOfCodexAndAntigravityFromTheirStores() {
+        terminal(claude)
+        runDetection()
+        harnessOfShell[100] = codex
+        runDetection()
+
+        assertEquals(1, followed)
     }
 
     @Test
@@ -353,7 +361,8 @@ class TerminalTrackerOpenedSessionTest {
 
         val seen = tracker.historyTerminals().single()
 
-        assertEquals(HistoryTerminal(latest.id, true, 100, "claude-code", first), seen)
+        // The process of the agent began when the fake system says, and no directory is asked for an agent whose session the tracker knows.
+        assertEquals(HistoryTerminal(latest.id, true, 100, "claude-code", first, Instant.ofEpochSecond(101).toEpochMilli()), seen)
     }
 
     private class Task(

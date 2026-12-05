@@ -69,7 +69,8 @@ selected by the keyboard.
 
 Hide Project in the context menu of a project row moves that project to the Hidden group, the last row
 of the panel. The context menu acts on the row under the pointer, which the panel highlights. The context
-menu of a terminal row has Switch to Terminal and Rename, and Restore Previous Session where the restore of an agent is offered, and the menu of a project row
+menu of a terminal row has Switch to Terminal and Rename, and Restore Previous Session where the restore of an agent is offered, and, for a terminal that
+runs no agent and waits at its shell prompt, the sessions and agents of its project (see Sessions and agents in the menu of a project); the menu of a project row
 restores through its first part, Recently Closed (see Restore agents after a restart). The Hidden group and empty space have no context menu.
 The panel selects no rows. A hidden project
 shows its icon and name, with a location hint when two hidden projects have the same name, and its
@@ -96,11 +97,31 @@ project closes, and it is not kept across IDE restarts. A terminal that is not l
 mark, and the panel does not expand, scroll or reorder to show it. The mark wins over the highlight of the row
 under the pointer. The colours of the text and of the icon of the row do not change.
 
+Frames mark the terminals of the Terminal tool window that you can see. A terminal whose agent asks has a yellow frame, and one whose
+agent stopped with an error has a red frame, the colours of their marks in the panel; a terminal whose agent finished or works has none. A
+state frame shows also when only one terminal is shown, while you work in the editor, and while the IDE is not the active application. When
+the tool window is split, the terminal that has the keyboard focus has a blue frame (the colour of the selected tab underline) in place of
+its state frame, and the state frame comes back when the focus leaves it and the agent still waits; a single terminal that has the focus has
+no frame. The frames are thin strips over the window: nothing is laid out, and they follow a move, a resize, a tab change and hiding the tool
+window. A hidden project has no state frames. The checkbox in Settings | Tools | AI Agent Dashboard turns all frames off. When you go to a
+terminal with a click on a notification of the IDE, on its Switch to Terminal action or on a system notification, and its blue frame shows,
+the frame flashes once with a soft glow that fades inwards (about 1.7 seconds, the character of the flash of a row), when the window is in
+front and the terminal has the focus. The same flash plays when you switch to the window of another project, by any way (a click on the
+window, a shortcut, the window or project tabs of macOS, a click on a terminal of another project in the list, a notification), on the blue frame of
+the terminal that has the focus there; coming back to the same project from another application, a switch between terminals of one project, a dialog
+or a floating tool window of the project, and the first window after the start of the IDE do not flash, and neither does a focus that lands in the
+editor. One switch is one flash, also when it came from a notification, and every switch, also a quick one back and forth, flashes the frame of the new terminal from its start while the frame that you left stops flashing. An ordinary change of the focus and a click on a row of the panel do not flash. A yellow or a red
+frame appears with the same soft flash in its own colour, together with the flash of the row, when the plugin notifies you that an agent asks or
+failed: once for each call, and not again when the frame is only drawn again or comes back after you left the terminal, changed the tab or the
+layout; a frame that cannot be seen yet (another tab, the IDE in the background) flashes when it shows, as the row does. The checkbox "Flash rows
+and frames to draw attention" in Settings | Tools | AI Agent Dashboard turns all these flashes off at once; the frames and the marks stay.
+
 ## Sessions and agents in the menu of a project
 
 The menu of a project row reopens a past session of an agent and starts a new one, in a new terminal tab. A button with three dots appears at
 the right end of the project row while the pointer is over the row, before its arrow; a click on it opens the menu under the button, the same
-menu that a click with the right mouse button on the row opens. A row of a terminal shows no button, and its menu lists no session.
+menu that a click with the right mouse button on the row opens. A row of a terminal shows no button. Its menu lists the sessions only when the
+terminal runs no agent and waits at its shell prompt, see In an empty terminal below.
 
 At the top of the menu of a project, each part under its own title:
 
@@ -143,6 +164,18 @@ id, goes into them:
 The state of a session is checked again at the moment of the click, because the menu shows the state of the last look. A session that a terminal of
 this IDE runs, or that is being opened, is not opened a second time: the click goes to that terminal, and choosing the same session twice opens
 one tab. A session that has started outside this IDE since the menu was opened is not opened, and a notification says so.
+
+**In an empty terminal.** The menu of a terminal row that runs no agent and waits at its shell prompt has the same parts above its other items:
+the newest closed sessions under Recently Closed, and one submenu for each agent under Agents, with New Session and the past sessions. The
+items that restore other terminals (Restore All and the agents to restore) are not in it, and Restore Previous Session stays as it is. The title
+above the other items is Terminal. A choice runs in that terminal and not in a new tab, and the terminal takes the keyboard focus. A terminal
+that runs an agent or another program, or whose state is not known, has the menu without these parts. Whether the terminal waits at its prompt is
+read when the menu opens, and again at the click: a terminal that does not wait at its prompt any more, or has a command typed at it, gets a
+new tab as in the menu of a project, and nothing is ever typed into a running program or after the text that you typed. A new session starts in the
+directory where the shell is. A past session is resumed in the terminal only when the shell reports the folder of the session as its directory,
+because an agent finds its sessions from its folder only; with another or an unknown directory (as in a shell that reports none, or in WSL or a
+container) it opens in a new tab. A session that runs in a terminal of this IDE, or outside it, is handled as in the menu of a project. A prompt
+that shows a suggestion or a right-hand prompt after the cursor counts as text, and sends the choice to a new tab.
 
 **Which sessions.** A session belongs to the project when its working directory is the folder of the project, with symbolic links resolved. The
 sessions of a subfolder or a git worktree of the project are not listed, because an agent resumes a session only from its own directory. The
@@ -203,8 +236,14 @@ The icon of a terminal row that runs a harness shows what the agent does:
 - three dots that move, while the agent works (eight pictures of 125 ms);
 - an attention mark, Asks, while the agent asks a question or a permission;
 - a solid disc with a check mark, Finished, when the agent completed its work and the user has not looked at the terminal
-  since; it goes away when the terminal gets the keyboard focus, and work that ends while the terminal has the focus
+  since; it goes away when the keyboard focus rests in the terminal, and work that ends while the terminal has the focus
   is not shown as finished;
+- a solid red disc with a cross, Failed, when the harness stopped because of an error (an API error, a usage limit, no network) and
+  the user has not looked at the terminal since. It behaves like Finished: it goes away when the keyboard focus rests in the terminal,
+  an error that ends work while the terminal has the focus is not shown, it stays while the terminal has no focus and the agent
+  rests, and work or a question replaces it. Kimi Code and Antigravity with their hook added, Claude Code, Grok and Codex show it, see
+  [Antigravity hook](#antigravity-hook), [Claude Code: failed turns](#claude-code-failed-turns) and [Grok and Codex: failed turns](#grok-and-codex-failed-turns); the other agents show a failed
+  turn as Finished or idle, as before;
 - a ring with a clock, for Claude Code only: a background shell of the agent still runs (the line of Claude Code says, for
   example, "2 shells still running"). The clock is the look of a terminal that does not work and does not ask while such a shell
   runs, so it takes the place of the idle icon, whether the focus is in the terminal or not; the agent does not necessarily wait
@@ -216,9 +255,9 @@ The icon of a terminal row that runs a harness shows what the agent does:
   shell does. It goes to the three dots when the agent works and to the attention mark, Asks, when it asks;
 - the idle icon, when the agent neither works nor asks, and for a harness that gives the plugin no signal.
 
-The icons follow one rule: a solid disc asks for the user, Asks in the attention colour and Finished in the normal colour of
-icons, and a ring or moving dots ask for nothing. The check mark of Finished is cut out of the disc, so that the background of the
-row shows through it, also the grey background of the focused terminal and the hover.
+The icons follow one rule: a solid disc asks for the user, Asks in the attention colour, Failed in red and Finished in the normal colour of
+icons, and a ring or moving dots ask for nothing. The check mark of Finished and the cross of Failed are cut out of the disc, so that the background of the
+row shows through them, also the grey background of the focused terminal and the hover.
 
 Asks stays until the agent works again or does not ask any more; the focus does not clear it. When the question goes without
 new work, the user has answered and the row is idle (or shows the clock while a background shell runs). A harness that the plugin sees for the first time and that neither
@@ -227,8 +266,13 @@ the harness exits, or the terminal closes, the row has no state, and a harness t
 terminal starts as idle. The state is the same in every project window, and it does
 not reorder, expand or scroll anything. Nothing runs for the animation while no row works.
 
+A row in Asks, Failed or Finished also shows how long the agent has waited for you, in grey at the right, before the mark of the agent:
+the seconds during the first minute, then `1m`, `12m`, `2h` and so on. A narrow row keeps its name readable and leaves the time
+out; the tooltip of the row always has it (`Kimi Code · Waiting 12m`, and for a row in Failed `Kimi Code · Stopped with an error 12m ago`,
+or `Kimi Code · Stopped with an error` when there is no time). A wait that began before the plugin saw the agent has no time.
+
 The row of a project that is collapsed shows one more icon, the most important state among the terminals of the project, so
-that an agent that waits for the user can be seen without expanding the project. The order is Asks, then Finished, then
+that an agent that waits for the user can be seen without expanding the project. The order is Asks, then Failed, then Finished, then
 Working, then the clock of a background shell, so that a session with a development server, which shows the clock all the time,
 does not hide that another agent of the project works; when every terminal is idle or runs no harness nothing is shown. The icon is
 the one of the terminal rows, the animated one for Working. It stands at the right of the name and of the grey
@@ -244,7 +288,8 @@ Claude Code, Codex, Grok and Antigravity show their state in the title that they
 the first characters of that title with fixed patterns. The states of Codex, Grok and Antigravity come from the title alone, and any program
 in that terminal can set the title, so such a state is a hint and not a verified fact, and the plugin takes no action on it: Claude Code starts the title with `◐` or `◑` while it works;
 Codex starts it with a braille spinner while it works and with `[ ! ] Action Required` or `[ . ] Action Required` when
-it asks; Grok starts it with a braille spinner while it works, and with the spinner and ` - Waiting for answers:`
+it asks (it shows the same spinner for a second or two while it starts, also after `codex resume`, when no turn runs: the first spinner of a Codex that has just started is not taken for work
+unless it lasts longer than eight seconds, so it gives no Working row, no Finished row and no notification); Grok starts it with a braille spinner while it works, and with the spinner and ` - Waiting for answers:`
 when it asks. Antigravity sets no such title of its own; its title comes from the plugin, see Antigravity below. Kimi Code reports its state through a hook that the plugin adds on request, see
 [Agent hooks](#agent-hooks); without the hook its row shows the idle icon and the mark of the harness. Gemini CLI gives no signal that the plugin can observe, so its row
 shows the idle icon and the mark of the harness. The title of Claude Code does not say that it asks for a permission.
@@ -296,8 +341,9 @@ The flag `--settings` is for one session and is never saved; Antigravity CLI mer
 with version 1.5.20), so a setting of the user stays unless it is the key `title`. The file of the plugin holds one key, `title`, a
 command that is a script of the plugin. The CLI runs it when its state changes and gives it the state as JSON on the standard
 input; it prints one line, `Antigravity · working`, `Antigravity · asks` or `Antigravity · idle`, which becomes the title of the terminal, and the
-plugin reads that title. The script needs only `sh`, `grep`, `sed`, `tr` and `head`, reads only the agent state and whether a tool
-waits for a confirmation, writes no file and logs nothing. The row shows Working while the agent works or runs a tool, Asks while a tool waits for
+plugin reads that title. The script needs only `sh`, `grep`, `sed`, `tr`, `head`, `tail`, `ps` and `date`, reads only the agent state, whether a tool
+waits for a confirmation and the id of the conversation, and logs nothing. The one file that it writes is the state file of the terminal that the IDE gives the shell (in `ai-agent-dashboard/agy-state` of the system directory of the IDE):
+when the conversation of the agent is a new one, one line with the process ids, the word `Conversation`, the id and the time, which tells the restore of agents which conversation the terminal runs. The row shows Working while the agent works or runs a tool, Asks while a tool waits for
 the confirmation of the user, and Finished (with a notification) when a turn ends and the user has not looked; the sign-in and the load of the CLI give no state.
 
 The files are in the directory `ai-agent-dashboard/agy` in the system directory of the IDE, and the plugin keeps them current.
@@ -311,7 +357,8 @@ that runs outside the IDE terminal is not affected. The plugin has no setting fo
 
 Antigravity shows Working while it waits for the answer to a question of its question tool, because its state says only that it works. For that
 case the plugin has a hook, which it installs only when you agree, see [Agent hooks](#agent-hooks): while a question is open in that terminal the row shows Asks (with
-the usual notification), and when it is answered, or the turn ends, the state of the title applies again. Without the hook that case shows Working.
+the usual notification), and when it is answered, or the turn ends, the state of the title applies again. Without the hook that case shows Working. The same hook tells
+that a turn ended with an error, which the title does not say, and the row then shows Failed, see [Antigravity hook](#antigravity-hook).
 
 ## Agent hooks
 
@@ -344,10 +391,12 @@ What Add hook changes, and nothing else:
 
 - In the directory of Kimi Code (`~/.kimi-code`, or the directory that the variable `KIMI_CODE_HOME` names in the environment of the IDE):
   the file `config.toml` gets one block of `[[hooks]]` entries at its end, between the line `# BEGIN AI Agent Dashboard ...` and the line
-  `# END AI Agent Dashboard`. The entries of the user are not touched. The file is written as a whole and moved into place, with its mode, so a
-  crash leaves no half file; a link to the file stays a link. The plugin does not write when it is unsure: a file that is not UTF-8
-  text, one that defines `hooks` in another form than `[[hooks]]`, a damaged block, a read-only file and a file that changed while it was
-  edited are left as they are, and the notification says why.
+  `# END AI Agent Dashboard`. The entries of the user are not touched. The entries of the plugin are known by their command (the script below),
+  not by the two comment lines, so they are found also when another program rewrote the file and dropped the comments or changed the layout.
+  Adding the hook again leaves one copy of them, and removing it leaves none; a file that is right already is not written. The file is written
+  as a whole and moved into place, with its mode, so a crash leaves no half file; a link to the file stays a link. The plugin does not write
+  when it is unsure: a file that is not UTF-8 text or not readable as TOML, one that defines `hooks` in another form than `[[hooks]]` where an
+  entry would have to be added, a read-only file and a file that changed while it was edited are left as they are, and the notification says why.
 - In the same directory: the script `ai-agent-dashboard/state-hook.sh`, which is the same text as the resource `kimi/state-hook.sh` of the plugin.
 - The directory of Kimi Code is never created: Kimi Code is installed when the directory exists, and with no Kimi Code nothing is written.
 
@@ -358,14 +407,14 @@ with 0, so it cannot block or change anything in Kimi Code. The cost is one shor
 so ordinary tool calls start none). The files are deleted a minute after their Kimi Code process ends.
 
 How the state is decided: the turn works from its start until it ends; it asks from a permission request until its answer, and from the start to the end of a call of the
-question tool or of the plan tool; it ends with the end of the turn, with an interrupt (Escape) or with a model error, and then it is Finished unless the user was looking at the terminal. The hooks run
+question tool or of the plan tool; it ends with the end of the turn or with an interrupt (Escape), and then it is Finished unless the user was looking at the terminal; a turn that ends with a model error (an API error, a usage limit, no network) is Failed in the same way, and it stays failed until the next turn starts, an interrupt or the end of the session. The hooks run
 as separate processes, so their lines can come out of order: a turn that has ended is final, and a late line of it is ignored. A subagent has a
 turn and an end of its own: they are ignored between its start and its end. The state counts only for the Kimi Code process that the terminal runs, so a
 Kimi Code that was killed in the middle of a turn leaves no stale state, and a Kimi Code that exits shows no state. Limits: a subagent that fails and never reports its end
 keeps the turn Working until the interrupt or the end of the process; a Kimi Code that runs in a terminal tab that was open before the plugin loaded has no variable, so it
 shows no state (open a new tab); the plan tool was not exercised.
 
-The hook applies to new Kimi Code sessions, and to a running one after `/reload`. Remove on the settings page deletes exactly the block and the script, and no other line of
+The hook applies to new Kimi Code sessions, and to a running one after `/reload`. Remove on the settings page deletes exactly the entries of the plugin, its two comment lines and the script, and no other line of
 `config.toml`. A removal that waits for a restart of the IDE leaves the block and a script that does nothing outside the IDE: delete the block, and the directory
 `ai-agent-dashboard`, by hand. Several IDEs can share one Kimi Code: the block is the same for all, so adding it twice changes nothing, and removing it in one
 IDE removes it for the others. An unload of the plugin in one IDE (disable, uninstall, an update on the Plugins page) may remove the hook, and an IDE where Kimi
@@ -384,20 +433,77 @@ manifest, a `hooks.json` and the script `scripts/state-hook.sh`, which is the re
 directory, which is deleted when the command ends, and no file of Antigravity is written by the dashboard itself. A plugin of yours that has the same name is never replaced or removed.
 `agy plugin list` shows the plugin, and `agy plugin uninstall ai-agent-dashboard` removes it by hand.
 
-What the hook does: `hooks.json` has two hooks, for the question tool only (the matcher is `^ask_question$`, so no other tool starts it): the one before the tool and the one after it.
-The script reads the payload, prints the answer that Antigravity requires (`{"decision":"allow"}` before the tool, which hands the decision to the other hooks and to your policy, and
-`{}` after it), and appends one line to the file of the IDE: the process ids of its parent and of the processes above it (up to seven, which tells the IDE which Antigravity runs it),
-the name of the event, the id of the tool call and the time. The question itself is never copied, and nothing is logged. The script always exits with 0. The cost is one short process
-before and one after each question.
+What the hook does: `hooks.json` has three hooks. Two are for the question tool only (the matcher is `^ask_question$`, so no other tool starts them): the one before the tool and the one
+after it. The third is `Stop`, at the end of a turn of the agent, and it has no matcher. The script reads the payload, prints the answer that Antigravity requires (`{"decision":"allow"}`
+before the tool, which hands the decision to the other hooks and to your policy, `{}` after it, and `{"decision":"allow"}` at the end of a turn, which lets the agent stop: the script
+never says `continue`), and appends one line to the file of the IDE: the process ids of its parent and of the processes above it (up to seven, which tells the IDE which Antigravity runs it),
+the name of the event, the id of the tool call and the time. At the end of a turn it writes a line only when the turn ended with an error (`terminationReason` is `ERROR`: an API
+error after the retries, a usage limit, an expired sign-in), and only for the conversation of the user, not for a subagent when the payload tells them apart; a turn that was completed,
+stopped by a limit of invocations or tokens, or interrupted with Escape writes nothing. The question, the prompt, the text of the error and the paths are never copied, and nothing is logged. The script always
+exits with 0 and never keeps the agent going. The cost is one short process before and one after each question, and one at the end of each turn.
 
 How the state is decided: a question is open from the event before the tool until the event after it of the same call. While it is open, and the title of the terminal says Working,
 the row shows Asks, with the usual notification. A title that says the agent rests ends the question, so a turn that was stopped without the second event leaves nothing behind, and
 a question counts only for the Antigravity process that the terminal runs. The approval of a tool still comes from the title, as before.
 
+A turn that ended with an error is Failed, with the look and the notification described above: the title of Antigravity says the same for a failed, a completed and an interrupted turn,
+so the plugin takes this one fact from the line of `Stop`, which comes a moment before the title says that the agent rests. A turn that ends while the title says rest and has a new line of
+the Antigravity process of the terminal is Failed and the line is spent; a turn that you stop with Escape has no line and is not Failed, and a failure is never carried over to a later turn.
+A line that is read late turns the Finished into Failed within a few seconds. Without the hook, in a terminal tab that has no variable, or with an Antigravity that the plugin did not start,
+a failed turn is Finished as before. An older version of the plugin in another IDE never replaces the hook files of a newer one, and a newer one puts its files back while an agent runs. Limits: a failure of an `agy` that an agent runs inside the terminal may count for the outer Antigravity; when a queued prompt starts at once after a failed
+turn, so that the title never rests between them, the failure is shown at the end of the second turn. A turn that fails before the model starts (Antigravity started without a network or signed out, so that it has no model) runs no hook, the title never says that the agent works, and the row shows no failure.
+
 Limits: hooks do not run before the sign-in of Antigravity; a running Antigravity may need a restart to load a plugin that was installed meanwhile (new sessions have it); the hook
 needs the variable of the IDE terminal, which a hook of Antigravity must inherit from the terminal (if it does not, the script writes nothing and the row shows Working during a
-question, as without the hook); a terminal tab that was open before the plugin loaded has no variable. The hook for the end of a turn is not used, so that the plugin never takes part in
-the decision of Antigravity to stop.
+question, as without the hook); a terminal tab that was open before the plugin loaded has no variable. At the end of a turn the hook takes part in the decision of Antigravity to stop only
+as the documentation allows: its answer lets the agent stop, and it is never `continue`; if you have a `Stop` hook of your own that says `continue`, it decides, as before.
+
+### Claude Code: failed turns
+
+The title and the session file of Claude Code say the same for a turn that failed (an API error, a usage limit, no network, after the retries of Claude Code) as for
+one that completed, so the plugin takes this one fact from a hook, `StopFailure`, which Claude Code runs once, in place of `Stop`, when a turn ends with such an error. This hook
+needs no question and no change of your settings: nothing is written to `~/.claude`, and the Add and Remove buttons of the settings page do not apply to it.
+
+What it does, and nothing else:
+
+- The plugin writes a small Claude Code plugin into its own folder in the system directory of the IDE (`ai-agent-dashboard/claude-plugin`, readable by the user only): a manifest,
+  a `hooks.json` that registers `StopFailure` and nothing else, and the script `hooks/state-hook.sh`, which is the resource `claude/state-hook.sh` of the plugin. The files are
+  kept current by the plugin.
+- Each terminal that the IDE starts on this machine gets two variables: `AI_AGENT_DASHBOARD_CLAUDE_STATE`, the path of a state file of its own, and
+  `CLAUDE_CODE_PLUGIN_DIRS` with that plugin folder. A value of `CLAUDE_CODE_PLUGIN_DIRS` that you already have is kept and the folder of the plugin is added after it (separator
+  `:`). Claude Code loads the folder for the session of that terminal only: it shows no question, no warning and no other text because of it, and a Claude Code that runs outside an
+  IDE terminal does not know it. Windows and remote terminals get nothing.
+- The script appends one line, the process id of Claude Code and the word `StopFailure`, to the state file. It does not read, keep or write the text of the error, the prompt, the
+  paths or anything else of the payload. A failure of a subagent (its payload has `agent_id`) writes nothing, because the turn of the main agent goes on. The script prints
+  nothing and always exits with 0.
+
+A turn that ends with a line of the Claude Code process of the terminal is Failed, with the look and the notification described above, and it stays Failed until the agent works
+again (and, as Finished, it goes away when the keyboard focus rests in the terminal). The plugin reads the state files in the same flush that decides the end of a turn, so the row goes
+from Working to Failed and shows no Finished first. When the line is missing (a terminal tab that was open before the plugin loaded has no variable, a policy that disables the hooks,
+a line that comes late) the turn is Finished as before; a line that comes late turns that into Failed within a few seconds. A turn that you stop with Escape gives no line and is not
+Failed. A retry that succeeds gives no line either.
+
+### Grok and Codex: failed turns
+
+The title of Grok and of Codex says the same for a turn that failed (an API error, a usage limit, an expired login, no network, after the retries of the agent) as for one
+that completed, but each of them writes how a turn ended to a file of its own. The plugin only reads that file, once for each turn, in the flush that decides the end of a turn
+(about 0.3 s after the title leaves the mark of work), so the row goes from Working to Failed and shows no Finished first. It needs no hook, no question and no change of
+the settings or files of the agents, and it writes nothing.
+
+- Grok: `active_sessions.json` in `~/.grok` names the session of each Grok process, and the plugin reads the end of the `events.jsonl` of that session. A turn that ended with an
+  error has a record `turn_ended` with the `outcome` `error`; a normal end (`completed`) and an interrupt (`cancelled`, or no record) do not. Only the type, the `outcome` and the
+  time of the records `turn_started` and `turn_ended` are looked at.
+- Codex: a turn that ended with an error has a record `task_complete` with an `error` in the rollout file of its thread; a normal end has none, and an interrupt writes
+  `turn_aborted`. Only the type of the records `task_started`, `task_complete` and `turn_aborted`, whether `error` is there, and their time are looked at. A Codex that runs its own app
+  server (one started with `-c` options) logs each line of its thread under its own process id in `logs_<n>.sqlite`, and the thread of the user that it logged in the last seconds is the one.
+  A plain `codex`, a client of the managed app server (`codex app-server --managed-daemon`), leaves no thread under its own process id: its turn is found by the folder of the process
+  (read from the system, with `lsof` on macOS) and by the two moments at which the title went to work and back to rest, which a thread of the user in that folder must match to within
+  a second or two at its end (the agent writes the records a few milliseconds before the title changes) and not before the work began at its start (Codex shows the spinner while it starts, so a turn can begin seconds after the work was seen to begin). Exactly one such turn decides; none, or several that
+  disagree, leave the turn as it was. The databases are read with the `sqlite3` program, as the session history is. The same read gives the thread of the turn, which is the session id of the terminal
+  for the restore of agents (see Several Codex or Antigravity agents in one folder), and only when exactly one thread matches; the threads of `codex exec` are left out.
+
+The record counts only when it is the last turn of the file, it is dated not before the work began, and the process of the terminal is tied to exactly one session or turn. When one of these is not certain (no file, a file of another shape, a read that is not done
+within four seconds), the turn is shown as before, and a failure that a slow read finds later turns Finished into Failed while nobody has looked at the terminal and no new turn began; an older failure never marks a later turn. Failed then behaves as described above. Windows is not covered.
 
 ## Layout
 
@@ -422,7 +528,7 @@ is the same; the arrow has no context menu.
 
 Focus Mode is a button in the title of the tool window, and an action in Find Action. It is on at first, in every project window. A user who switches it off finds it off after an IDE restart. With it on, a terminal is not listed while its agent works, and a terminal without an
 agent is not listed. Every other terminal is listed: where an agent asks a question or a permission (Asks), where it
-has finished (Finished), where it waits for a background shell, and where it is idle. The harnesses that give the plugin
+has finished (Finished) or stopped with an error (Failed), where it waits for a background shell, and where it is idle. The harnesses that give the plugin
 no signal about their work (Gemini CLI, and Kimi Code while its hook is not added) are idle for the plugin, so their terminals are
 listed. The terminal that has the keyboard focus is listed too, also while its agent works and also when it has no agent,
 and its row stays while the keyboard focus is in the panel itself, in any project window, so that a click, a drag or the context menu on the row works (a press on a row moves the focus from the terminal into the panel), while a menu that the panel opened is open, and while the IDE is not the active application, until a component gets the focus; it goes when the focus goes to another terminal, to the editor or to another tool window; a click on a project row
@@ -518,18 +624,20 @@ name that a command changes while it runs is the name that is stored when the te
 ## Notifications
 
 The plugin tells the user when an agent waits for them, which is when the state of a terminal is Asks (the agent asks a
-question or a permission) or Finished (the agent has finished and the user has not looked at the terminal). Only Claude Code, Codex, Grok, Antigravity and Kimi Code with its hook added have these states, so only they notify; Gemini CLI, and Kimi Code without the hook, are listed with their mark and never notify. Each such terminal
+question or a permission), Finished (the agent has finished and the user has not looked at the terminal) or Failed (the agent stopped with an error and the user has not looked at the terminal). Only Claude Code, Codex, Grok, Antigravity and Kimi Code with its hook added have these states, so only they notify; Gemini CLI, and Kimi Code without the hook, are listed with their mark and never notify. Each such terminal
 gets one notification of the IDE. It names the project, as its title, and the agent and the terminal (`<agent> asks: <terminal>` or
-`<agent> finished: <terminal>`, for example `Claude Code asks: fix tests`; when the name of the terminal already holds the name of the
-agent, only `<agent> asks` or `<agent> finished`), has the mark of the agent (the two letters of its row) as its icon, has the action Switch to terminal, which runs the same code as the command of that name,
+`<agent> finished: <terminal>` or `<agent> stopped with an error: <terminal>`, for example `Claude Code asks: fix tests`; when the name of the terminal already holds the name of the
+agent, only `<agent> asks`, `<agent> finished` or `<agent> stopped with an error`), has the mark of the agent (the two letters of its row) as its icon, has the action Switch to terminal, which runs the same code as the command of that name,
 and is shown in the IDE window that the user is in, not in the window of the project of the terminal. When a dialog such as
 Settings is in front, or another application is active, the notification waits in the window that the user was in last. It goes
-away when the agent works or rests again, when the terminal gets the keyboard focus, when the action is used, when the terminal
+away when the agent works or rests again, when the keyboard focus rests in the terminal, when the action is used, when the terminal
 or its project closes and when the project is hidden. A terminal that has the keyboard focus does not notify, and it does not
-notify when the focus leaves it either, because the user has seen it. A hidden project is silent: no notification, and its
+notify when the focus leaves it either, because the user has seen it. The focus rests in a terminal when it stays there for 0.2 seconds: a terminal
+that the focus only passes through, for example on the way of Switch to terminal to another terminal, keeps its notification and its Finished or Failed, and the mark of the row
+and Focus Mode still follow the focus at once. A hidden project is silent: no notification, and its
 terminals are not counted. A terminal that already waits when the plugin starts, when a project opens or when a hidden project is
 shown does not notify, and neither does an agent that is found already waiting, because the plugin did not see it get there; such
-terminals are counted. A terminal that changes from Asks to Finished or back while it waits gets a new notification in place
+terminals are counted. A terminal that changes from one of these states to another while it waits gets a new notification in place
 of the old one. While the IDE is not the active application, the system also shows a notification for the same event, if
 Enable system notifications is on in the notification settings of the IDE. A click on it does what the action of the balloon does
 (in IDE 2026.1 a click on it does not switch to the terminal, because that platform has no click callback for system
@@ -542,21 +650,38 @@ click. On macOS the platform keeps the callback of a system notification (at mos
 plugin gives it is a `FutureTask` of the Java runtime that drops the code of the plugin when it has run or when the plugin ends. A
 click on a notification of an older version of the plugin does nothing. The IDE notifications are one group, AI Agent Dashboard: agents that ask or finish,
 in Settings | Appearance & Behavior | Notifications. The balloon stays on the screen until the user uses its action or closes it with the cross, and
-until the terminal stops waiting or gets the keyboard focus; it does not fade out after 10 seconds. The platform still closes a sticky balloon after
+until the terminal stops waiting or the keyboard focus rests in it; it does not fade out after 10 seconds. The platform still closes a sticky balloon after
 300 seconds of use of the IDE, counted from the first input after the balloon appeared (a balloon is not timed while the IDE is in the background or
 the pointer is over it), and it stays in the log then. When the user closes it with the cross, the platform also removes its entry from the log.
 When agents finish one after another, the platform merges the balloons of the group into one, the newest, with a link to the others; at most two
 balloons are on the screen. In that settings page the user switches the balloon off, chooses the ordinary balloon that fades out
 after 10 seconds, and turns on a sound, which plays once for each notification; the plugin has no settings and no sound of its own. A group
 that the user saved with an ordinary balloon before this behaviour (for example to turn on a sound) is changed to the sticky balloon once, and the
-sound and the log choices stay. The notifications are also kept in the log of the IDE until the terminal stops waiting. On macOS the icon of the IDE in the Dock shows the number of the terminals in Asks or
+sound and the log choices stay. The notifications are also kept in the log of the IDE until the terminal stops waiting. On macOS the icon of the IDE in the Dock shows the number of the terminals in Asks, Failed or
 Finished in the projects that are not hidden, whether the terminal has the focus or not, so that the number is what the panel
 shows; it shows also while the IDE is the active application, and it goes when no terminal waits or when the plugin is removed.
 The IDE clears the badge when it becomes active, so the plugin sets it again. Only macOS has this badge; on Windows and Linux
 the plugin does nothing for the count. There is no bounce of the Dock icon, no counter in the status bar and no item in the menu
 bar, because the platform has no public way to make a menu bar item.
 
+When the plugin notifies the user about a terminal, its row in the panel also flashes once, in the panel of every project window that
+is showing: the background takes the colour of the mark of the state (yellow for Asks, red for Failed, grey for Finished) at a low
+opacity, rises in about 0.15 seconds and fades out in about 1.5 seconds, under the text, so the name stays readable also on a hovered or
+a selected row. A collapsed project flashes its own row in place of the hidden row of the terminal, and with Focus Mode on a terminal that
+the mode does not list does the same. A terminal that only counts does not flash. While the IDE is not the active application the flash
+waits and plays when the user returns, if the agent still waits for the user then; several waiting flashes play together, once each. It ends at once when
+the terminal stops waiting or gets the keyboard focus, and a new notification of the same terminal starts it again. It does not depend on
+the notification of the IDE: a user who turned the notifications of the group off still gets it. A flash only paints: nothing is laid
+out, no row changes its size, place or order, only the flashing rows are repainted, and nothing runs while no row flashes. The frames that are described above
+mark the terminals themselves; the flash marks the row.
+
 ## Settings and storage
+
+The settings page is Settings | Tools | AI Agent Dashboard. The gear in the title of the panel, after Focus Mode, opens a short menu with the
+on/off options that you may want to change at work (the restore of the terminal layout, the frames and the flashes, in this order) as check items, with the same texts as on the page; a click
+changes the option at once and the menu stays open. The check item Play a sound for agent notifications, after them, is the "Play sound" choice of the IDE for the notification
+group of the agents (Settings | Appearance & Behavior | Notifications). The last item, All Settings…, opens the page. "Restore the terminal layout after a restart" is on by default; when it is off, the plugin does not change the layout of the Terminal tool window at the start of the IDE and does not store it. The option to open and close the panel in all
+project windows, the programs of the agents and the hooks, which need your consent, are only on the page.
 
 Collapsing or expanding a project or the Hidden group applies to all project windows and is kept across
 IDE restarts. A project that is opened again appears as the user left it: a collapsed project stays
@@ -601,8 +726,8 @@ It restores nothing without that action.
 project, the stored name of the tab, the place of the tab among the tabs of that name (the same name and place that find a terminal again
 for its order, counted in the order of the tabs of the Terminal tool window as you see them), the id of the harness and the session id when the plugin knows it: for Claude Code it comes from the field
 `sessionId` of its session file (see above); for another agent it is the session that the plugin itself opened from the menu of a project, or that it found by the process
-of the agent (Kimi Code, Grok), and that follows the live marker of the agent when its session changes with `/new`. After `/new` or `/resume` inside Codex or
-Antigravity the plugin keeps the session that it opened in that tab. A session that runs in another terminal is not offered for a second restore. The name is the one that the IDE stores for the tab, the name that you gave it or its default
+of the agent (Kimi Code, Grok), and that follows the live marker of the agent when its session changes with `/new`. For Codex it is the thread of its last turn and for Antigravity
+the conversation that the agent reports, see Several Codex or Antigravity agents in one folder below; until one is known, the session that the plugin opened in that tab stays. A session that runs in another terminal is not offered for a second restore. The name is the one that the IDE stores for the tab, the name that you gave it or its default
 name, and not the title that the agent sets while it runs. The plugin keeps no working directory (the IDE restores that for the tab), no
 command line, no argument, no title of a conversation and no text of a conversation. Only the tabs of the Terminal tool window are
 counted and recorded: the IDE restores no terminal of the editor area, so the agent of such a terminal is not recorded, and a terminal
@@ -655,7 +780,7 @@ startup script, is left alone, and the result tells so. It never types into a te
 or in which something runs already. When it is done it selects the tab that was selected before. The commands come from a fixed table, and no
 other text is typed:
 
-| Agent | With a session id | Without an id |
+| Agent | With a session id | Without an id, when the plugin cannot tell |
 |---|---|---|
 | Claude Code | `claude --resume <session id>` | `claude --continue` |
 | Codex | `codex resume <session id>` | `codex resume --last` |
@@ -663,6 +788,36 @@ other text is typed:
 | Antigravity | `agy --conversation <session id>` | `agy --continue` |
 | Kimi Code | `kimi -S <session id>` | `kimi --continue` |
 | Grok | `grok -r <session id>` | `grok -c` |
+
+An agent that had no session of its own before the restart is started anew, with the plain command of the agent (`claude`, `codex`, `gemini`, `agy`, `kimi`,
+`grok`, or the program that you chose), and never as the latest session of the folder, which is not its session. The plugin tells it from the stores of the
+agents: a stored session needs a message of the user, so an agent that showed its prompt only (Codex), had no conversation yet (Antigravity) or had no session
+yet (Kimi Code) has no session in its folder that was active after the agent began. When the stores show one session of that agent that was active after it
+began, the plugin takes it for the session of the agent, and the restore resumes it by its id, as for a session that the live marker of Kimi Code or Grok names.
+This is read, off the event dispatch thread and read-only, for an agent whose working directory is the folder of the project and whose start time is known; the
+directory is asked from the system once for each process. When several terminals run the same agent in the folder and a session was active after they began, the
+plugin cannot tell which has it, and the restore continues the latest session of the folder only for one terminal of that agent, as below. The same holds for an
+agent whose store the plugin does not read (Gemini CLI) and for an agent that runs in a folder other than the one of the project: nothing is known, and the log
+names the agents that are continued by guess. A record that the plugin made when it saw the agent at work in its terminal is never a fresh start.
+**Several Codex or Antigravity agents in one folder.** Codex and Antigravity keep no live marker, so the stores alone cannot tell which of several agents in one folder runs which
+session. The plugin takes each terminal's own session from the agent's own files, as soon as the agent has worked in it, and the restore then resumes it by its id (the table below)
+whatever else works in the folder:
+
+- Codex: the read that decides the end of a turn (see [Grok and Codex: failed turns](#grok-and-codex-failed-turns)) also tells which thread the turn belongs to. A Codex that holds its own thread
+  (one started with `-c` options) is tied to it by its process id. A plain `codex`, a client of the managed app server, is tied to the one thread of the folder whose turn began and ended at the moments at
+  which the title of that terminal went to work and back to rest. Two or three Codex terminals in one folder with overlapping turns are told apart by when their turns end. The id is taken only when exactly
+  one thread matches: terminals whose turns end together (within about two seconds) get no id from that turn, and neither does a terminal whose title was seen late. They keep what they had, and the next turn tries again.
+- Antigravity: the title script of the plugin (see Antigravity above) gets the id of the conversation from the agent, and when the conversation of a terminal is a new one (after the first message, after `/new`,
+  or when the user switches) it appends one line to the state file of that terminal's shell, which only the plugin reads. The line holds the process ids, the id and the time, and no text of the conversation. The
+  plugin takes the conversation of the agent process of that terminal. A conversation that another terminal holds is never taken for a second one.
+
+An id that is found this way is the session of the terminal for certain, and the guess from the stores (above) never replaces it. A terminal whose session cannot be found for certain gets no id and is restored as before.
+Nothing is polled for this: it is one read for each turn (Codex), and a line that the script writes (Antigravity). A Codex that has had no turn yet, and an Antigravity that has had no message yet, have no id of their own.
+
+An agent that was resumed by an id keeps that id in its record until it shows another session of its own, also when nothing was typed in it between two
+restarts. The id is the one that the plugin resumed, or the one that stands in the arguments of the agent process (`claude --resume <id>`, `codex resume <id>`,
+`agy --conversation <id>`, `kimi -S <id>`, `grok -r <id>`) when the user resumed it by hand; the arguments are read once for each process, and only an id of
+the shape of that agent counts.
 
 The commands without a session id continue the latest session of the directory of the tab, and they are used only when the terminal is the
 only one of that agent in the project, because two terminals would open the same session. A terminal without a session id is not restored when another terminal of the project runs the same agent. It is not restored either, and nothing is started, while an agent of that kind runs in the project or is being opened there (for example, after New Session): the latest session of the folder can be the one that runs, and a session is never resumed twice. The result says so, and the agent can be restored when the other one has ended. A restore that is asked for while another one runs is queued and runs after it, with what is still on offer. An agent that was
@@ -682,6 +837,10 @@ and it is made again from the agent that the plugin finds in that terminal. The 
 in Settings | Appearance & Behavior | Notifications. The offer is a sticky balloon: it stays until the user uses its action or closes it, as the notification of a
 waiting agent does (the same limit of 300 seconds of use of the IDE applies, and the log keeps the offer then). The result closes its balloon after 10 seconds. If the project closes while a restore runs, the restore is cancelled and
 nothing more is typed.
+
+**Panes of the Terminal tool window.** The IDE brings back the tabs of a split Terminal tool window in one pane. The plugin remembers the panes (their
+direction, their share, the tabs of each in order and the selected tab) and, in IDE 2026.2 and newer, builds them again once when the IDE has
+restored the tabs, unless you arranged the tabs before that. No tab is closed, renamed or restarted for it, and the offer to restore agents is not affected.
 
 ## Build
 
@@ -709,7 +868,7 @@ notification, the lookup of the tab of a content, the recursive content listener
 runs and does without it in 2026.1; the code is in `TerminalPlatformCompat.kt` and `WaitAlerts.kt`.
 
 `./gradlew test -PplatformVersion=2026.3.0.1` compiles the same sources against another IntelliJ IDEA and runs
-the tests in it; CI does this for the newest release. The plugin zip of a release is built without the property.
+the tests in it; the release workflow does this for the newest release. The plugin zip of a release is built without the property.
 
 `verifyPlugin` runs the Plugin Verifier against IntelliJ IDEA 2026.1.5.2, 2026.2.5.1 and 2026.3.0.1, and against
 WebStorm, PyCharm, PhpStorm and GoLand 2026.1.5.2 and 2026.3 (the builds are in `build.gradle.kts`). It lists compatibility problems and
@@ -748,6 +907,10 @@ The build writes a local repository for this:
 It builds the plugin and writes two files to `build/repository/`: the plugin zip and an
 `updatePlugins.xml` that describes that zip. The id, version and `since-build` in the descriptor
 are read from the plugin zip itself. The zip URL in the descriptor is relative to the descriptor.
+
+A build made this way shows its version in the header of the tool window, next to the name
+(`AI Agent Dashboard @ v1.3.7`), so that you can see which build is installed. The build that is
+released to JetBrains Marketplace shows the name alone.
 
 `./gradlew clean` deletes `build/repository/`, also when it is part of a longer command such as
 `./gradlew clean check buildPlugin buildPluginRepository verifyPlugin`. Run
@@ -818,7 +981,8 @@ On every pull request and on every push to `main`, GitHub Actions runs `./gradle
 (the linter, the tests and the plugin zip) in the job "Check and build", and the Plugin Verifier in
 eleven more jobs, one per IDE: "Verify the plugin (IU:261)", "(IU:262)", "(IU:263)", "(WS:261)", "(WS:263)", and the
 same two releases for PY, PS and GO. Each runs `./gradlew verifyPlugin -PverifyIdes=<product>:<release>`, so that a
-runner holds the distribution of one IDE and not of eleven. The job "Tests in the newest IDE" runs the tests
+runner holds the distribution of one IDE and not of eleven. These eleven jobs and the job "Tests in the newest IDE" run only in a public
+repository; the release workflow runs the same checks in any case. The job "Tests in the newest IDE" runs the tests
 against IDE 2026.3 (`-PplatformVersion`), because the job "Check and build" runs them in IDE 2026.1, and the plugin
 takes another path in some places there. The plugin zip and the Plugin Verifier reports are kept as artifacts of the run. A newer run
 of the same branch cancels the older one.

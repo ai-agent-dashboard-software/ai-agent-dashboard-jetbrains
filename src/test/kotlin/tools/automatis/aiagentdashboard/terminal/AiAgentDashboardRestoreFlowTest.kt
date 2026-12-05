@@ -153,6 +153,32 @@ class AiAgentDashboardRestoreFlowTest : BasePlatformTestCase() {
         assertEquals(setOf("grok", "codex"), expansion.agentRecords(projectId).map { it.harnessId }.toSet())
     }
 
+    // The agents had no session of their own when the IDE ended: a restore must not open the old sessions of the folder for them.
+    fun testAgentsThatHadNoSessionOfTheirOwnAreRestoredAsFreshStartsAndNotAsTheLatestSessionOfTheFolder() {
+        val agy = Harness("antigravity-cli", "Antigravity")
+        val kimi = Harness("kimi-code", "Kimi Code")
+        remember(
+            AgentRecord("one", 0, "antigravity-cli", null, fresh = true),
+            AgentRecord("two", 0, "codex", null, fresh = true),
+            AgentRecord("three", 0, "kimi-code", null, fresh = true),
+        )
+        val one = tab("one", agy)
+        val two = tab("two", codex)
+        val three = tab("three", kimi)
+        restartedWith(one, two, three)
+        source.listTabs()
+
+        assertEquals(listOf("agy", "codex", "kimi"), offeredCommands())
+
+        model.restoreAgents(projectId)
+        waitFor("the report of the restore") { reports.isNotEmpty() }
+
+        assertEquals(listOf("agy"), one.sent)
+        assertEquals(listOf("codex"), two.sent)
+        assertEquals(listOf("kimi"), three.sent)
+        assertEquals(List(3) { RestoreOutcome.RESTORED }, reports.single().results.map { it.outcome })
+    }
+
     // A restore by an id is a resume that the plugin made, as the history menu's is: the tracker must know which session runs there, so that the
     // history does not show it as unknown (a click would open a second copy) and the stored record keeps its id.
     fun testARestoreByTheIdOfASessionTellsTheTrackerWhichSessionRunsThere() {

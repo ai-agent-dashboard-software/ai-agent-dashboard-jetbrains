@@ -36,14 +36,18 @@ enum class AgentState {
 
     /** The harness completed its work and the user has not looked at the terminal since. */
     FINISHED,
+
+    /** The harness stopped because of an error (an API error, a usage limit, no network), and the user has not looked at the terminal since. */
+    FAILED,
 }
 
 // The states that the row of a collapsed project shows, the most important first. The other states show nothing there.
-private val SUMMARY_ORDER = arrayOf(AgentState.YOUR_TURN, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT)
+private val SUMMARY_ORDER =
+    arrayOf(AgentState.YOUR_TURN, AgentState.FAILED, AgentState.FINISHED, AgentState.WORKING, AgentState.EXTERNAL_WAIT)
 
 /**
  * The state that the row of a collapsed project shows for its [terminals]: the most important state among them, in the order
- * Your Turn, Finished, Working, External Wait (the clock of a background shell), and [AgentState.NONE], which shows nothing, when
+ * Your Turn, Failed, Finished, Working, External Wait (the clock of a background shell), and [AgentState.NONE], which shows nothing, when
  * every terminal is Idle or has no harness. Working is above the clock, because a session with a development server shows the
  * clock all the time and must not hide that another agent of the project works. It is the one place of this order. It allocates nothing. With [include] it looks only at the terminals that it accepts, which is how Focus
  * Mode summarises the terminals that it does not list.
@@ -90,6 +94,15 @@ internal fun summaryOf(
  * @property resuming the harness id and the session id of the session that the plugin resumed in this terminal, as soon as the command line
  * was sent and also before the agent is seen: the session is in use there, and no other terminal restores it. Null for a terminal in which the
  * plugin resumed nothing
+ * @property workedHere whether the agent that runs now was seen at work in this terminal by this run of the plugin. It is a sign that the agent has a
+ * session of its own, never a sign that it has none: a plugin that was updated after the agent worked has not seen it. False without an agent and for a
+ * new agent in the terminal
+ * @property noSessionOfItsOwn whether the stores of the agents show that the agent that runs now has no session of its own: no session of its agent was
+ * active in its folder since it began, see [tools.automatis.aiagentdashboard.history.OwnSessions]. False when that is not known, as for an agent whose
+ * store is not read, or whose session cannot be told from the ones of another agent of the same kind
+ * @property waitingSince the wall time in milliseconds at which the agent began to wait for the user, which is to enter Your Turn or Finished
+ * (see [AgentState.YOUR_TURN]), or null when it does not wait or the plugin did not see the wait begin. See
+ * [tools.automatis.aiagentdashboard.terminal.TerminalTracker]
  */
 data class TerminalEntry(
     val id: String,
@@ -103,6 +116,9 @@ data class TerminalEntry(
     val commandRan: Boolean = false,
     val conversationStarted: Boolean = false,
     val resuming: Pair<String, String>? = null,
+    val waitingSince: Long? = null,
+    val workedHere: Boolean = false,
+    val noSessionOfItsOwn: Boolean = false,
 ) {
     /** Whether the terminal is a tab of the Terminal tool window, which is whether it has a place among the tabs. */
     val inToolWindow: Boolean get() = tabPosition >= 0

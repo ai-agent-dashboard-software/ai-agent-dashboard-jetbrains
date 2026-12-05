@@ -21,14 +21,17 @@ class WaitingTerminalNotifications(
     init {
         StickyBalloonDefaults.migrate()
         val model = service<AiAgentDashboardModel>()
+        // The notifier follows the terminal that the focus rests on, not every terminal that the focus passes through, see [SeenFocus].
         val notifier =
             WaitingTerminalNotifier(
                 projects = model.projects,
-                focused = model.focusedTerminal,
+                focused = model.seenTerminal,
                 alerts = IdeWaitAlerts(),
                 badge = TaskbarDockBadge(),
                 activity = ApplicationIdeActivity(),
                 switchTo = model::focusTerminal,
+                flasher = model.callFlashers,
+                frameFlasher = model.frameFlashes,
             )
         // The notifier is a child of this service, so that the disposal of the service also removes the listener that the notifier
         // connected to the message bus: the connection is disposed with its parent, and the notifier is that parent.

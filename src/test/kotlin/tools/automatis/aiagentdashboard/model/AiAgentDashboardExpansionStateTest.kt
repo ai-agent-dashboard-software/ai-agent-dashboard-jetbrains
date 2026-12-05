@@ -442,6 +442,36 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
         )
     }
 
+    fun testAnAgentThatHadNoSessionOfItsOwnIsStoredAsFreshAndComesBackFresh() {
+        val expansionState = AiAgentDashboardExpansionState()
+        expansionState.setAgentRecords(
+            "/a",
+            listOf(AgentRecord("Local", 0, "codex", null, fresh = true), AgentRecord("build", 0, "codex", null)),
+        )
+
+        val xml = serialised(expansionState)
+        val reopened = AiAgentDashboardExpansionState()
+        load(reopened, xml)
+
+        assertTrue(xml, xml.contains("""<agent fresh="true" harness="codex" name="Local" />"""))
+        assertTrue("a record that has a session is written as it always was", xml.contains("""<agent harness="codex" name="build" />"""))
+        assertEquals(
+            listOf(AgentRecord("Local", 0, "codex", null, fresh = true), AgentRecord("build", 0, "codex", null)),
+            reopened.agentRecords("/a"),
+        )
+    }
+
+    fun testARecordWithAnIdIsNeverFreshWhateverTheFileSays() {
+        val expansionState = AiAgentDashboardExpansionState()
+
+        load(
+            expansionState,
+            """<component><agents path="/a"><agent name="c" ordinal="0" harness="codex" sessionId="$codexId" fresh="true" /></agents></component>""",
+        )
+
+        assertEquals(listOf(AgentRecord("c", 0, "codex", codexId)), expansionState.agentRecords("/a"))
+    }
+
     fun testTheIdOfAnyHarnessIsKeptByTheShapeOfThatHarness() {
         val expansionState = AiAgentDashboardExpansionState()
 

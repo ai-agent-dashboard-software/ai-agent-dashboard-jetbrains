@@ -115,10 +115,130 @@ class AgyHookScriptTest {
 
     @Test
     fun anEventThatIsNotOursWritesNothingAndAnswersAnEmptyObject() {
-        val run = run("stop", """{"hookEventName":"Stop"}""")
+        val run = run("other", """{"hookEventName":"Stop"}""")
 
         assertEquals(Run(0, "{}\n"), run)
         assertEquals(emptyList<String>(), lines())
+    }
+
+    // A Stop payload of the shape of the documentation, with the text of the error, the prompt and the paths, which are never copied.
+    private fun stop(
+        reason: String,
+        conversation: String = """"conversationId":"c1","rootConversationId":"c1"""",
+        prompt: String = "private prompt",
+    ) = """{"executionNum":0,"terminationReason":"$reason","error":"503 Service Unavailable: secret detail","fullyIdle":true,""" +
+        """"continuationActive":false,$conversation,"workspacePaths":["/work/secret"],"transcriptPath":"/x/secret.json",""" +
+        """"hookEventName":"Stop","cwd":"/work","modelName":"m","lastUserInput":"$prompt"}"""
+
+    private val allowed = "{\"decision\":\"allow\"}\n"
+
+    @Test
+    fun aStopThatEndedWithAnErrorWritesOneLineWithTheEventAndNothingOfThePayload() {
+        val run = run("stop", stop("ERROR"))
+
+        assertEquals(Run(0, allowed), run)
+        val written = lines().single().split(' ')
+        assertEquals(4, written.size)
+        assertEquals(listOf("StopFailure", "-"), written.subList(1, 3))
+        assertTrue(written[3].all(Char::isDigit))
+        assertTrue(written[0].split(',').all { it.all(Char::isDigit) })
+        val text = Files.readString(state)
+        assertFalse(text.contains("secret"))
+        assertFalse(text.contains("private"))
+        assertFalse(text.contains("Service Unavailable"))
+    }
+
+    @Test
+    fun aStopThatAnswersNeverKeepsTheAgentGoing() {
+        for (reason in listOf("ERROR", "NO_TOOL_CALL", "USER_CANCELED")) {
+            val output = run("stop", stop(reason)).output
+
+            assertEquals(reason, allowed, output)
+            assertFalse(reason, output.contains("continue"))
+        }
+    }
+
+    @Test
+    fun aStopThatIsNoErrorWritesNothing() {
+        for (reason in listOf("NO_TOOL_CALL", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "USER_CANCELED")) {
+            assertEquals(reason, Run(0, allowed), run("stop", stop(reason)))
+        }
+        assertEquals(emptyList<String>(), lines())
+    }
+
+    @Test
+    fun aTextOfThePayloadThatLooksLikeTheFieldIsNotTheField() {
+        // The quotation marks of a text are escaped, so the key and the value cannot come from a text.
+        val text = """a \"terminationReason\":\"ERROR\" and \"rootConversationId\":\"other\" b"""
+
+        run("stop", stop("NO_TOOL_CALL", prompt = text))
+        assertEquals(emptyList<String>(), lines())
+
+        run("stop", stop("ERROR", prompt = text))
+        assertEquals(1, lines().size)
+    }
+
+    @Test
+    fun aStopOfASubagentWritesNothingAndAStopOfTheMainConversationDoes() {
+        run("stop", stop("ERROR", """"conversationId":"child-1","rootConversationId":"root-1""""))
+        assertEquals("a conversation that is not the root", emptyList<String>(), lines())
+
+        run("stop", stop("ERROR", """"rootConversationId":"root-1","conversationId":"child-1""""))
+        assertEquals("in the other order", emptyList<String>(), lines())
+
+        run("stop", stop("ERROR", """"conversationId":"root-1","rootConversationId":"root-1""""))
+        assertEquals("the root itself", 1, lines().size)
+    }
+
+    @Test
+    fun whenTheRootCannotBeToldTheStopCounts() {
+        run("stop", stop("ERROR", """"conversationId":"c1""""))
+        run("stop", stop("ERROR", """"conversationId":"c1","rootConversationId":"""""))
+        run("stop", stop("ERROR", ""))
+
+        assertEquals(3, lines().size)
+    }
+
+    @Test
+    fun aStopPayloadThatIsSpacedOrOnSeveralLinesIsRead() {
+        run("stop", "{\n  \"terminationReason\": \"ERROR\",\n  \"conversationId\": \"a\",\n  \"rootConversationId\": \"b\"\n}\n")
+        assertEquals(emptyList<String>(), lines())
+
+        run("stop", "{\n  \"terminationReason\": \"ERROR\",\n  \"conversationId\": \"a\",\n  \"rootConversationId\": \"a\"\n}\n")
+        assertEquals(1, lines().size)
+    }
+
+    @Test
+    fun aStopWithoutTheVariableWritesNothingAndAStopThatCannotBeWrittenIsSilent() {
+        assertEquals(Run(0, allowed), run("stop", stop("ERROR"), stateFile = null))
+        assertEquals(emptyList<String>(), lines())
+
+        assertEquals(Run(0, allowed), run("stop", stop("ERROR"), stateFile = dir.resolve("missing/file").toString()))
+    }
+
+    @Test
+    fun aStopWithAnOddPayloadStillAnswersAndExitsWithZero() {
+        for (payload in listOf("", "not json", "{", "\u0000\u0001")) {
+            assertEquals(payload, Run(0, allowed), run("stop", payload))
+        }
+        assertEquals(emptyList<String>(), lines())
+    }
+
+    @Test
+    fun linesOfEveryEventAreAcceptedByTheParserOfTheReaderInEveryShell() {
+        for (shell in shells()) {
+            Files.deleteIfExists(state)
+            run("pre", pre, shell)
+            run("stop", stop("ERROR"), shell)
+            run("post", pre, shell)
+
+            assertEquals(
+                shell,
+                listOf(AgyEvent.PreToolUse, AgyEvent.StopFailure, AgyEvent.PostToolUse),
+                lines().map { AgyHookLine.parse(it)?.event },
+            )
+            assertEquals(shell, listOf("toolu_01", null, "toolu_01"), lines().map { AgyHookLine.parse(it)?.callId })
+        }
     }
 
     @Test

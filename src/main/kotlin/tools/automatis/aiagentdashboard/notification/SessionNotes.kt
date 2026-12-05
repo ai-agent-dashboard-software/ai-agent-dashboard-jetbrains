@@ -7,7 +7,6 @@ import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.util.text.StringUtil
 import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
-import tools.automatis.aiagentdashboard.withPluginIcon
 
 /** The id of the notification group of the session history in `plugin.xml`. The user's choices for the group (balloon, sticky, log) are stored under it. */
 internal const val SESSION_NOTIFICATION_GROUP_ID = "AiAgentDashboard.SessionHistory"
@@ -35,7 +34,7 @@ internal object SessionNotes {
                 StringUtil.escapeXmlEntities(WaitingTexts.plainName(title)),
                 AiAgentDashboardBundle.message("aiAgentDashboard.session.runningOutside"),
                 NotificationType.INFORMATION,
-            ).withPluginIcon()
+            ).forPlugin(project)
             .notify(project)
     }
 
@@ -55,7 +54,7 @@ internal object SessionNotes {
                 StringUtil.escapeXmlEntities(productName),
                 AiAgentDashboardBundle.message("aiAgentDashboard.session.programNotUsable", productName),
                 NotificationType.WARNING,
-            ).withPluginIcon()
+            ).forPlugin(project)
             .notify(project)
     }
 
@@ -76,7 +75,7 @@ internal object SessionNotes {
                 StringUtil.escapeXmlEntities(productName),
                 AiAgentDashboardBundle.message("aiAgentDashboard.session.notStarted", productName),
                 NotificationType.WARNING,
-            ).withPluginIcon()
+            ).forPlugin(project)
             .notify(project)
     }
 }

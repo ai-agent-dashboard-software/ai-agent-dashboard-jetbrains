@@ -1,6 +1,7 @@
 package tools.automatis.aiagentdashboard.kimi
 
 import tools.automatis.aiagentdashboard.hooks.HookAgent
+import tools.automatis.aiagentdashboard.hooks.HookFormat
 import tools.automatis.aiagentdashboard.hooks.HookInstalling
 import tools.automatis.aiagentdashboard.hooks.HookOutcome
 import tools.automatis.aiagentdashboard.hooks.HookRefusal
@@ -54,7 +55,11 @@ internal class KimiHookInstaller(
         val directory = homeDirectory() ?: return HookStatus.NOT_INSTALLED
         return try {
             val settings = readSettings(directory) ?: return HookStatus.UNKNOWN
-            if (KimiConfigBlock.isPresent(settings.text)) HookStatus.ADDED else HookStatus.NOT_ADDED
+            when {
+                !KimiConfigBlock.isReadable(settings.text) -> HookStatus.UNKNOWN
+                KimiConfigBlock.isPresent(settings.text) -> HookStatus.ADDED
+                else -> HookStatus.NOT_ADDED
+            }
         } catch (_: IOException) {
             HookStatus.UNKNOWN
         }
@@ -62,10 +67,17 @@ internal class KimiHookInstaller(
 
     override fun add(): HookOutcome = change(adding = true)
 
+    override fun isOutdated(): Boolean {
+        val directory = homeDirectory() ?: return false
+        return HookFormat.of(scriptFile(directory)) < KimiHookScript.FORMAT
+    }
+
     override fun remove(): HookOutcome = change(adding = false)
 
     private fun change(adding: Boolean): HookOutcome {
         val directory = homeDirectory() ?: return HookOutcome.NotInstalled
+        // A script with a higher number comes from a newer plugin, which an older one never replaces, and neither its list of events.
+        if (adding && HookFormat.of(scriptFile(directory)) > KimiHookScript.FORMAT) return HookOutcome.Nothing
         return try {
             val settings = readSettings(directory) ?: return HookOutcome.Refused(HookRefusal.NOT_TEXT)
             val scriptFile = scriptFile(directory)
@@ -193,7 +205,7 @@ internal class KimiHookInstaller(
 
     private fun refusalOf(reason: KimiConfigBlock.Reason): HookRefusal =
         when (reason) {
-            KimiConfigBlock.Reason.DAMAGED_BLOCK -> HookRefusal.DAMAGED_BLOCK
+            KimiConfigBlock.Reason.UNREADABLE -> HookRefusal.UNREADABLE
             KimiConfigBlock.Reason.OTHER_HOOKS -> HookRefusal.OTHER_HOOKS
             KimiConfigBlock.Reason.NOT_TEXT -> HookRefusal.NOT_TEXT
             KimiConfigBlock.Reason.BAD_PATH -> HookRefusal.BAD_PATH

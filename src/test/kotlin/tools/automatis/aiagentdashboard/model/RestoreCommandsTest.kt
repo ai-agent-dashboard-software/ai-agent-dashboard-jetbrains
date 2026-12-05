@@ -18,6 +18,58 @@ class RestoreCommandsTest {
         name: String = "tab $id",
     ) = MatchedAgent(id, name, AgentRecord("Local", 0, harness, sessionId), ideStarted = false)
 
+    private fun fresh(
+        harness: String,
+        id: String = harness,
+    ) = MatchedAgent(id, "tab $id", AgentRecord("Local", 0, harness, null, fresh = true), ideStarted = false)
+
+    @Test
+    fun anAgentThatHadNoSessionOfItsOwnIsStartedFreshWhateverItsHarnessAndHoweverManyThereAre() {
+        val steps =
+            planRestore(
+                listOf(
+                    fresh("codex", "a"),
+                    fresh("codex", "b"),
+                    fresh("antigravity-cli"),
+                    fresh("kimi-code"),
+                    fresh("grok"),
+                    fresh("gemini-cli"),
+                    fresh("claude-code"),
+                ),
+            )
+
+        assertEquals(listOf("codex", "codex", "agy", "kimi", "grok", "gemini", "claude"), steps.map { it.commandLine })
+        assertEquals(List(7) { null }, steps.map { it.skip })
+        assertEquals(List(7) { true }, steps.map { it.freshStart })
+        assertEquals(List(7) { null }, steps.map { it.sessionId })
+    }
+
+    @Test
+    fun aFreshAgentDoesNotKeepAnAgentThatContinuesFromBeingTheOnlyOneOfItsHarness() {
+        val steps = planRestore(listOf(matched("codex", id = "a"), fresh("codex", "b")))
+
+        assertEquals(listOf("codex resume --last", "codex"), steps.map { it.commandLine })
+        assertEquals(listOf(null, null), steps.map { it.skip })
+    }
+
+    @Test
+    fun theHarnessesThatAreContinuedByGuessAreTheStepsWithoutAnIdThatAreNotFreshStarts() {
+        val steps =
+            planRestore(
+                listOf(
+                    matched("codex", id = "a"),
+                    fresh("antigravity-cli", "b"),
+                    matched("claude-code", first, "c"),
+                    matched("kimi-code", id = "d"),
+                    matched("grok", id = "e"),
+                    matched("grok", id = "f"),
+                ),
+            )
+
+        // Two groks would open one session: they are skipped and guessed from nothing.
+        assertEquals(listOf("codex", "kimi-code"), guessedContinues(steps))
+    }
+
     @Test
     fun theTableHasTheCommandOfEachHarnessThatContinuesTheLatestSession() {
         assertEquals("claude --continue", RestoreCommands.continueLatest("claude-code"))

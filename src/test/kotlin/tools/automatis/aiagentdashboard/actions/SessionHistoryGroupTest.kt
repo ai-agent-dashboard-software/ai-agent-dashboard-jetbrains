@@ -122,7 +122,8 @@ class SessionHistoryGroupTest : BasePlatformTestCase() {
         history: SessionHistory?,
         installed: List<Harness>? = threeInstalled,
         steps: List<RestoreStep> = emptyList(),
-    ) = SessionHistoryGroup({ installed }, { steps }, { history })
+        terminalOffers: (TerminalTarget) -> Boolean = { false },
+    ) = SessionHistoryGroup({ installed }, { steps }, { history }, terminalOffers)
 
     // The children as a menu shows them: the title of a separator in angle brackets, a plain separator as a dash, a submenu with its items.
     private fun shape(children: List<AnAction>): List<Any> =
@@ -162,13 +163,76 @@ class SessionHistoryGroupTest : BasePlatformTestCase() {
                 stored("kimi-code", 5, 60 * 24 * 21),
             )
 
-    fun testGroupOnlyForProjectTarget() {
+    fun testGroupOnlyForProjectTargetAndForTerminalThatOffersTheSessions() {
         val group = groupOver(threeAgents)
 
         assertTrue(updated(group, contextOf(target)).isEnabledAndVisible)
         assertFalse(updated(group, contextOf(null as ProjectEntry?)).isEnabledAndVisible)
         assertFalse(updated(group, contextOf(TerminalTarget("/work/alpha", "t1"))).isEnabledAndVisible)
         assertEquals(emptyList<AnAction>(), childrenOf(group, contextOf(TerminalTarget("/work/alpha", "t1"))))
+    }
+
+    private val shellTerminal = TerminalTarget("/work/alpha", "t1")
+
+    private fun menuOfTheTerminal(
+        history: SessionHistory? = threeAgents,
+        steps: List<RestoreStep> = emptyList(),
+    ) = groupOver(history, steps = steps, terminalOffers = { it == shellTerminal })
+
+    fun testTheMenuOfATerminalAtItsPromptHasTheGroupOfTheProjectUnderTheTitleTerminal() {
+        val group = menuOfTheTerminal()
+        val context = contextOf(shellTerminal)
+
+        assertTrue(updated(group, context).isEnabledAndVisible)
+        assertEquals(
+            listOf("<Recently Closed>", "session", "session", "session", "<Agents>", "Claude Code", "Codex", "Kimi Code", "<Terminal>"),
+            shape(childrenOf(group, context)).map { if (it is Pair<*, *>) it.first else it },
+        )
+        assertFalse("another terminal", updated(group, contextOf(TerminalTarget("/work/alpha", "t2"))).isEnabledAndVisible)
+    }
+
+    // The agents to restore are for the other terminals: inside one terminal the first part is the newest closed sessions.
+    fun testTheMenuOfATerminalLeavesOutWhatRestoresOtherTerminals() {
+        val group = menuOfTheTerminal(steps = listOf(step("t2", "codex"), step("t3", "grok")))
+
+        val children = childrenOf(group, contextOf(shellTerminal))
+
+        assertTrue(children.none { it is RestoreAllAction || it is RestoreAgentItem })
+        assertEquals(3, children.count { it is OpenSessionAction })
+        assertFalse(children.any { it is Separator && it.text.isNullOrEmpty() })
+    }
+
+    fun testEveryItemOfTheMenuOfATerminalIsForThatTerminal() {
+        val children = childrenOf(menuOfTheTerminal(), contextOf(shellTerminal))
+        val menus = children.filterIsInstance<DefaultActionGroup>()
+        val items =
+            children.filterIsInstance<OpenSessionAction>() +
+                menus.flatMap { it.getChildren(null).toList() }.filter { it is OpenSessionAction || it is NewSessionAction }
+
+        assertTrue(items.isNotEmpty())
+        assertTrue(items.all { updated(it, contextOf(shellTerminal)).description?.contains("this terminal") == true })
+    }
+
+    fun testTheMenuOfATerminalIsToldThatItShowsLoadingAsTheMenuOfAProjectIs() {
+        val state = tools.automatis.aiagentdashboard.ProjectMenuState()
+        val context =
+            SimpleDataContext
+                .builder()
+                .add(AiAgentDashboardPanel.TARGET_TERMINAL, shellTerminal)
+                .add(AiAgentDashboardPanel.PROJECT_MENU_STATE, state)
+                .build()
+
+        val children = childrenOf(menuOfTheTerminal(historyOf(stored("claude-code", 1, 12), looked = false)), context)
+
+        assertSame(LoadingSessionsAction, children[1])
+        assertTrue(state.loadingShown)
+    }
+
+    fun testATerminalOfAProjectWithNothingToStartHasNoGroupAndNoSeparator() {
+        val group = groupOver(historyOf(), installed = emptyList(), terminalOffers = { true })
+
+        assertFalse(updated(group, contextOf(shellTerminal)).isEnabledAndVisible)
+        assertEquals(emptyList<AnAction>(), childrenOf(group, contextOf(shellTerminal)))
     }
 
     fun testTopThreeThenAgentSubmenusEachUnderItsTitle() {
@@ -541,7 +605,7 @@ class SessionHistoryGroupTest : BasePlatformTestCase() {
     fun testNewSessionCallsTheModelWithTheProjectAndTheAgent() {
         val opened = mutableListOf<Pair<String, String>>()
         val action =
-            NewSessionAction("/work/alpha", "codex", { project, harness -> opened.add(project to harness) }) { block ->
+            NewSessionAction("/work/alpha", "codex", open = { project, harness -> opened.add(project to harness) }) { block ->
                 kotlinx.coroutines.runBlocking { block() }
             }
 

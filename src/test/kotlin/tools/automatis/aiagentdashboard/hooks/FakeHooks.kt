@@ -9,11 +9,19 @@ internal class FakeInstaller(
     var adds = 0
     var removes = 0
 
+    /** Whether the files that are installed are older than the files of this plugin: an add brings them up to date. */
+    var outdated = false
+
     override fun status() = status
+
+    override fun isOutdated() = outdated
 
     override fun add(): HookOutcome {
         adds++
-        if (outcome == HookOutcome.Done) status = HookStatus.ADDED
+        if (outcome == HookOutcome.Done) {
+            status = HookStatus.ADDED
+            outdated = false
+        }
         return outcome
     }
 

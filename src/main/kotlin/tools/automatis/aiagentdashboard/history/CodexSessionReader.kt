@@ -35,7 +35,7 @@ internal class CodexSessionReader(
                        COALESCE(updated_at_ms, updated_at * 1000) AS active
                 FROM threads
                 WHERE cwd = ? AND archived = 0 AND source <> 'exec'
-                  AND (thread_source = 'user' OR (thread_source IS NULL AND source IN ('cli', 'vscode')))
+                  AND $USER_THREAD
                 ORDER BY active DESC
                 LIMIT ?
                 """.trimIndent(),
@@ -53,24 +53,39 @@ internal class CodexSessionReader(
         return rows.filterNotNull().sortedByDescending { it.lastActive }.take(limit)
     }
 
-    // The newest database of the format family: state_5.sqlite before state_6.sqlite.
-    private fun database(): Path? =
-        try {
-            Files.newDirectoryStream(home.resolve(".codex"), "state_*.sqlite").use { files ->
-                files
-                    .mapNotNull { file -> NAME.matchEntire(file.fileName.toString())?.let { it.groupValues[1].toInt() to file } }
-                    .maxByOrNull { it.first }
-                    ?.second
-            }
-        } catch (_: java.io.IOException) {
-            null
-        }
+    private fun database(): Path? = newestCodexDatabase(home.resolve(".codex"), "state")
 
     private companion object {
         const val TEXT = 300
 
         // Threads that are not sessions of the user are dropped after the query, so some more are asked for.
         const val OVERFETCH = 3
-        val NAME = Regex("state_(\\d{1,6})\\.sqlite")
+    }
+}
+
+/**
+ * The condition on the `threads` table that selects the threads of a user: [CodexSessionReader] lists them, and [tools.automatis.aiagentdashboard.codex.CodexTurns]
+ * reads the turns of them only. A thread of an older Codex that has no `thread_source` counts when it came from the terminal or the editor.
+ */
+internal const val USER_THREAD = "(thread_source = 'user' OR (thread_source IS NULL AND source IN ('cli', 'vscode')))"
+
+/**
+ * The newest database of a format family in [codex] (`.codex`): `state_5.sqlite` before `state_6.sqlite`, for the [prefix] `state`. The number
+ * grows when Codex changes the format of the file.
+ */
+internal fun newestCodexDatabase(
+    codex: Path,
+    prefix: String,
+): Path? {
+    val name = Regex("${Regex.escape(prefix)}_(\\d{1,6})\\.sqlite")
+    return try {
+        Files.newDirectoryStream(codex, "${prefix}_*.sqlite").use { files ->
+            files
+                .mapNotNull { file -> name.matchEntire(file.fileName.toString())?.let { it.groupValues[1].toInt() to file } }
+                .maxByOrNull { it.first }
+                ?.second
+        }
+    } catch (_: java.io.IOException) {
+        null
     }
 }

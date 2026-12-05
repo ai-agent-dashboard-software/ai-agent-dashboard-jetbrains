@@ -20,6 +20,9 @@ class FakeTerminalSource : TerminalSource {
     private val tabsListedListeners = mutableListOf<(TerminalHandle?) -> Unit>()
     private val registrations = RegistrationCounter()
 
+    /** The panes of the tool window that the source gives, or null for a source that has none. */
+    override var panes: ToolWindowPanes? = null
+
     /** What the restore did to the source, in order: the shown tool window and the kept selection are the source's work. */
     val restoreEvents = mutableListOf<String>()
 
@@ -47,7 +50,7 @@ class FakeTerminalSource : TerminalSource {
     /** What [openTab] gives: the terminal of the new tab, or null for a source that has none. */
     var tabToOpen: (Path, String) -> FakeTerminal? = { _, name -> FakeTerminal(name) }
 
-    override fun openTab(
+    override suspend fun openTab(
         directory: Path,
         name: String,
     ): TerminalHandle? {
@@ -196,12 +199,32 @@ class FakeTerminal(
     override suspend fun send(
         commandLine: String,
         stillAllowed: () -> Boolean,
+    ): Boolean = sendChecked(commandLine, stillAllowed, emptyPromptOnly = false)
+
+    override suspend fun sendToEmptyPrompt(
+        commandLine: String,
+        stillAllowed: () -> Boolean,
+    ): Boolean = sendChecked(commandLine, stillAllowed, emptyPromptOnly = true)
+
+    /** Whether the user typed something at the prompt, which a line that goes to an empty prompt must not be added to. */
+    var typedAtPrompt = false
+
+    /** The directory that the shell integration reports, or null while it reports none. */
+    override var currentDirectory: String? = null
+
+    override val atPrompt: Boolean get() = ready { true } && promptReady
+
+    private fun sendChecked(
+        commandLine: String,
+        stillAllowed: () -> Boolean,
+        emptyPromptOnly: Boolean,
     ): Boolean {
         sendFails?.let { throw it }
         if (!ready(stillAllowed)) return false
         duringChildQuery()
         // As the real terminal does: everything is asked again after the question that suspends, and the line goes in the same turn.
         if (!ready(stillAllowed)) return false
+        if (emptyPromptOnly && (typedAtPrompt || !promptReady)) return false
         journal?.add("send $title")
         sentAt = System.nanoTime()
         sent += commandLine

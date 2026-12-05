@@ -6,6 +6,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.RowIcon
 import tools.automatis.aiagentdashboard.AiAgentDashboardBundle
 import tools.automatis.aiagentdashboard.AiAgentDashboardIcons
 import tools.automatis.aiagentdashboard.HarnessMarkIcon
@@ -58,7 +59,8 @@ class WaitingNotificationTest : BasePlatformTestCase() {
 
     fun testTheBalloonOfATerminalWithAHarnessHasTheMarkOfTheHarnessAndOtherwiseTheIconOfThePlugin() {
         for ((harness, letters) in listOf(claude to "CC", kimi to "KM", Harness("antigravity-cli", "Antigravity") to "AG")) {
-            val icon = alerts.createNotification(WaitingAlert("alpha", "t", AgentState.YOUR_TURN, harness)) {}.icon
+            // The icon is held by a platform icon that lets go of it when the notification expires, see [forPlugin].
+            val icon = (alerts.createNotification(WaitingAlert("alpha", "t", AgentState.YOUR_TURN, harness)) {}.icon as RowIcon).getIcon(0)
 
             assertTrue("$harness", icon is HarnessMarkIcon)
             assertEquals(letters, (icon as HarnessMarkIcon).mark.letters)
@@ -66,7 +68,7 @@ class WaitingNotificationTest : BasePlatformTestCase() {
         }
         val withoutHarness = alerts.createNotification(alert(terminal = "t")) {}
 
-        assertSame(AiAgentDashboardIcons.ToolWindow, withoutHarness.icon)
+        assertSame(AiAgentDashboardIcons.ToolWindow, (withoutHarness.icon as RowIcon).getIcon(0))
     }
 
     fun testTheContentOfAFinishedAgent() {

@@ -118,22 +118,6 @@ internal class GrokSessionReader(
         return runs
     }
 
-    // What `encodeURIComponent` of JavaScript does: every UTF-8 byte but a letter, a digit and `-_.!~*'()` becomes `%` and two capital hex digits.
-    private fun encodeUriComponent(text: String): String {
-        val out = StringBuilder()
-        for (byte in text.toByteArray(Charsets.UTF_8)) {
-            val c = byte.toInt() and 0xFF
-            if (c < 128 &&
-                (Character.isLetterOrDigit(c) || c.toChar() in "-_.!~*'()")
-            ) {
-                out.append(c.toChar())
-            } else {
-                out.append("%%%02X".format(c))
-            }
-        }
-        return out.toString()
-    }
-
     private companion object {
         const val SUMMARY_SIZE = 1024 * 1024
         const val ACTIVE_SIZE = 256 * 1024
@@ -141,4 +125,20 @@ internal class GrokSessionReader(
         const val MAX_SESSIONS = 5000
         val HIDDEN_KINDS = setOf("headless", "subagent", "subagent_resume")
     }
+}
+
+// What `encodeURIComponent` of JavaScript does: every UTF-8 byte but a letter, a digit and `-_.!~*'()` becomes `%` and two capital hex digits.
+internal fun encodeUriComponent(text: String): String {
+    val out = StringBuilder()
+    for (byte in text.toByteArray(Charsets.UTF_8)) {
+        val c = byte.toInt() and 0xFF
+        if (c < 128 &&
+            (Character.isLetterOrDigit(c) || c.toChar() in "-_.!~*'()")
+        ) {
+            out.append(c.toChar())
+        } else {
+            out.append("%%%02X".format(c))
+        }
+    }
+    return out.toString()
 }

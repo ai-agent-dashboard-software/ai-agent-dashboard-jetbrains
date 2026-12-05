@@ -151,4 +151,78 @@ class HookHealTest {
 
         assertEquals(emptyList<String>(), alerts.events)
     }
+
+    // Another IDE with an older version of the plugin wrote its files over ours: the next look while the agent runs puts ours back, once.
+    @Test
+    fun filesThatAnOlderPluginWroteAreBroughtUpToDateWhileTheAgentRuns() {
+        see(agyHarness)
+        agy.adds = 0
+        agy.outdated = true
+        now += HookOffer.HEAL_INTERVAL_MS
+
+        see(agyHarness)
+        now += HookOffer.HEAL_INTERVAL_MS
+        see(agyHarness)
+        now += HookOffer.HEAL_INTERVAL_MS
+        see(agyHarness)
+
+        assertEquals(1, agy.adds)
+        assertEquals(emptyList<String>(), alerts.events)
+    }
+
+    @Test
+    fun filesThatAreCurrentOrNewerAreNeverWritten() {
+        see(kimiHarness, agyHarness)
+        kimi.adds = 0
+        agy.adds = 0
+
+        repeat(5) {
+            now += HookOffer.HEAL_INTERVAL_MS
+            see(kimiHarness, agyHarness)
+        }
+
+        assertEquals(0, kimi.adds)
+        assertEquals(0, agy.adds)
+    }
+
+    @Test
+    fun outdatedFilesOfAHookThatTheUserRemovedOrWithoutTheAgreementAreLeftAlone() {
+        see(kimiHarness)
+        kimi.adds = 0
+        kimi.outdated = true
+        consent.setRemovedByUser("kimi-code", true)
+        now += HookOffer.HEAL_INTERVAL_MS
+        see(kimiHarness)
+        consent.setRemovedByUser("kimi-code", false)
+        consent.agreed = false
+        now += HookOffer.HEAL_INTERVAL_MS
+        see(kimiHarness)
+        consent.agreed = true
+        consent.declined = true
+        now += HookOffer.HEAL_INTERVAL_MS
+        see(kimiHarness)
+
+        assertEquals(0, kimi.adds)
+    }
+
+    @Test
+    fun outdatedFilesAreLookedAtOnlyForAnAgentThatRunsAndNotMoreOftenThanTheInterval() {
+        see(kimiHarness)
+        kimi.adds = 0
+        agy.adds = 0
+        kimi.outdated = true
+        agy.outdated = true
+        kimi.outcome = HookOutcome.Refused(HookRefusal.CHANGED_MEANWHILE)
+
+        see(kimiHarness)
+        now += HookOffer.HEAL_INTERVAL_MS - 1
+        see(kimiHarness)
+        assertEquals(0, kimi.adds)
+        now += 1
+        see(kimiHarness)
+        see(kimiHarness)
+
+        assertEquals(1, kimi.adds)
+        assertEquals(0, agy.adds)
+    }
 }

@@ -31,13 +31,81 @@ class KimiTurnTest {
     }
 
     @Test
-    fun interruptAndFailureEndATurnToo() {
+    fun interruptEndsATurnToo() {
         event(KimiEvent.TurnStarted, 1)
         event(KimiEvent.Interrupt, 1)
         assertSignal(TitleSignal.OTHER)
+    }
+
+    @Test
+    fun aTurnThatEndsWithAFailureIsFailedUntilTheNextTurnStarts() {
+        event(KimiEvent.TurnStarted, 1)
+        event(KimiEvent.StopFailure, 1)
+        assertSignal(TitleSignal.FAILED)
+        event(KimiEvent.TurnStarted, 2)
+        assertSignal(TitleSignal.WORKING)
+        event(KimiEvent.Stop, 2)
+        assertSignal(TitleSignal.OTHER)
+    }
+
+    @Test
+    fun interruptAndTheEndOfTheSessionTakeAFailureAway() {
+        event(KimiEvent.TurnStarted, 1)
+        event(KimiEvent.StopFailure, 1)
+        event(KimiEvent.Interrupt, 1)
+        assertSignal(TitleSignal.OTHER)
+
         event(KimiEvent.TurnStarted, 2)
         event(KimiEvent.StopFailure, 2)
+        event(KimiEvent.SessionEnd)
         assertSignal(TitleSignal.OTHER)
+    }
+
+    @Test
+    fun aFailedTurnStaysFailedWhateverLateEventsComeAfterIt() {
+        event(KimiEvent.TurnStarted, 1)
+        event(KimiEvent.StopFailure, 1)
+        event(KimiEvent.Stop, 1)
+        event(KimiEvent.PostToolUse, tool = "AskUserQuestion")
+        event(KimiEvent.PermissionRequest, 1)
+        event(KimiEvent.SubagentStop)
+        assertSignal(TitleSignal.FAILED)
+    }
+
+    @Test
+    fun aFailureThatComesAfterTheEndOfTheTurnIsIgnored() {
+        event(KimiEvent.TurnStarted, 1)
+        event(KimiEvent.Stop, 1)
+        event(KimiEvent.StopFailure, 1)
+        assertSignal(TitleSignal.OTHER)
+    }
+
+    @Test
+    fun theFailureOfAnEarlierTurnDoesNotEndALaterOne() {
+        event(KimiEvent.TurnStarted, 1)
+        event(KimiEvent.Stop, 1)
+        event(KimiEvent.TurnStarted, 2)
+        event(KimiEvent.StopFailure, 1)
+        assertSignal(TitleSignal.WORKING)
+    }
+
+    @Test
+    fun aFailureThatEndsAQuestionIsFailed() {
+        event(KimiEvent.TurnStarted, 1)
+        event(KimiEvent.PermissionRequest, 1)
+        event(KimiEvent.StopFailure, 1)
+        assertSignal(TitleSignal.FAILED)
+    }
+
+    @Test
+    fun theFailureOfASubagentDoesNotEndTheTurnOfTheAgent() {
+        event(KimiEvent.TurnStarted, 3)
+        event(KimiEvent.SubagentStart)
+        event(KimiEvent.StopFailure, 3)
+        assertSignal(TitleSignal.WORKING)
+        event(KimiEvent.SubagentStop)
+        event(KimiEvent.StopFailure, 3)
+        assertSignal(TitleSignal.FAILED)
     }
 
     @Test

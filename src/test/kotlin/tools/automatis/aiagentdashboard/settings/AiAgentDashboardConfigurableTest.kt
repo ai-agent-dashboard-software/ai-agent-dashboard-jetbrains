@@ -38,9 +38,13 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         Disposer.register(testRootDisposable) {
             settings.frameFocusedTerminal = true
             settings.panelInAllWindows = true
+            settings.flashes = true
+            settings.restoreTerminalLayout = true
         }
         settings.frameFocusedTerminal = true
         settings.panelInAllWindows = true
+        settings.flashes = true
+        settings.restoreTerminalLayout = true
     }
 
     private fun page(): Pair<AiAgentDashboardConfigurable, JComponent> {
@@ -52,7 +56,10 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
     }
 
     private fun frameBox(component: JComponent) =
-        UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Frame the terminal") }
+        UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
+            it.text ==
+                "Frame the active terminal and terminals that need you"
+        }
 
     private fun labels(component: JComponent) = UIUtil.findComponentsOfType(component, JLabel::class.java).map { it.text.orEmpty() }
 
@@ -88,6 +95,117 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         box.isSelected = true
         configurable.apply()
         assertTrue(settings.frameFocusedTerminal)
+    }
+
+    fun testTheFlashCheckboxStandsBelowTheFrameCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
+        val (configurable, component) = page()
+        val boxes = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).map { it.text }
+        assertEquals(
+            listOf(
+                "Frame the active terminal and terminals that need you",
+                "Flash rows and frames to draw attention",
+                "Restore the terminal layout after a restart",
+                "Open and close the panel in all project windows",
+            ),
+            boxes,
+        )
+        val box =
+            UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
+                it.text ==
+                    "Flash rows and frames to draw attention"
+            }
+        assertTrue(box.isSelected)
+
+        box.isSelected = false
+        assertTrue(configurable.isModified)
+        assertTrue(settings.flashes)
+
+        configurable.apply()
+        assertFalse(settings.flashes)
+        assertTrue("the frames themselves stay", settings.frameFocusedTerminal)
+        assertFalse(configurable.isModified)
+
+        box.isSelected = true
+        configurable.apply()
+        assertTrue(settings.flashes)
+    }
+
+    fun testTheRestoreCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
+        val (configurable, component) = page()
+        val box =
+            UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
+                it.text ==
+                    "Restore the terminal layout after a restart"
+            }
+        assertTrue(box.isSelected)
+
+        box.isSelected = false
+        assertTrue(configurable.isModified)
+        assertTrue(settings.restoreTerminalLayout)
+
+        configurable.apply()
+        assertFalse(settings.restoreTerminalLayout)
+        assertTrue("the other options are untouched", settings.frameFocusedTerminal && settings.flashes)
+        assertFalse(configurable.isModified)
+
+        box.isSelected = true
+        configurable.apply()
+        assertTrue(settings.restoreTerminalLayout)
+    }
+
+    fun testAChangeFromTheQuickMenuWhileThePageIsOpenIsNotWrittenBackByApplyAndShowsInTheBox() {
+        val (configurable, component) = page()
+        val flash = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Flash rows") }
+        val panel = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Open and close") }
+
+        // The menu turns the flashes off while the page, which showed them on, is open; the user changes another box on the page.
+        settings.flashes = false
+        panel.isSelected = false
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertFalse("the box follows the menu", flash.isSelected)
+        assertTrue(configurable.isModified)
+
+        configurable.apply()
+
+        assertFalse("the value of the menu stays", settings.flashes)
+        assertFalse(settings.panelInAllWindows)
+        assertTrue(settings.frameFocusedTerminal)
+        assertFalse(configurable.isModified)
+    }
+
+    fun testAChangeFromTheMenuDoesNotTakeAwayAChoiceOfTheUserOnTheSameBox() {
+        val (configurable, component) = page()
+        val flash = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Flash rows") }
+
+        flash.isSelected = false
+        settings.frameFocusedTerminal = false
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertFalse("the user's choice stays", flash.isSelected)
+        assertFalse(UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Frame") }.isSelected)
+        configurable.apply()
+        assertFalse(settings.flashes)
+        assertFalse(settings.frameFocusedTerminal)
+    }
+
+    fun testAnOldValueOfAnUntouchedBoxIsNeverWrittenOverTheMenu() {
+        val (configurable, _) = page()
+        settings.flashes = false
+
+        configurable.apply()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertFalse(settings.flashes)
+    }
+
+    fun testThePageListensToTheSettingOnlyWhileItIsOpen() {
+        val (configurable, _) = page()
+        configurable.disposeUIResources()
+
+        settings.flashes = false
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertFalse(settings.flashes)
     }
 
     fun testThePanelInAllWindowsCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {

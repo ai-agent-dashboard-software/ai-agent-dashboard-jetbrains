@@ -24,7 +24,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.jetbrains.plugins.terminal.session.TerminalStartupOptions
 import org.jetbrains.plugins.terminal.startup.TerminalProcessType
+import org.jetbrains.plugins.terminal.view.TerminalOffset
+import org.jetbrains.plugins.terminal.view.TerminalOutputModel
+import org.jetbrains.plugins.terminal.view.TerminalOutputModelsSet
 import org.jetbrains.plugins.terminal.view.TerminalSendTextBuilder
+import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalBlocksModel
+import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalCommandBlock
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalOutputStatus
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalShellIntegration
 import tools.automatis.aiagentdashboard.model.TerminalState
@@ -49,6 +54,16 @@ class IdeTerminalSourceSendTest : BasePlatformTestCase() {
     // What happens while the shell is asked whether something runs in it, as a change that the user makes meanwhile.
     private var duringChildQuery: () -> Unit = {}
     private val typed = mutableListOf<String>()
+
+    // What the screen of the terminal shows at the prompt, from where the command begins: what the user typed, and what the shell shows after it.
+    private var screenAfterPrompt: String = ""
+
+    // Where the command of the active block begins, or null for a block whose command has not begun.
+    private var commandStart: TerminalOffset? = offset(10)
+    private var activeBlockIsCommand = true
+    private var fullScreenProgram = false
+    private var screenFails = false
+    private var reportedDirectory: String = "/work/project"
     private val executed = mutableListOf<Boolean>()
 
     private fun startupOptions(processType: TerminalProcessType): TerminalStartupOptions =
@@ -63,6 +78,74 @@ class IdeTerminalSourceSendTest : BasePlatformTestCase() {
             }
         } as TerminalStartupOptions
 
+    // The offset type is sealed, so the platform's own offsets are used.
+    private fun offset(at: Long): TerminalOffset = TerminalOffset.of(at)
+
+    private fun outputModel(): TerminalOutputModel =
+        Proxy.newProxyInstance(
+            TerminalOutputModel::class.java.classLoader,
+            arrayOf(TerminalOutputModel::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getEndOffset" -> {
+                    offset(10L + screenAfterPrompt.length)
+                }
+
+                "getText" -> {
+                    if (screenFails) throw IllegalStateException("the screen is not readable")
+                    screenAfterPrompt
+                }
+
+                "hashCode" -> {
+                    System.identityHashCode(proxy)
+                }
+
+                "equals" -> {
+                    proxy === args[0]
+                }
+
+                else -> {
+                    null
+                }
+            }
+        } as TerminalOutputModel
+
+    private val regularScreen = outputModel()
+    private val alternativeScreen = outputModel()
+
+    private fun outputModels(): TerminalOutputModelsSet =
+        Proxy.newProxyInstance(
+            TerminalOutputModelsSet::class.java.classLoader,
+            arrayOf(TerminalOutputModelsSet::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "getRegular" -> regularScreen
+                "getAlternative" -> alternativeScreen
+                "getActive" -> MutableStateFlow(if (fullScreenProgram) alternativeScreen else regularScreen)
+                else -> null
+            }
+        } as TerminalOutputModelsSet
+
+    private fun blocksModel(): TerminalBlocksModel =
+        Proxy.newProxyInstance(TerminalBlocksModel::class.java.classLoader, arrayOf(TerminalBlocksModel::class.java)) { _, method, _ ->
+            when (method.name) {
+                "getActiveBlock" -> {
+                    if (activeBlockIsCommand) {
+                        Proxy.newProxyInstance(
+                            TerminalCommandBlock::class.java.classLoader,
+                            arrayOf(TerminalCommandBlock::class.java),
+                        ) { _, blockMethod, _ -> if (blockMethod.name == "getCommandStartOffset") commandStart else null }
+                    } else {
+                        null
+                    }
+                }
+
+                else -> {
+                    null
+                }
+            }
+        } as TerminalBlocksModel
+
     private fun shellIntegration(): TerminalShellIntegration =
         Proxy.newProxyInstance(
             TerminalShellIntegration::class.java.classLoader,
@@ -70,6 +153,7 @@ class IdeTerminalSourceSendTest : BasePlatformTestCase() {
         ) { _, method, _ ->
             when (method.name) {
                 "getOutputStatus" -> outputStatus
+                "getBlocksModel" -> blocksModel()
                 "addCommandExecutionListener" -> Unit
                 else -> null
             }
@@ -127,6 +211,14 @@ class IdeTerminalSourceSendTest : BasePlatformTestCase() {
 
                 "createSendTextBuilder" -> {
                     builder
+                }
+
+                "getOutputModels" -> {
+                    outputModels()
+                }
+
+                "getCurrentDirectory" -> {
+                    reportedDirectory
                 }
 
                 "hashCode" -> {
@@ -374,5 +466,111 @@ class IdeTerminalSourceSendTest : BasePlatformTestCase() {
 
         sessionState.value = TerminalViewSessionState.Terminated
         assertEquals(StartResult.FAILED, runBlocking { terminal.start(30.seconds) })
+    }
+
+    fun testATerminalAtItsPromptSaysSoAndNoOtherTerminalDoes() {
+        val terminal = terminal()
+        assertTrue(terminal.atPrompt)
+
+        outputStatus.value = TerminalOutputStatus.ExecutingCommand
+        assertFalse("a command runs", terminal.atPrompt)
+        outputStatus.value = TerminalOutputStatus.WaitingForPrompt
+        assertFalse("the prompt is not ready", terminal.atPrompt)
+        outputStatus.value = TerminalOutputStatus.TypingCommand
+        sessionState.value = TerminalViewSessionState.Terminated
+        assertFalse("the shell exited", terminal.atPrompt)
+    }
+
+    fun testAProgramInPlaceOfAShellAndATerminalWithoutShellIntegrationAreNotAtAPrompt() {
+        assertFalse(terminal(TerminalProcessType.NON_SHELL).atPrompt)
+    }
+
+    fun testATerminalWithoutShellIntegrationIsNotAtAPrompt() {
+        assertFalse(terminal(withIntegration = false).atPrompt)
+    }
+
+    fun testATerminalOfTheEditorAreaIsNotAtAPrompt() {
+        assertFalse(terminal(inToolWindow = false).atPrompt)
+    }
+
+    fun testTheDirectoryOfTheShellIsWhatTheShellIntegrationReportedAndNullBeforeTheFirstReport() {
+        val terminal = terminal()
+
+        assertEquals("/work/project", terminal.currentDirectory)
+        reportedDirectory = ""
+        assertNull(terminal.currentDirectory)
+    }
+
+    fun testALineIsTypedAtAnEmptyPromptAndRunWithItsOwnCall() {
+        val terminal = terminal()
+
+        assertTrue(runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+
+        assertEquals(listOf("claude"), typed)
+        assertEquals(listOf(true), executed)
+    }
+
+    // What the user typed must be neither run nor lost: the line would be added to it and run with it.
+    fun testNothingIsTypedAtAPromptThatHoldsTypedText() {
+        val terminal = terminal()
+        screenAfterPrompt = "git sta"
+
+        assertFalse(runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+
+        assertEquals(emptyList<String>(), typed)
+    }
+
+    fun testSpacesAfterThePromptAreNoTypedText() {
+        val terminal = terminal()
+        screenAfterPrompt = "   \n  "
+
+        assertTrue(runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+
+        assertEquals(listOf("claude"), typed)
+    }
+
+    // The user types while the shell is asked about its child processes, which is the one place where the call suspends.
+    fun testTextThatIsTypedWhileTheShellIsAskedAboutChildProcessesIsStillSeen() {
+        val terminal = terminal()
+        duringChildQuery = { screenAfterPrompt = "ls" }
+
+        assertFalse(runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+
+        assertEquals(emptyList<String>(), typed)
+    }
+
+    fun testNothingIsTypedWhenWhatIsTypedCannotBeTold() {
+        val terminal = terminal()
+
+        commandStart = null
+        assertFalse("the command has not begun", runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+        commandStart = offset(10)
+        activeBlockIsCommand = false
+        assertFalse("there is no command block", runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+        activeBlockIsCommand = true
+        fullScreenProgram = true
+        assertFalse("a full-screen program", runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+        fullScreenProgram = false
+        screenFails = true
+        assertFalse("the screen cannot be read", runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+        screenFails = false
+        commandStart = offset(500)
+        assertFalse("the command starts after the end of the screen", runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+
+        assertEquals(emptyList<String>(), typed)
+    }
+
+    fun testTheSameGuardsOfTheRestoreHoldForALineToAnEmptyPrompt() {
+        val terminal = terminal()
+
+        outputStatus.value = TerminalOutputStatus.ExecutingCommand
+        assertFalse(runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+        outputStatus.value = TerminalOutputStatus.TypingCommand
+        hasChildren = true
+        assertFalse(runBlocking { terminal.sendToEmptyPrompt("claude") { true } })
+        hasChildren = false
+        assertFalse(runBlocking { terminal.sendToEmptyPrompt("claude") { false } })
+
+        assertEquals(emptyList<String>(), typed)
     }
 }

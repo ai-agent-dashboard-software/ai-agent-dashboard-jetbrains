@@ -23,11 +23,17 @@ object TestTerminalService {
      * Registers a new service for [project] until [disposable] is disposed, and returns it. The model starts it on
      * the event dispatch thread, so the events that the test left queued run, and the service ends, before the
      * original service is registered again.
+     *
+     * The registered service can have started already, while the project opened, before the first test replaced it, and it would publish into the
+     * model after the test disposed its own service. The replacement disposes a service that was created and is not disposed yet.
      */
     fun install(
         project: Project,
         disposable: Disposable,
     ): AiAgentDashboardTerminalService {
+        project.getServiceIfCreated(AiAgentDashboardTerminalService::class.java)?.let { registered ->
+            if (!Disposer.isDisposed(registered)) Disposer.dispose(registered)
+        }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val service = AiAgentDashboardTerminalService(project, scope)
         project.registerOrReplaceServiceInstance(AiAgentDashboardTerminalService::class.java, service, disposable)

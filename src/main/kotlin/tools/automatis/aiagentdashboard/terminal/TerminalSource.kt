@@ -53,12 +53,92 @@ interface TerminalSource {
      * Opens a new tab of the Terminal tool window of the project, whose shell starts in [directory], names the tab [name], shows the tool
      * window and selects the tab, with the keyboard focus: the user asked for the tab. The name is the user-defined name of the tab, which the
      * user can change as usual, and it is never part of a command line. Returns the terminal of the tab, or null when the IDE gives none, for
-     * example after the source ended. Call it on the event dispatch thread.
+     * example after the source ended. Call it on the event dispatch thread. The IDE builds the terminal in a later turn of the event queue, see
+     * [PlatformCall], and this suspends until it did.
      */
-    fun openTab(
+    suspend fun openTab(
         directory: Path,
         name: String,
     ): TerminalHandle?
+
+    /**
+     * The panes of the Terminal tool window, or null for a source that has none or cannot read and change them on this IDE. A source
+     * that answers null leaves the layout of the tool window as the IDE made it.
+     */
+    val panes: ToolWindowPanes? get() = null
+}
+
+/**
+ * The panes of the Terminal tool window as a tree: a pane with its tabs, or a split of two such trees. A tab is the handle of its terminal.
+ * Only the terminals of the source are in it, so a tab of another plugin in the tool window is not.
+ */
+sealed interface PaneNode
+
+/** A pane: its [tabs] in the order of its tab row, and the [selected] one, which is one of them, or null. */
+class PaneTabs(
+    val tabs: List<TerminalHandle>,
+    val selected: TerminalHandle?,
+) : PaneNode
+
+/** A split: [vertical] says that [first] is above [second], otherwise it is on the left. [proportion] is the share of [first]. */
+class PaneSplit(
+    val vertical: Boolean,
+    val proportion: Float,
+    val first: PaneNode,
+    val second: PaneNode,
+) : PaneNode
+
+/**
+ * What the plugin reads and does with the panes of the Terminal tool window. Every call is made on the event dispatch thread. The calls that can
+ * make the platform build a terminal, which are the ones that suspend, are made by the event queue and not by the plugin (see [PlatformCall]), each
+ * after the one before it, and they return when the call was made. A call that
+ * cannot do what it was asked says so with false or null and changes nothing more than it did; none throws for that.
+ */
+interface ToolWindowPanes {
+    /** The panes as they are now, or null when the tool window has no content or the panes cannot be read. A tool window of one pane is a [PaneTabs]. */
+    fun read(): PaneNode?
+
+    /**
+     * Why the last [read] gave null for a window that has panes, in one line: the step at which it gave up and the shape of the components of the panes,
+     * with class names and counts and no name of a tab, a path or a text; or null when the last read gave a result or the window has no content.
+     */
+    fun unreadableBecause(): String? = null
+
+    /**
+     * Makes a new pane for [tab] beside the pane that holds it: below it when [vertical], at its right otherwise. [tab] leaves the pane
+     * with its shell running, and the other tabs of the pane stay where they are. False when the pane has no other tab or the IDE does not split.
+     * The IDE selects the tab, which starts the shell of a tab that is not started, and may move the keyboard focus to it.
+     */
+    suspend fun splitOff(
+        tab: TerminalHandle,
+        vertical: Boolean,
+    ): Boolean
+
+    /**
+     * Moves [tab] into the pane that holds [into], to the place [index] of its tab row, with its shell running. The tab is not selected. False
+     * when the move would leave the pane of [tab] without a tab, or when a tab is not in the tool window.
+     */
+    suspend fun move(
+        tab: TerminalHandle,
+        into: TerminalHandle,
+        index: Int,
+    ): Boolean
+
+    /** Sets the share of the split in which the panes of [a] and of [b] are on different sides, the innermost one that has them both. */
+    fun setProportion(
+        a: TerminalHandle,
+        b: TerminalHandle,
+        proportion: Float,
+    ): Boolean
+
+    /** Selects [tab] in its pane, without moving the keyboard focus. */
+    suspend fun select(tab: TerminalHandle): Boolean
+
+    /**
+     * Calls [listener] after the panes may have changed: a tab came, went or moved, another tab was selected, or a split moved its divider. It can
+     * call more often than that, also for a change that a call of this interface made, and the caller reads the panes again.
+     */
+    fun onChanged(listener: () -> Unit): AutoCloseable
 }
 
 /**
@@ -122,6 +202,21 @@ interface TerminalHandle {
     val shellKind: ShellKind get() = ShellKind.UNKNOWN
 
     /**
+     * Whether the terminal is a plain shell of the IDE, a tab of the Terminal tool window, whose session runs and whose shell integration says
+     * that it waits for a command now. False for a terminal that is not started, that runs an agent or another program, that has no shell
+     * integration, and for one whose state is not known. It reads what the terminal has now and waits for nothing, so it can be called on any
+     * thread, and the answer can be old when the caller acts on it: [sendToEmptyPrompt] asks again.
+     */
+    val atPrompt: Boolean get() = false
+
+    /**
+     * The directory in which the shell of the terminal is now, as its shell integration reports it, or null when that is not known, as for a
+     * shell without the integration. It is the text that the shell reported, in the notation of the machine where the shell runs, which
+     * need not be a path of this machine.
+     */
+    val currentDirectory: String? get() = null
+
+    /**
      * The component of the view of the terminal, or null for a terminal without a view. The component is in the hierarchy of the window
      * only while the terminal is shown: the tab of a terminal that is not the selected one of its tab row is not. Must be called on the
      * event dispatch thread.
@@ -170,7 +265,8 @@ interface TerminalHandle {
 
     /**
      * Brings the terminal to the user: selects its tab where it is and moves the keyboard focus into it. Must be
-     * called on the event dispatch thread. Does nothing when the terminal is closed.
+     * called on the event dispatch thread. The selection happens in a later turn of the event queue, see [PlatformCall], and does nothing
+     * then when the terminal is closed by that time.
      *
      * Known limit: a restored terminal that is not started and sits in the editor area has neither a tab in the
      * tool window nor a view, so there is nothing to select and focus, and this does nothing for it.
@@ -209,6 +305,16 @@ interface TerminalHandle {
         commandLine: String,
         stillAllowed: () -> Boolean,
     ): Boolean
+
+    /**
+     * Types [commandLine] at the prompt as [send] does, and sends nothing, and returns false, also when something is typed at the prompt
+     * already, or when that cannot be told: the text that the user typed must be neither run nor lost, and the line would be added to it.
+     * The text is read in the same turn of the event dispatch thread in which the line is sent. Call it on that thread.
+     */
+    suspend fun sendToEmptyPrompt(
+        commandLine: String,
+        stillAllowed: () -> Boolean,
+    ): Boolean = false
 }
 
 /** Who started the shell of a restored tab, see [TerminalHandle.start]. */

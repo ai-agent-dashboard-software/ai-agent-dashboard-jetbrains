@@ -394,7 +394,7 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         val terminals = createSource().terminals()
         assertSame(first, toolWindow.contentManager.selectedContent)
 
-        terminals.single { it.title == "Second" }.focus()
+        focusNow(terminals.single { it.title == "Second" })
 
         assertSame(second, toolWindow.contentManager.selectedContent)
     }
@@ -410,7 +410,7 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         val holder = SelectionRecorder()
         (pane as ContentImpl).setManager(holder.manager)
 
-        terminal.focus()
+        focusNow(terminal)
 
         assertEquals(listOf(listOf(pane, true)), holder.selections)
         assertEquals("Tab", toolWindow.contentManager.selectedContent?.displayName)
@@ -426,7 +426,7 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         terminalToolWindow.show()
         val terminal = createSource().terminals().single { it.title == "Second" }
 
-        terminal.focus()
+        focusNow(terminal)
 
         assertEquals(1, terminalToolWindow.activations)
         assertSame("nothing is selected before the activation runs", first, terminalToolWindow.contentManager.selectedContent)
@@ -447,7 +447,7 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         terminalToolWindow.contentManager.setSelectedContent(second)
         terminalToolWindow.active = true
 
-        terminals.single { it.title == "First" }.focus()
+        focusNow(terminals.single { it.title == "First" })
 
         assertEquals("an active tool window is not activated", 0, terminalToolWindow.activations)
         assertSame(first, terminalToolWindow.contentManager.selectedContent)
@@ -463,7 +463,7 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         val terminal = createSource().terminals().single { it.title == "Closing" }
         val holder = SelectionRecorder()
         (closing as ContentImpl).setManager(holder.manager)
-        terminal.focus()
+        focusNow(terminal)
         assertEquals(1, terminalToolWindow.activations)
 
         terminalToolWindow.contentManager.removeContent(closing, true)
@@ -485,13 +485,65 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         val terminal = createSource().terminals().single { it.title == "Moving" }
         val holder = SelectionRecorder()
         (moving as ContentImpl).setManager(holder.manager)
-        terminal.focus()
+        focusNow(terminal)
 
         moving.setManager(null)
         terminalToolWindow.runActivations()
 
         assertEquals(emptyList<List<Any?>>(), holder.selections)
         assertEquals("Staying", terminalToolWindow.contentManager.selectedContent?.displayName)
+    }
+
+    // The activation is a call of the platform too, and it is made in a later turn of the event queue: a terminal that ended, a tab that moved or a
+    // source that ended by then is not activated.
+    fun testTheToolWindowIsNotActivatedWhenTheTerminalClosedBeforeTheTurnOfTheCall() {
+        val terminalToolWindow = LazyTerminalToolWindow.install(project, testRootDisposable)
+        val closing = restoredTab("Closing")
+        terminalToolWindow.contentManager.addContent(restoredTab("Staying"))
+        terminalToolWindow.contentManager.addContent(closing)
+        terminalToolWindow.show()
+        val terminal = createSource().terminals().single { it.title == "Closing" }
+
+        terminal.focus()
+        terminalToolWindow.contentManager.removeContent(closing, true)
+        repeat(3) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+
+        assertEquals(0, terminalToolWindow.activations)
+    }
+
+    fun testTheToolWindowIsNotActivatedWhenTheTabLeftItsManagerBeforeTheTurnOfTheCall() {
+        val terminalToolWindow = LazyTerminalToolWindow.install(project, testRootDisposable)
+        val moving = restoredTab("Moving")
+        terminalToolWindow.contentManager.addContent(restoredTab("Staying"))
+        terminalToolWindow.contentManager.addContent(moving)
+        terminalToolWindow.show()
+        val terminal = createSource().terminals().single { it.title == "Moving" }
+        val holder = SelectionRecorder()
+        (moving as ContentImpl).setManager(holder.manager)
+
+        terminal.focus()
+        moving.setManager(null)
+        repeat(3) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+
+        assertEquals(0, terminalToolWindow.activations)
+        assertEquals(emptyList<List<Any?>>(), holder.selections)
+    }
+
+    fun testTheToolWindowIsNotActivatedWhenTheSourceEndedBeforeTheTurnOfTheCall() {
+        val terminalToolWindow = LazyTerminalToolWindow.install(project, testRootDisposable)
+        terminalToolWindow.contentManager.addContent(restoredTab("First"))
+        terminalToolWindow.contentManager.addContent(restoredTab("Second"))
+        terminalToolWindow.show()
+        val parent = Disposer.newDisposable(testRootDisposable, "source")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        Disposer.register(testRootDisposable) { scope.cancel() }
+        val terminal = IdeTerminalSource(project, scope, parent).terminals().single { it.title == "Second" }
+
+        terminal.focus()
+        Disposer.dispose(parent)
+        repeat(3) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+
+        assertEquals(0, terminalToolWindow.activations)
     }
 
     fun testFocusOfAClosedTerminalDoesNothing() {
@@ -504,9 +556,15 @@ class IdeTerminalSourceTest : BasePlatformTestCase() {
         toolWindow.contentManager.removeContent(closing, true)
         assertSame(staying, toolWindow.contentManager.selectedContent)
 
-        terminal.focus()
+        focusNow(terminal)
 
         assertSame(staying, toolWindow.contentManager.selectedContent)
+    }
+
+    // The selection is made by the event queue, in a later turn, see PlatformCall.
+    private fun focusNow(terminal: TerminalHandle) {
+        terminal.focus()
+        repeat(3) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
     }
 
     private companion object {

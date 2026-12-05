@@ -19,10 +19,12 @@ import com.intellij.terminal.TerminalTitle
 import com.intellij.terminal.TerminalTitleListener
 import com.intellij.terminal.frontend.toolwindow.TerminalTabsManagerListener
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
+import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabBuilder
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import com.intellij.ui.content.Content
+import com.intellij.ui.content.ContentManager
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
 import kotlinx.coroutines.CancellationException
@@ -42,6 +44,7 @@ import org.jetbrains.plugins.terminal.startup.TerminalProcessType
 import org.jetbrains.plugins.terminal.util.TerminalTitleUtils.buildSettingsAwareFullTitle
 import org.jetbrains.plugins.terminal.util.TerminalTitleUtils.buildSettingsAwareTitle
 import org.jetbrains.plugins.terminal.util.getNow
+import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalCommandBlock
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalCommandExecutionListener
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalCommandFinishedEvent
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalOutputStatus
@@ -54,6 +57,7 @@ import java.beans.PropertyChangeListener
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.BooleanSupplier
 import javax.swing.SwingUtilities
 import kotlin.coroutines.resume
 import kotlin.time.Duration
@@ -144,6 +148,7 @@ internal class IdeTerminalSource(
             override fun contentAdded(event: ContentManagerEvent) {
                 adopt(event.content)
                 refreshTabPositions()
+                idePanes.changed()
             }
 
             override fun contentRemoved(event: ContentManagerEvent) {
@@ -152,15 +157,36 @@ internal class IdeTerminalSource(
                 }
                 // A move, for example to the editor area, is no end: the terminal stays and is no tab of the tool window until it returns.
                 refreshTabPositions()
+                idePanes.changed()
             }
 
             // A tab that the user dragged to another place is seen at the next event of the tool window, as the IDE stores it.
             override fun selectionChanged(event: ContentManagerEvent) {
                 refreshTabPositions()
+                idePanes.changed()
             }
         }
 
+    private fun terminalToolWindow(): ToolWindow? =
+        ToolWindowManager.getInstance(project).getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)
+
+    // The panes of the tool window, with the platform's content managers and splitters. IDE 2026.1 lists the tabs of a split pane in no content manager
+    // that the plugin can read, so there the panes are not offered, and the layout stays as the IDE made it.
+    private val idePanes =
+        IdePanes(
+            topManager = { terminalToolWindow()?.contentManagerIfCreated },
+            canSplit = { terminalToolWindow()?.canSplitTabs() == true },
+            handleOf = { content -> terminalOf(content) },
+            contentOf = { handle -> (handle as? IdeTerminal)?.tabContent() },
+            dataNote = { splitter -> IdePanes.toolWindowNote(terminalToolWindow(), splitter) },
+            split = ActionSplit(PlatformBuildingCalls),
+            building = PlatformBuildingCalls,
+        )
+
+    override val panes: ToolWindowPanes? get() = idePanes.takeUnless { tabsOnlyInTabManager }
+
     init {
+        Disposer.register(disposable) { idePanes.close() }
         val connection = project.messageBus.connect(disposable)
         connection.subscribe(
             TerminalTabsManagerListener.TOPIC,
@@ -293,29 +319,44 @@ internal class IdeTerminalSource(
     override suspend fun <T> restoring(block: suspend () -> T): T {
         val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)
         // The session of a tab starts while the tab is shown, so the tool window is shown. It is not activated, which would take the focus.
-        if (toolWindow != null && !toolWindow.isVisible) toolWindow.show()
+        if (toolWindow != null && !toolWindow.isVisible) PlatformCall.of(ToolWindow::class.java, toolWindow, "show").await()
         val manager = toolWindow?.contentManagerIfCreated
         val selected = manager?.selectedContent
+        // Once, at the end, and only when the tab is still there and another one is selected now. It is asked again when the call runs.
+        val reselect =
+            BooleanSupplier {
+                selected != null && !disposable.isDisposed && !project.isDisposed &&
+                    manager.selectedContent !== selected && manager.getIndexOfContent(selected) >= 0
+            }
         try {
             return block()
         } finally {
-            // Once, at the end, and only when the tab is still there and another one is selected now.
-            if (selected != null && !disposable.isDisposed && !project.isDisposed &&
-                manager.selectedContent !== selected && manager.getIndexOfContent(selected) >= 0
-            ) {
-                manager.setSelectedContent(selected, false)
+            // The restore needs no result of it, so it does not wait for the turn of the call, also when it was cancelled.
+            if (reselect.asBoolean) {
+                select(
+                    manager!!,
+                    selected!!,
+                    false,
+                ).onlyIf(reselect).runLater("The selection of a tab after the restore failed")
             }
         }
     }
 
-    override fun openTab(
+    // The selection of a tab can build its terminal, so it is made by the event queue and not by the plugin, see [PlatformCall].
+    private fun select(
+        manager: ContentManager,
+        content: Content,
+        focus: Boolean,
+    ) = PlatformCall.of(ContentManager::class.java, manager, "setSelectedContent", content, focus)
+
+    override suspend fun openTab(
         directory: Path,
         name: String,
     ): TerminalHandle? {
         if (disposable.isDisposed || project.isDisposed) return null
         // The public builder of the terminal plugin: the shell starts at once, in the directory, and the tab is the tab of the user, so it takes
         // the keyboard focus. The name is the one that the user gives a tab, and the shell is the default shell of the IDE.
-        val tab =
+        val builder =
             TerminalToolWindowTabsManager
                 .getInstance(project)
                 .createTabBuilder()
@@ -323,7 +364,9 @@ internal class IdeTerminalSource(
                 .tabName(name)
                 .requestFocus(true)
                 .deferSessionStartUntilUiShown(false)
-                .createTab()
+        // The platform builds the terminal in this call, so the event queue makes it, see [PlatformCall].
+        val tab = PlatformCall.of(TerminalToolWindowTabBuilder::class.java, builder, "createTab").await() as TerminalToolWindowTab
+        if (disposable.isDisposed || project.isDisposed) return null
         // The tab is announced to the listeners of the tab manager as well; this makes sure it is a terminal of the source now.
         attach()
         adopt(tab.content)
@@ -492,6 +535,10 @@ internal class IdeTerminalSource(
                     ?.getNow()
                     ?.shellCommand
                     ?.let(ShellKind::of) ?: ShellKind.UNKNOWN
+
+        // The content of the tab of this terminal in the tool window, or null when it has none: a terminal in the editor area, and a closed one.
+        fun tabContent(): Content? =
+            pendingContent ?: view?.let { tabView -> toolWindowTabs().firstOrNull { it.terminalTab(project)?.view === tabView } }
 
         // Whether [content] is the content of the tab of this terminal.
         fun isTabOf(content: Content): Boolean {
@@ -670,7 +717,14 @@ internal class IdeTerminalSource(
             // A restored tab has no session until it is selected and shown. Selecting it without the focus keeps the focus where it is.
             pendingContent?.let { content ->
                 val manager = content.manager ?: return StartResult.FAILED
-                manager.setSelectedContent(content, false)
+                // The selection builds the terminal of the tab, so the event queue makes it, see [PlatformCall]. It is not made when the
+                // restore is cancelled before its turn, nor when the terminal ended or the tab moved meanwhile.
+                // When the call is skipped, nothing starts, and the restore does not wait for a session that cannot come.
+                var made = false
+                select(manager, content, false)
+                    .onlyIf { (!isClosed && content.manager === manager).also { made = it } }
+                    .await()
+                if (!made) return StartResult.FAILED
             }
             withTimeoutOrNull(limit) { awaitUntil { isClosed || state != TerminalState.NOT_STARTED } }
             return if (!isClosed && state == TerminalState.RUNNING) StartResult.STARTED else StartResult.FAILED
@@ -693,15 +747,38 @@ internal class IdeTerminalSource(
             }
         }
 
+        override val atPrompt: Boolean get() = view?.let { promptReady(it) } == true
+
+        // The IDE reports the directory of the shell at each prompt; before the first report it is empty.
+        override val currentDirectory: String?
+            get() =
+                try {
+                    view?.getCurrentDirectory()?.takeIf { it.isNotBlank() }
+                } catch (_: RuntimeException) {
+                    null
+                }
+
         override suspend fun send(
             commandLine: String,
             stillAllowed: () -> Boolean,
+        ): Boolean = sendChecked(commandLine, stillAllowed, emptyPromptOnly = false)
+
+        override suspend fun sendToEmptyPrompt(
+            commandLine: String,
+            stillAllowed: () -> Boolean,
+        ): Boolean = sendChecked(commandLine, stillAllowed, emptyPromptOnly = true)
+
+        private suspend fun sendChecked(
+            commandLine: String,
+            stillAllowed: () -> Boolean,
+            emptyPromptOnly: Boolean,
         ): Boolean {
             val view = view ?: return false
             if (!canReceiveCommand(view, stillAllowed) || view.hasChildProcesses()) return false
             // The question above suspended: what it looked at can have changed meanwhile, also to the same value as before. Everything is asked
             // again, and nothing suspends between the last answer and the send.
             if (!canReceiveCommand(view, stillAllowed)) return false
+            if (emptyPromptOnly && !PromptText.isEmpty(view)) return false
             view.createSendTextBuilder().shouldExecute().send(commandLine)
             return true
         }
@@ -713,8 +790,10 @@ internal class IdeTerminalSource(
         private fun canReceiveCommand(
             view: TerminalView,
             stillAllowed: () -> Boolean,
-        ): Boolean {
-            if (!stillAllowed() || isClosed || state != TerminalState.RUNNING || !inToolWindow) return false
+        ): Boolean = stillAllowed() && promptReady(view)
+
+        private fun promptReady(view: TerminalView): Boolean {
+            if (isClosed || state != TerminalState.RUNNING || !inToolWindow) return false
             if (view.startupOptionsDeferred.getNow()?.processType != TerminalProcessType.SHELL) return false
             val integration = view.shellIntegrationDeferred.getNow() ?: return false
             return integration.outputStatus.value == TerminalOutputStatus.TypingCommand
@@ -752,15 +831,29 @@ internal class IdeTerminalSource(
             val manager = content?.manager
             // A tab in a split pane of IDE 2026.1 has no content manager that the plugin can reach, and is still a tab of the tool window.
             if (toolWindow != null && content != null && (manager != null || inToolWindow)) {
+                // The selection can build the terminal of the tab, and so can the activation of the tool window, so both are made by the
+                // event queue, see [PlatformCall]. The tool window runs the selection later, when it is active: the terminal can have ended
+                // and the tab can have moved since, and the call asks again when it runs, the activation too.
+                val stillThere =
+                    BooleanSupplier { !isClosed && !project.isDisposed && !disposable.isDisposed && content.manager === manager }
                 val select =
-                    Runnable {
-                        // The tool window runs this later, when it is active: the terminal can have ended and the tab
-                        // can have moved since.
-                        if (isClosed || content.manager !== manager) return@Runnable
-                        manager?.setSelectedContent(content, true)
-                        view?.let { IdeFocusManager.getInstance(project).requestFocus(it.preferredFocusableComponent, true) }
-                    }
-                if (toolWindow.isActive) select.run() else toolWindow.activate(select, false, false)
+                    listOfNotNull(
+                        manager?.let { select(it, content, true) },
+                        view?.let {
+                            PlatformCall.of(
+                                IdeFocusManager::class.java,
+                                IdeFocusManager.getInstance(project),
+                                "requestFocus",
+                                PlatformCall.of(TerminalView::class.java, it, "getPreferredFocusableComponent"),
+                                true,
+                            )
+                        },
+                    ).reduceOrNull(PlatformCall::then)?.onlyIf(stillThere) ?: return
+                val activate = PlatformCall.of(ToolWindow::class.java, toolWindow, "activate", select.asRunnable(), false, false)
+                PlatformCall
+                    .choose({ toolWindow.isActive }, select, activate)
+                    .onlyIf(stillThere)
+                    .runLater("The focus of a terminal failed")
             } else if (view != null) {
                 // Select the editor tab where it is: in a window of the editor area other than the current one or in a
                 // detached window. No file is opened: a call that opens a file creates a second tab in the current window
@@ -833,4 +926,32 @@ internal class IdeTerminalSource(
         /** The file types of the editor tabs that hold a terminal: the platform's tab-in-editor type, and the terminal plugin's own. */
         val EDITOR_FILE_TYPES = setOf("TOOL_WINDOW_TAB", "Terminal View")
     }
+}
+
+/**
+ * What the user typed at the prompt of a terminal, read from the public blocks of its shell integration: the text of the regular screen from
+ * where the command of the active block begins to the end of the output. Typed text, a suggestion that the shell shows after the cursor and a
+ * right-hand prompt all count as text, so a prompt that shows any of them is not empty: that only sends a choice of the menu to a new tab. Call
+ * it on the event dispatch thread, where the screen model is read.
+ */
+internal object PromptText {
+    /**
+     * Whether nothing is typed at the prompt of [view]. False when something is, and also when that cannot be told: no active command block,
+     * a command that has not begun, a full-screen program, or a model that fails.
+     */
+    fun isEmpty(view: TerminalView): Boolean =
+        try {
+            val integration = view.shellIntegrationDeferred.getNow()
+            val block = integration?.blocksModel?.activeBlock as? TerminalCommandBlock
+            val start = block?.commandStartOffset
+            val models = view.outputModels
+            val model = models.active.value
+            if (start == null || model !== models.regular || start > model.endOffset) {
+                false
+            } else {
+                model.getText(start, model.endOffset).isBlank()
+            }
+        } catch (_: RuntimeException) {
+            false
+        }
 }

@@ -14,14 +14,19 @@ internal const val MAX_STORED_AGENTS = 100
  *
  * @property sessionId the session id of the agent, in the shape that its resume command takes (see [SessionIds.forCommand]: a lower-case
  * UUID, and `session_` and a UUID for Kimi Code), or null when the plugin does not know it: the id of Claude Code comes from its session
- * file, and the id of the other agents is known only for a session that the plugin opened itself. A restore without an id continues the
- * latest session of the directory
+ * file, and the id of the other agents is known for a session that the plugin opened itself or that its live marker names (Kimi Code, Grok).
+ * A restore without an id starts the agent fresh when the stores showed that it had no session of its own ([fresh]), and continues the latest
+ * session of the directory when the plugin could not tell
+ * @property fresh whether the agent had no session of its own: it has no id and the stores of its agent showed that no session of it was active in
+ * its folder since it began, which is an agent that showed its prompt only. Such an agent is restored as a fresh start of the same agent, because the
+ * latest session of the folder is not its session. False when the plugin could not tell, and always false for a record with an id
  */
 internal data class AgentRecord(
     val name: String,
     val ordinal: Int,
     val harnessId: String,
     val sessionId: String?,
+    val fresh: Boolean = false,
 ) {
     /** The place of the record: records of one project are told apart by it, and a terminal has the same one. */
     val place: Pair<String, Int> get() = name to ordinal
@@ -79,6 +84,17 @@ internal class ProjectAgents(
     private var listed = false
     private var startedByIde: String? = null
 
+    // The terminals that the layout of the panes of the Terminal tool window started or may start: it selects tabs, and the IDE starts the shell of
+    // a tab that it selects. Such a tab is treated like the tab that the IDE started itself, and not like a tab that the user started.
+    private var layoutStarted: Set<String> = emptySet()
+
+    // The terminals whose agent continues a session that it had before the restart, which the restore resumed without an id: the agent has not worked
+    // here yet, and its record must still say that it has a conversation, or the next restart would start it fresh.
+    private var carried: Set<String> = emptySet()
+
+    // The session id that each terminal that runs an agent had last, with the harness: see [settle].
+    private var lastIds: Map<String, Pair<String, String>> = emptyMap()
+
     // The terminals that took a record by their position, because the IDE restored them without a name.
     private var byPosition: Set<String> = emptySet()
     private var held: Set<String> = emptySet()
@@ -123,6 +139,28 @@ internal class ProjectAgents(
         bound = (byName + nameless).toMap()
         pending = emptyList()
         return settle(placed)
+    }
+
+    /**
+     * The layout of the panes is about to select and move tabs: [terminalIds] are the terminals that are not started and that it may start. Until
+     * [layoutDone], a shell of one of them that is idle, with no command that ran, keeps its record and is offered like the tab that the IDE
+     * started itself. Does nothing before the tabs are listed, because the records are bound to the tabs only then, in the order that the IDE
+     * restored them. Returns whether something changed.
+     */
+    fun layoutBuilding(terminalIds: Set<String>): Boolean {
+        if (frozen || !listed) return false
+        layoutStarted = terminalIds
+        return settle(tabs())
+    }
+
+    /**
+     * The layout is done: [started] are the terminals that it started. The others are no longer protected, so that a tab that the user starts later is
+     * the tab of the user. Returns whether something changed.
+     */
+    fun layoutDone(started: Set<String>): Boolean {
+        if (frozen || !listed) return false
+        layoutStarted = started
+        return settle(tabs())
     }
 
     /**
@@ -171,7 +209,13 @@ internal class ProjectAgents(
     // runs there and no command ran and ended. Not one that runs an agent, which has its own record.
     private fun isWaiting(terminal: TerminalEntry): Boolean =
         terminal.state == TerminalState.NOT_STARTED ||
-            (terminal.id == startedByIde && terminal.state == TerminalState.RUNNING && terminal.harness == null && !terminal.commandRan)
+            (
+                isStartedWithoutTheUser(terminal) && terminal.state == TerminalState.RUNNING && terminal.harness == null &&
+                    !terminal.commandRan
+            )
+
+    // The tab that the IDE started itself when it restored the tabs, or that the layout of the panes started: the user did not start it.
+    private fun isStartedWithoutTheUser(terminal: TerminalEntry): Boolean = terminal.id == startedByIde || terminal.id in layoutStarted
 
     // The tabs of the Terminal tool window with their places, in the order of the tabs. The order of [latest] is the order in which the
     // terminals were found, which is another order, and a terminal that was found in the editor area and moved to the tool window stands
@@ -185,6 +229,31 @@ internal class ProjectAgents(
 
     private fun settle(placed: List<Pair<TerminalEntry, Pair<String, Int>>>): Boolean {
         val byId = placed.associate { (terminal, place) -> terminal.id to (terminal to place) }
+        carried =
+            carried.filterTo(HashSet()) { byId[it]?.first?.harness != null } +
+            placed.mapNotNull { (terminal, _) ->
+                terminal.id.takeIf {
+                    terminal.state == TerminalState.RUNNING &&
+                        bound[terminal.id]?.let { record ->
+                            !record.fresh && record.sessionId == null && record.harnessId == terminal.harness?.id
+                        } == true
+                }
+            }
+        // The session that an agent had stays its session until the agent shows another one: the id that the terminal published, or the one that the record
+        // bound to its tab named when the restore resumed it, and not the lack of an id that a tracker can have after it forgot (the plugin was updated, or the
+        // process was read again). It goes with the agent: a terminal without an agent has none.
+        val previousIds = lastIds
+        lastIds =
+            placed
+                .mapNotNull { (terminal, _) ->
+                    val harness = terminal.harness?.takeIf { terminal.state == TerminalState.RUNNING } ?: return@mapNotNull null
+                    val id =
+                        SessionIds.forCommand(harness.id, terminal.sessionId)
+                            ?: previousIds[terminal.id]?.takeIf { it.first == harness.id }?.second
+                            ?: bound[terminal.id]?.takeIf { it.harnessId == harness.id }?.sessionId
+                            ?: return@mapNotNull null
+                    terminal.id to (harness.id to id)
+                }.toMap()
         // A held terminal is let go when it is neither waiting to start nor a shell without a harness: a harness runs in it, or it is gone.
         held =
             held.filterTo(HashSet()) { id ->
@@ -226,7 +295,7 @@ internal class ProjectAgents(
                             terminal.id,
                             terminal.title,
                             it,
-                            terminal.id == startedByIde,
+                            isStartedWithoutTheUser(terminal),
                             terminal.id in byPosition,
                         )
                     }
@@ -284,10 +353,14 @@ internal class ProjectAgents(
         place: Pair<String, Int>,
     ): AgentRecord? {
         val harness = terminal.harness?.takeIf { terminal.state == TerminalState.RUNNING } ?: return null
-        val sessionId = SessionIds.forCommand(harness.id, terminal.sessionId)
+        val ownId = SessionIds.forCommand(harness.id, terminal.sessionId)
+        val sessionId = ownId ?: lastIds[terminal.id]?.takeIf { it.first == harness.id }?.second
         // Claude Code keeps no transcript before the first message: the id of a session that has had no turn cannot be resumed, and there is
         // nothing to restore in such a terminal, so it has no record. An agent without an id (its file could not be read) keeps one.
-        if (sessionId != null && !terminal.conversationStarted && sessionId !in resumable) return null
-        return AgentRecord(place.first, place.second, harness.id, sessionId)
+        if (ownId != null && !terminal.conversationStarted && ownId !in resumable) return null
+        // An agent without an id has no session of its own only when the stores of the agent show that, and it was not seen at work, and it does not
+        // continue a session that it had before the restart. When that is not known, the record continues the latest session of the folder.
+        val fresh = sessionId == null && terminal.noSessionOfItsOwn && !terminal.workedHere && terminal.id !in carried
+        return AgentRecord(place.first, place.second, harness.id, sessionId, fresh)
     }
 }

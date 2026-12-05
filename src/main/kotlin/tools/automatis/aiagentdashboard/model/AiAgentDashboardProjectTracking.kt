@@ -4,10 +4,13 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.startup.ProjectActivity
+import tools.automatis.aiagentdashboard.IconCacheRelease
 import tools.automatis.aiagentdashboard.hooks.HookOfferService
+import tools.automatis.aiagentdashboard.notification.PluginNotifications
 import tools.automatis.aiagentdashboard.notification.RestoreAgentsNotifications
 import tools.automatis.aiagentdashboard.notification.WaitingTerminalNotifications
 import tools.automatis.aiagentdashboard.window.PanelWindowSync
+import tools.automatis.aiagentdashboard.window.ProjectSwitchWatcher
 
 /**
  * Lists a project in the model once the project has opened. The model also follows the terminals of the project
@@ -23,6 +26,10 @@ class AiAgentDashboardProjectActivity : ProjectActivity {
         service<RestoreAgentsNotifications>()
         service<HookOfferService>()
         service<PanelWindowSync>().projectOpened(project)
+        // Only an existing service is disposed when the plugin is unloaded.
+        service<IconCacheRelease>()
+        // The switch to the window of another project makes the blue frame of the focused terminal flash.
+        service<ProjectSwitchWatcher>()
     }
 }
 
@@ -46,5 +53,7 @@ class AiAgentDashboardProjectCloseListener : ProjectCloseListener {
     override fun projectClosed(project: Project) {
         service<AiAgentDashboardModel>().projectClosed(project)
         service<PanelWindowSync>().projectClosed(project)
+        // The notifications of the window of the project have no window any more.
+        service<PluginNotifications>().projectClosed(project)
     }
 }

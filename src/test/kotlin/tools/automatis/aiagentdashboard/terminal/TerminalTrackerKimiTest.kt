@@ -107,6 +107,58 @@ class TerminalTrackerKimiTest {
     }
 
     @Test
+    fun aTurnThatEndsWithAnErrorIsFailedUntilItWorksAgain() {
+        terminal(kimi)
+
+        said(TitleSignal.WORKING)
+        said(TitleSignal.FAILED)
+        assertEquals(AgentState.FAILED, stateOf())
+
+        said(TitleSignal.FAILED)
+        assertEquals(AgentState.FAILED, stateOf())
+
+        said(TitleSignal.WORKING)
+        assertEquals(AgentState.WORKING, stateOf())
+    }
+
+    @Test
+    fun aFailedTurnBecomesIdleWhenTheTerminalGetsTheFocusAndStaysSoWhileTheSignalStays() {
+        terminal(kimi)
+        said(TitleSignal.WORKING)
+        said(TitleSignal.FAILED)
+
+        tracker.focusedTerminalChanged(latest.single().id)
+        assertEquals(AgentState.IDLE, stateOf())
+
+        tracker.focusedTerminalChanged(null)
+        assertEquals(AgentState.IDLE, stateOf())
+    }
+
+    @Test
+    fun aTurnThatEndsWithAnErrorWhileTheTerminalHasTheFocusIsNotFailed() {
+        terminal(kimi)
+        tracker.focusedTerminalChanged(latest.single().id)
+
+        said(TitleSignal.WORKING)
+        said(TitleSignal.FAILED)
+
+        assertEquals(AgentState.IDLE, stateOf())
+    }
+
+    @Test
+    fun aFailedRowStaysWhenTheHooksSayRestAndGoesWhenTheTerminalGetsTheFocus() {
+        terminal(kimi)
+        said(TitleSignal.WORKING)
+        said(TitleSignal.FAILED)
+
+        said(TitleSignal.OTHER)
+        assertEquals(AgentState.FAILED, stateOf())
+
+        tracker.focusedTerminalChanged(latest.single().id)
+        assertEquals(AgentState.IDLE, stateOf())
+    }
+
+    @Test
     fun aTurnThatEndsWhileTheTerminalHasTheFocusIsNotFinished() {
         terminal(kimi)
         tracker.focusedTerminalChanged(latest.single().id)

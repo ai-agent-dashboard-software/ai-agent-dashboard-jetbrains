@@ -15,9 +15,9 @@
     <change-notes><![CDATA[
     <p>Changes since the first release.</p>
     <ul>
-    <li>Shows when Antigravity and Kimi Code work, ask and finish</li>
-    <li>Opens and closes the panel in all project windows at once</li>
-    <li>Reopens past agent sessions of a project from its menu and starts new ones</li>
+    <li>Brings back the panes of a split Terminal tool window after an IDE restart, and restored agents continue their own conversations</li>
+    <li>Shows how long an agent has waited for you and when it stopped with an error, and flashes and frames the terminals that need you</li>
+    <li>Quick settings next to Focus Mode for the restore of the terminal layout, frames, flashes and the sound of notifications</li>
     </ul>
     ]]></change-notes>
 
@@ -50,6 +50,7 @@
     <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
         <shellExecOptionsCustomizer implementation="tools.automatis.aiagentdashboard.kimi.KimiStateEnvironment"/>
         <shellExecOptionsCustomizer implementation="tools.automatis.aiagentdashboard.agy.AgyStateEnvironment"/>
+        <shellExecOptionsCustomizer implementation="tools.automatis.aiagentdashboard.claude.ClaudeStateEnvironment"/>
     </extensions>
 
     <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
@@ -73,6 +74,10 @@
         <action id="AiAgentDashboard.FocusMode"
                 class="tools.automatis.aiagentdashboard.actions.FocusModeAction"
                 icon="tools.automatis.aiagentdashboard.AiAgentDashboardIcons.FocusMode"/>
+        <group id="AiAgentDashboard.QuickSettings"
+               class="tools.automatis.aiagentdashboard.actions.QuickSettingsGroup"
+               popup="true"
+               icon="AllIcons.General.Settings"/>
         <group id="AiAgentDashboard.SessionHistory"
                class="tools.automatis.aiagentdashboard.actions.SessionHistoryGroup"/>
         <group id="AiAgentDashboard.TreePopup">
@@ -89,6 +94,8 @@
         <listener class="tools.automatis.aiagentdashboard.model.AiAgentDashboardProjectCloseListener"
                   topic="com.intellij.openapi.project.ProjectCloseListener"/>
         <listener class="tools.automatis.aiagentdashboard.hooks.HookPluginListener"
+                  topic="com.intellij.ide.plugins.DynamicPluginListener"/>
+        <listener class="tools.automatis.aiagentdashboard.IconCacheReleaseOnLoad"
                   topic="com.intellij.ide.plugins.DynamicPluginListener"/>
     </applicationListeners>
 </idea-plugin>

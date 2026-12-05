@@ -14,6 +14,7 @@ import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
 
 // Helpers of the readers that read the files of an agent: every read is bounded, and every problem is a null, never an exception.
 
@@ -90,8 +91,8 @@ internal fun JsonObject.integer(name: String): Long? =
 internal fun JsonObject.child(name: String): JsonObject? = get(name) as? JsonObject
 
 /**
- * A moment as an agent writes it: a number of milliseconds (or, below 100 billion, of seconds) since 1970, or ISO text with an offset.
- * Anything else is null.
+ * A moment as an agent writes it: a number of milliseconds (or, below 100 billion, of seconds, and from 100 trillion on, of microseconds)
+ * since 1970, or ISO text with an offset. Anything else is null.
  */
 internal fun instantOf(value: JsonElement?): Instant? {
     val primitive = value as? JsonPrimitive ?: return null
@@ -102,8 +103,10 @@ internal fun instantOf(value: JsonElement?): Instant? {
                 null
             } else if (number < SECONDS_BELOW) {
                 Instant.ofEpochSecond(number)
-            } else {
+            } else if (number < MILLIS_BELOW) {
                 Instant.ofEpochMilli(number)
+            } else {
+                Instant.EPOCH.plus(number, ChronoUnit.MICROS)
             }
         }
 
@@ -146,3 +149,4 @@ internal fun children(directory: Path): List<Path> =
     }
 
 private const val SECONDS_BELOW = 100_000_000_000L
+private const val MILLIS_BELOW = 100_000_000_000_000L

@@ -176,14 +176,16 @@ class KimiHookInstallerTest {
     }
 
     @Test
-    fun otherHooksOfTheFileAndDamagedBlocksAreRefusedAndTheFileStays() {
+    fun otherHooksOfTheFileAndAFileThatIsNotTomlAreRefusedAndTheFileStays() {
         kimiInstalled("hooks = []\n")
         assertEquals(HookOutcome.Refused(HookRefusal.OTHER_HOOKS), installer.add())
         assertEquals("hooks = []\n", Files.readString(config))
 
-        Files.writeString(config, "${KimiConfigBlock.BEGIN}\n")
-        assertEquals(HookOutcome.Refused(HookRefusal.DAMAGED_BLOCK), installer.add())
-        assertEquals(HookOutcome.Refused(HookRefusal.DAMAGED_BLOCK), installer.remove())
+        Files.writeString(config, "a = \"open\n")
+        assertEquals(HookStatus.UNKNOWN, installer.status())
+        assertEquals(HookOutcome.Refused(HookRefusal.UNREADABLE), installer.add())
+        assertEquals(HookOutcome.Refused(HookRefusal.UNREADABLE), installer.remove())
+        assertEquals("a = \"open\n", Files.readString(config))
         assertFalse(Files.exists(script))
     }
 
@@ -243,5 +245,162 @@ class KimiHookInstallerTest {
     @Test
     fun noHomeAtAllIsNoKimi() {
         assertEquals(HookStatus.NOT_INSTALLED, KimiHookInstaller { null }.status())
+    }
+
+    // The copy that a program that rewrote the file left without its comments, and the copy that the plugin added after it.
+    private fun twiceHeld(): String {
+        val own = "default_model = \"k\"\n\n[[hooks]]\nevent = \"Notification\"\ncommand = \"say done\"\n"
+        val block = KimiConfigBlock.block(script.toAbsolutePath().toString(), "\n")
+        val bare = block.lines().filter { !it.startsWith("#") }.joinToString("\n")
+        return own + "\n" + bare + "[providers]\nx = 1\n\n" + block
+    }
+
+    @Test
+    fun aFileThatHoldsTheHooksTwiceIsRepairedByTheNextAddAndKeepsEverythingElse() {
+        kimiInstalled(twiceHeld())
+
+        assertEquals(HookStatus.ADDED, installer.status())
+        assertEquals(HookOutcome.Done, installer.add())
+
+        val text = Files.readString(config)
+        assertEquals(KimiEvent.entries.size, Regex("state-hook\\.sh").findAll(text).count())
+        assertTrue(
+            text.startsWith(
+                "default_model = \"k\"\n\n[[hooks]]\nevent = \"Notification\"\ncommand = \"say done\"\n\n[providers]\nx = 1\n\n# BEGIN",
+            ),
+        )
+        assertEquals(HookOutcome.Nothing, installer.add())
+    }
+
+    @Test
+    fun aFileThatHoldsTheHooksTwiceLosesBothCopiesOnTheRemove() {
+        kimiInstalled(twiceHeld())
+
+        assertEquals(HookOutcome.Done, installer.remove())
+
+        assertEquals(
+            "default_model = \"k\"\n\n[[hooks]]\nevent = \"Notification\"\ncommand = \"say done\"\n\n[providers]\nx = 1\n",
+            Files.readString(config),
+        )
+        assertEquals(HookStatus.NOT_ADDED, installer.status())
+    }
+
+    @Test
+    fun aFileThatIsRightAlreadyIsNotWrittenEvenWhenItIsReadOnlyOrHasNoComments() {
+        kimiInstalled()
+        installer.add()
+        val bare =
+            Files
+                .readString(config)
+                .lines()
+                .filter { !it.startsWith("#") }
+                .joinToString("\n")
+        Files.writeString(config, bare)
+        val old =
+            java.nio.file.attribute.FileTime
+                .fromMillis(1_000_000_000_000L)
+        Files.setLastModifiedTime(config, old)
+        Files.setPosixFilePermissions(config, PosixFilePermissions.fromString("r--------"))
+
+        assertEquals(HookOutcome.Nothing, installer.add())
+
+        assertEquals(old, Files.getLastModifiedTime(config))
+        assertEquals(bare, Files.readString(config))
+    }
+
+    private fun withFormat(
+        text: String,
+        format: Int?,
+    ): String {
+        val without = text.lines().filterNot { it.startsWith("# hook-format:") }
+        return if (format ==
+            null
+        ) {
+            without.joinToString("\n")
+        } else {
+            (listOf(without.first(), "# hook-format: $format") + without.drop(1)).joinToString("\n")
+        }
+    }
+
+    @Test
+    fun filesOfANewerFormatAreNeverReplacedByAnOlderPlugin() {
+        kimiInstalled()
+        installer.add()
+        val newerScript = withFormat(KimiHookScript.text, KimiHookScript.FORMAT + 1) + "# a feature of the newer plugin\n"
+        Files.writeString(script, newerScript)
+        // A list of events that the newer plugin wrote: ours without one of the entries.
+        val newerConfig =
+            Files
+                .readString(
+                    config,
+                ).replaceFirst(
+                    Regex("\\[\\[hooks\\]\\]\\nevent = \"[A-Za-z]+\"\\n(matcher = [^\\n]*\\n)?command = [^\\n]*\\ntimeout = 5\\n\\n"),
+                    "",
+                )
+        Files.writeString(config, newerConfig)
+
+        assertEquals(HookStatus.ADDED, installer.status())
+        assertFalse(installer.isOutdated())
+        assertEquals(HookOutcome.Nothing, installer.add())
+
+        assertEquals(newerScript, Files.readString(script))
+        assertEquals(newerConfig, Files.readString(config))
+    }
+
+    @Test
+    fun filesWithoutANumberOrWithALowerOneAreOutdatedAndWrittenAgain() {
+        kimiInstalled()
+        installer.add()
+        val current = Files.readString(config)
+        assertFalse(installer.isOutdated())
+
+        for (old in listOf(withFormat(KimiHookScript.text, null), withFormat(KimiHookScript.text, 1))) {
+            Files.writeString(script, old)
+            assertTrue(installer.isOutdated())
+            assertEquals(HookOutcome.Done, installer.add())
+            assertFalse(installer.isOutdated())
+            assertEquals(KimiHookScript.text, Files.readString(script))
+            assertEquals(current, Files.readString(config))
+        }
+    }
+
+    @Test
+    fun anOlderBlockWithFewerEventsIsBroughtUpWithTheScript() {
+        kimiInstalled()
+        installer.add()
+        val current = Files.readString(config)
+        val older =
+            current.replaceFirst(
+                Regex("\\[\\[hooks\\]\\]\\nevent = \"[A-Za-z]+\"\\n(matcher = [^\\n]*\\n)?command = [^\\n]*\\ntimeout = 5\\n\\n"),
+                "",
+            )
+        Files.writeString(config, older)
+        Files.writeString(script, withFormat(KimiHookScript.text, null))
+
+        assertTrue(installer.isOutdated())
+        assertEquals(HookOutcome.Done, installer.add())
+
+        assertEquals(current, Files.readString(config))
+        assertEquals(KimiHookScript.text, Files.readString(script))
+    }
+
+    @Test
+    fun currentFilesAreNotOutdatedAndAreNotWrittenAgain() {
+        kimiInstalled()
+        installer.add()
+        val written = files().map { it to Files.getLastModifiedTime(root.resolve(it)) }
+
+        repeat(3) {
+            assertFalse(installer.isOutdated())
+            assertEquals(HookOutcome.Nothing, installer.add())
+        }
+
+        assertEquals(written, files().map { it to Files.getLastModifiedTime(root.resolve(it)) })
+    }
+
+    @Test
+    fun nothingIsOutdatedWhenKimiIsNotInstalled() {
+        assertFalse(installer.isOutdated())
+        assertFalse(Files.exists(home))
     }
 }

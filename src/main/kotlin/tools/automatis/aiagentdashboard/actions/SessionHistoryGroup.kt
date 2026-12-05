@@ -29,6 +29,12 @@ import tools.automatis.aiagentdashboard.model.RestoreStep
  * right, see [HistoryView.elsewhere]), and for a project without an installed agent and without a session in its folder. The project is the data
  * of [AiAgentDashboardPanel.TARGET_PROJECT].
  *
+ * The menu of a terminal row (the data [AiAgentDashboardPanel.TARGET_TERMINAL]) has the same group when the terminal runs no agent and waits at
+ * the prompt of its shell, see [terminalOffers], and has nothing of it for a terminal that runs an agent or another program, or whose state is not
+ * known. Its items start the agents in that terminal and not in a new tab, see [NewSessionAction] and [OpenSessionAction]. What restores other
+ * terminals (Restore All and the agents to restore) is not in it, so the first part lists the newest closed sessions, as the menu of a project
+ * does without anything to restore, and the title above the items that follow is Terminal.
+ *
  * The part Recently Closed lists, while the project has agents that can be restored (see [AiAgentDashboardModel.restorable]), first the sessions
  * whose tab was closed in this run of the IDE (at most three, the one that was closed last first, see [HistoryView.closedHere]), then a plain
  * separator, and then Restore All, when there are two or more, and one item for each agent, without a limit; the text of an item is the title of
@@ -54,11 +60,14 @@ import tools.automatis.aiagentdashboard.model.RestoreStep
  * @param installed the agents that are installed, or null while that is not known; the application's for the menu
  * @param restorable the steps of the restore of the project with the given id that have a command line; the model's for the menu
  * @param historyOf the history of the project with the given id, or null when the project is not open; the model's for the menu
+ * @param terminalOffers whether the menu of the terminal offers the sessions, which is when it runs no agent and waits at its prompt; the
+ * model's for the menu
  */
 class SessionHistoryGroup internal constructor(
     private val installed: () -> List<Harness>?,
     private val restorable: (projectId: String) -> List<RestoreStep>,
     private val historyOf: (projectId: String) -> SessionHistory?,
+    private val terminalOffers: (TerminalTarget) -> Boolean = { false },
 ) : ActionGroup(),
     DumbAware {
     constructor() : this(
@@ -70,61 +79,78 @@ class SessionHistoryGroup internal constructor(
                 .filter { it.commandLine != null }
         },
         { service<AiAgentDashboardModel>().sessionHistoryOf(it) },
+        { service<AiAgentDashboardModel>().terminalOffersSessions(it) },
     )
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
         val started = ProjectMenuTiming.updateStarted()
-        val view = viewOf(e)
-        val projectId = e.getData(AiAgentDashboardPanel.TARGET_PROJECT)?.id
-        e.presentation.isEnabledAndVisible = view != null && projectId != null && contentOf(projectId, view).isNotEmpty()
+        val place = placeOf(e)
+        val view = place?.let(::viewOf)
+        e.presentation.isEnabledAndVisible = place != null && view != null && contentOf(place, view).isNotEmpty()
         ProjectMenuTiming.updateDone(started, view?.loading == true)
     }
 
     override fun getChildren(e: AnActionEvent?): Array<AnAction> {
-        val project = e?.getData(AiAgentDashboardPanel.TARGET_PROJECT) ?: return AnAction.EMPTY_ARRAY
-        val view = viewOf(e) ?: return AnAction.EMPTY_ARRAY
-        val content = contentOf(project.id, view)
+        val place = e?.let(::placeOf) ?: return AnAction.EMPTY_ARRAY
+        val view = viewOf(place) ?: return AnAction.EMPTY_ARRAY
+        val content = contentOf(place, view)
         // Something is not known yet, at the top or in a submenu: the menu opens at once, with a place for it that says so, and it is opened
         // again when it is known.
         if (content.any(::says)) e.getData(AiAgentDashboardPanel.PROJECT_MENU_STATE)?.loadingShown = true
         return content.toTypedArray()
     }
 
+    // What the menu was opened on: a project, or a terminal of it that offers the sessions.
+    private class Place(
+        val projectId: String,
+        val terminal: TerminalTarget?,
+    )
+
+    // The place of the menu, or null when the menu is not the one of a project and not the one of a terminal that offers the sessions.
+    private fun placeOf(e: AnActionEvent): Place? {
+        e.getData(AiAgentDashboardPanel.TARGET_PROJECT)?.let { return Place(it.id, null) }
+        val terminal = e.getData(AiAgentDashboardPanel.TARGET_TERMINAL) ?: return null
+        return if (terminalOffers(terminal)) Place(terminal.projectId, terminal) else null
+    }
+
     // The items of the group, top to bottom, or none when the menu has nothing of the group to show.
     private fun contentOf(
-        projectId: String,
+        place: Place,
         view: HistoryView,
     ): List<AnAction> {
         if (view.elsewhere) return emptyList()
+        val projectId = place.projectId
         val agents = installed()
         val items = mutableListOf<AnAction>()
-        val closed = closedItems(projectId, view)
+        val closed = closedItems(place, view)
         if (closed.isNotEmpty()) {
             items += titled("closed")
             items += closed
         }
-        val menus = agentMenus(projectId, view, agents)
+        val menus = agentMenus(place, view, agents)
         if (menus.isNotEmpty()) {
             items += titled("agents")
             items += menus
         }
         // The title of the items of the menu that follow this group.
-        if (items.isNotEmpty()) items += titled("project")
+        if (items.isNotEmpty()) items += titled(if (place.terminal != null) "terminal" else "project")
         return items
     }
 
     // The items of the first part: what can be restored, or else the sessions that were closed. What can be restored is known without the history.
     private fun closedItems(
-        projectId: String,
+        place: Place,
         view: HistoryView,
     ): List<AnAction> {
-        val steps = restorable(projectId)
+        val projectId = place.projectId
+        // Restoring the other terminals makes no sense inside one terminal.
+        val steps = if (place.terminal != null) emptyList() else restorable(projectId)
         if (steps.isEmpty()) {
             return when {
                 view.loading -> listOf(LoadingSessionsAction)
-                else -> view.newest.map { OpenSessionAction(projectId, it, withAgent = true) }
+                else -> view.newest.map { OpenSessionAction(projectId, it, withAgent = true, terminal = place.terminal) }
             }
         }
         val items = mutableListOf<AnAction>()
@@ -156,8 +182,8 @@ class SessionHistoryGroup internal constructor(
 
     // The view of the project of the menu, or null for none. A history that has not looked yet on a machine without the stores of any agent
     // has nothing to wait for, so its view is the empty one.
-    private fun viewOf(e: AnActionEvent): HistoryView? {
-        val history = e.getData(AiAgentDashboardPanel.TARGET_PROJECT)?.let { historyOf(it.id) } ?: return null
+    private fun viewOf(place: Place): HistoryView? {
+        val history = historyOf(place.projectId) ?: return null
         val view = history.current()
         return if (view.loading && !history.hasStores()) HistoryView.EMPTY else view
     }
@@ -166,7 +192,7 @@ class SessionHistoryGroup internal constructor(
     // yet (null): a place that says so, and not a guess. The history is still loading and no agent is installed: nothing yet, and the menu is
     // opened again with the sessions of the agents that were not found.
     private fun agentMenus(
-        projectId: String,
+        place: Place,
         view: HistoryView,
         installed: List<Harness>?,
     ): List<AnAction> {
@@ -175,12 +201,12 @@ class SessionHistoryGroup internal constructor(
         return harnessCatalogue
             .map { it.harness }
             .filter { it.id in installedIds || view.byAgent[it.id].orEmpty().isNotEmpty() }
-            .map { agentMenu(projectId, it, it.id in installedIds, view) }
+            .map { agentMenu(place, it, it.id in installedIds, view) }
     }
 
     // The submenu of an agent: its name and mark, New Session when it is installed, and its sessions with their running state.
     private fun agentMenu(
-        projectId: String,
+        place: Place,
         harness: Harness,
         isInstalled: Boolean,
         view: HistoryView,
@@ -189,11 +215,11 @@ class SessionHistoryGroup internal constructor(
         val menu = DefaultActionGroup(harness.productName, true)
         menu.templatePresentation.setText(harness.productName, false)
         menu.templatePresentation.icon = HarnessMarkIcon(HarnessMarks.icon(harness))
-        if (isInstalled) menu.add(NewSessionAction(projectId, harness.id))
+        if (isInstalled) menu.add(NewSessionAction(place.projectId, harness.id, place.terminal))
         val past: List<AnAction> =
             when {
                 view.loading -> listOf(LoadingSessionsAction)
-                else -> sessions.map { OpenSessionAction(projectId, it, withAgent = false) }
+                else -> sessions.map { OpenSessionAction(place.projectId, it, withAgent = false, terminal = place.terminal) }
             }
         if (isInstalled && past.isNotEmpty()) menu.addSeparator()
         menu.addAll(past)

@@ -827,7 +827,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "Reopens past agent sessions of a project from its menu"
+        const val NOTES_ITEM = "Shows how long an agent has waited for you"
         const val NOTES_OPENING = "Changes since the first release."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")

@@ -8,6 +8,9 @@ internal enum class TitleSignal {
     /** The harness says that it asks the user a question or for a permission. */
     ASKS,
 
+    /** The turn of the harness ended with an error, and the harness waits for the next prompt. It is a rest that the user has not seen yet. */
+    FAILED,
+
     /** Anything else, which includes the title of a harness that waits for the next prompt. */
     OTHER,
 }

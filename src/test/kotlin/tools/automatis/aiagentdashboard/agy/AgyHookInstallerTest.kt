@@ -207,7 +207,20 @@ class AgyHookInstallerTest {
         assertEquals(2, Regex("\"matcher\"").findAll(hooks).count())
         assertTrue(hooks.contains("\"command\":\"/bin/sh ./scripts/state-hook.sh pre\""))
         assertTrue(hooks.contains("\"command\":\"/bin/sh ./scripts/state-hook.sh post\""))
-        assertFalse("no other event is hooked", Regex("SessionStart|PreInvocation|PostInvocation|Stop").containsMatchIn(hooks))
+        assertFalse("no other event is hooked", Regex("SessionStart|PreInvocation|PostInvocation").containsMatchIn(hooks))
+    }
+
+    @Test
+    fun theStopHookHasNoMatcherAndItsHandlerStandsDirectlyUnderTheEvent() {
+        val hooks = AgyHookPlugin.files.getValue("hooks.json")
+
+        assertTrue(
+            hooks.contains(
+                "\"Stop\":[{\"type\":\"command\",\"command\":\"/bin/sh ./scripts/state-hook.sh stop\",\"timeout\":5}]",
+            ),
+        )
+        assertEquals("the matchers are those of the question tool", 2, Regex("\"matcher\"").findAll(hooks).count())
+        assertEquals(1, Regex("\"Stop\"").findAll(hooks).count())
     }
 
     // The real program, when this machine has one, under a home directory that is a throwaway: the files of the plugin are valid for it, it installs
@@ -239,5 +252,84 @@ class AgyHookInstallerTest {
         assertNotNull(Files.readString(home.resolve("config/plugins/ai-agent-dashboard/hooks.json")))
         assertEquals(HookOutcome.Done, installer.remove())
         assertEquals(HookStatus.NOT_ADDED, installer.status())
+    }
+
+    private fun numbered(format: Int) = AgyHookScript.text.replace(Regex("(?m)^# hook-format: \\d+$"), "# hook-format: $format")
+
+    @Test
+    fun filesOfANewerFormatAreNeverReplacedByAnOlderPlugin() {
+        val installer = installer()
+        installer.add()
+        val newer = numbered(AgyHookPlugin.FORMAT + 1) + "# a feature of the newer plugin\n"
+        Files.writeString(plugin.resolve("scripts/state-hook.sh"), newer)
+        val calls = FakeAgy.calls(bin).size
+
+        assertEquals(HookStatus.ADDED, installer.status())
+        assertFalse(installer.isOutdated())
+        assertEquals(HookOutcome.Nothing, installer.add())
+
+        assertEquals(newer, Files.readString(plugin.resolve("scripts/state-hook.sh")))
+        assertEquals(calls, FakeAgy.calls(bin).size)
+    }
+
+    @Test
+    fun filesWithoutANumberOrWithALowerOneAreOutdatedAndInstalledAgain() {
+        val installer = installer()
+        installer.add()
+        assertFalse(installer.isOutdated())
+
+        for (old in listOf(
+            AgyHookScript.text
+                .lines()
+                .filterNot { it.startsWith("# hook-format:") }
+                .joinToString("\n"),
+            numbered(1),
+        )) {
+            Files.writeString(plugin.resolve("scripts/state-hook.sh"), old)
+            assertTrue(installer.isOutdated())
+            assertEquals(HookOutcome.Done, installer.add())
+            assertFalse(installer.isOutdated())
+            assertEquals(AgyHookScript.text, Files.readString(plugin.resolve("scripts/state-hook.sh")))
+        }
+    }
+
+    @Test
+    fun currentFilesAreNotOutdatedAndAreNotWrittenAgain() {
+        val installer = installer()
+        installer.add()
+        val calls = FakeAgy.calls(bin).size
+
+        repeat(3) {
+            assertFalse(installer.isOutdated())
+            assertEquals(HookOutcome.Nothing, installer.add())
+        }
+
+        assertEquals(calls, FakeAgy.calls(bin).size)
+    }
+
+    @Test
+    fun nothingIsOutdatedWhenThePluginIsNotInstalledNotOursOrAgyIsAbsent() {
+        assertFalse(installer().isOutdated())
+        assertFalse(installer(executable = null).isOutdated())
+        Files.createDirectories(plugin.resolve("scripts"))
+        Files.writeString(plugin.resolve("plugin.json"), "{\"name\":\"ai-agent-dashboard\"}")
+        Files.writeString(plugin.resolve("scripts/state-hook.sh"), "#!/bin/sh\n")
+        assertFalse(installer().isOutdated())
+    }
+
+    @Test
+    fun anOlderAndANewerPluginSharingTheHomeEndWithTheNewerFilesAndWriteOnlyOnce() {
+        val newer = installer()
+        newer.add()
+        // The older plugin, at its start, writes its own files over ours: they have no number.
+        Files.writeString(plugin.resolve("scripts/state-hook.sh"), "#!/bin/sh\n# the files of the older plugin\n")
+        val before = FakeAgy.calls(bin).size
+
+        repeat(4) {
+            if (newer.isOutdated()) newer.add()
+        }
+
+        assertEquals(AgyHookScript.text, Files.readString(plugin.resolve("scripts/state-hook.sh")))
+        assertEquals(before + 1, FakeAgy.calls(bin).size)
     }
 }

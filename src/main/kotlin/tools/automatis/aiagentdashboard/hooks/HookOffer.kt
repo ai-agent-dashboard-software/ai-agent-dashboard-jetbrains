@@ -76,7 +76,8 @@ internal class HookOffer(
     /**
      * Puts back, silently, the hook of an agent that runs in a terminal when it is gone: the user agreed to hooks and did not remove this one.
      * Another IDE that unloads the plugin takes the hooks out of the shared home, and a running agent that has the hook in its settings then fails
-     * on a script that is not there. It looks at most once in [HEAL_INTERVAL_MS], at a snapshot of the model, so that it costs a few file reads. An agent
+     * on a script that is not there. Files that another IDE with an older version of the plugin wrote over ours are brought to this version too
+     * ([HookInstalling.isOutdated]); equal and newer files are never written, so two IDEs of one version do not write in turns. It looks at most once in [HEAL_INTERVAL_MS], at a snapshot of the model, so that it costs a few file reads. An agent
      * that is not installed, or that cannot be read, is left out.
      */
     private fun heal(runningIds: Set<String>) {
@@ -86,8 +87,16 @@ internal class HookOffer(
         healedAt = now
         installers
             .filter { it.agent.id in runningIds && !consent.isRemovedByUser(it.agent.id) }
-            .filter { it.status() == HookStatus.NOT_ADDED }
-            .forEach { runCatching { it.add() } }
+            .filter {
+                when (it.status()) {
+                    HookStatus.NOT_ADDED -> true
+
+                    // Files that an IDE with an older version of the plugin wrote over ours: put back, once, and then they are equal.
+                    HookStatus.ADDED -> it.isOutdated()
+
+                    else -> false
+                }
+            }.forEach { runCatching { it.add() } }
     }
 
     // The agents that are installed, lack the hook, and whose hook the user did not remove.

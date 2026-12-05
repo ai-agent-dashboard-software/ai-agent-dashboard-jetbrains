@@ -76,4 +76,11 @@ internal class ProjectHistoryEnvironment(
     ) {
         if (!project.isDisposed) project.service<AiAgentDashboardTerminalService>().sessionFound(terminalId, harnessId, sessionId)
     }
+
+    override fun noSessionOfItsOwn(
+        terminalId: String,
+        harnessId: String,
+    ) {
+        if (!project.isDisposed) project.service<AiAgentDashboardTerminalService>().noSessionOfItsOwn(terminalId, harnessId)
+    }
 }

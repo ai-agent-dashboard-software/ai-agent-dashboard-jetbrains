@@ -4,8 +4,10 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.content.ContentFactory
+import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
@@ -85,6 +87,8 @@ class AiAgentDashboardTerminalServiceTest : BasePlatformTestCase() {
         assertSame(first, toolWindow.contentManager.selectedContent)
 
         terminalService.terminal(terminalsInModel().single { it.title == "Second" }.id)?.focus()
+        // The selection is made by the event queue, in a later turn, see PlatformCall.
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
         assertSame(second, toolWindow.contentManager.selectedContent)
     }
@@ -110,5 +114,34 @@ class AiAgentDashboardTerminalServiceTest : BasePlatformTestCase() {
         toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Second", false))
 
         assertTrue(terminalsInModel().isEmpty())
+    }
+
+    fun testTheStateThatTheFramesUseIsTheOneThatTheModelPublishesForTheTerminal() {
+        val toolWindow = registerTerminalToolWindow()
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Restored", false))
+        terminalService.start()
+        val entry = terminalsInModel().single()
+        val handle = terminalService.terminal(entry.id)!!
+        assertEquals(AgentState.NONE, terminalService.agentStateOf(handle))
+
+        model.setTerminals(project, listOf(entry.copy(agentState = AgentState.YOUR_TURN)))
+        assertEquals(AgentState.YOUR_TURN, terminalService.agentStateOf(handle))
+
+        model.setTerminals(project, listOf(entry.copy(agentState = AgentState.FAILED)))
+        assertEquals(AgentState.FAILED, terminalService.agentStateOf(handle))
+    }
+
+    fun testATerminalOfAHiddenProjectHasNoStateForTheFrames() {
+        val toolWindow = registerTerminalToolWindow()
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(JLabel(), "Restored", false))
+        terminalService.start()
+        val entry = terminalsInModel().single()
+        val handle = terminalService.terminal(entry.id)!!
+        model.setTerminals(project, listOf(entry.copy(agentState = AgentState.YOUR_TURN)))
+        Disposer.register(testRootDisposable) { model.setHidden(AiAgentDashboardModel.idOf(project), false) }
+
+        model.setHidden(AiAgentDashboardModel.idOf(project), true)
+
+        assertEquals(AgentState.NONE, terminalService.agentStateOf(handle))
     }
 }

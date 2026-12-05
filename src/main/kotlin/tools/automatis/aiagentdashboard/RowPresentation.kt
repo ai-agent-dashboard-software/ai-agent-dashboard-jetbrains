@@ -7,11 +7,14 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
+import tools.automatis.aiagentdashboard.actions.SessionAge
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
+import tools.automatis.aiagentdashboard.notification.waitsForUser
+import java.time.Instant
 import javax.swing.Icon
 
 /** The item of the row that holds the projects that the user hid: the header of the Hidden block. */
@@ -182,15 +185,60 @@ internal object RowPresentation {
     ): Boolean = old.title != new.title || old.state != new.state || old.harness != new.harness
 
     /**
-     * The tooltip of a terminal row: the full name of its harness, and why the row is grey when it is, in the form
-     * `Claude Code · Exited`. A running terminal without a harness has none.
+     * How long the agent of [entry] has waited for the user at [now], or null: the agent does not wait, the plugin did not see the wait
+     * begin, or the wait is not a second old yet. The text by the age of the wait:
+     * - 1 to 59 seconds: the whole seconds, `1s` to `59s`;
+     * - from a minute on the format of the session menu: `1m`, `12m`, `2h`, `1d`, `3w`, see [SessionAge]. The `now` of the menu is never
+     *   shown here: a wait that is not a second old shows nothing.
      */
-    fun terminalToolTip(entry: TerminalEntry): String? {
+    fun waitingTime(
+        entry: TerminalEntry,
+        now: Long,
+    ): String? {
+        val since = entry.waitingSince ?: return null
+        if (entry.harness == null || !entry.agentState.waitsForUser()) return null
+        val elapsed = now - since
+        if (elapsed >= MINUTE_MILLIS) return SessionAge.of(Instant.ofEpochMilli(since), Instant.ofEpochMilli(now))
+        if (elapsed < SECOND_MILLIS) return null
+        return AiAgentDashboardBundle.message("aiAgentDashboard.wait.seconds", elapsed / SECOND_MILLIS)
+    }
+
+    private const val SECOND_MILLIS = 1_000L
+    private const val MINUTE_MILLIS = 60_000L
+
+    /**
+     * The tooltip of a terminal row: the full name of its harness, and why the row is grey when it is, in the form
+     * `Claude Code · Exited`. A running terminal without a harness has none. With [now] it tells how long the agent waits, in the form
+     * `Claude Code · Waiting 12m` (see [waitingTime]), also when the row has no room for the time; without it the text is the one that
+     * does not change with the clock. An agent that stopped with an error says `Kimi Code · Stopped with an error 12m ago`, and
+     * `Kimi Code · Stopped with an error` when there is no time.
+     */
+    fun terminalToolTip(
+        entry: TerminalEntry,
+        now: Long? = null,
+    ): String? {
         val state =
             when (entry.state) {
-                TerminalState.RUNNING -> null
-                TerminalState.NOT_STARTED -> AiAgentDashboardBundle.message("aiAgentDashboard.terminal.notStarted")
-                TerminalState.EXITED -> AiAgentDashboardBundle.message("aiAgentDashboard.terminal.exited")
+                TerminalState.RUNNING -> {
+                    val time = now?.let { waitingTime(entry, it) }
+                    if (entry.harness != null && entry.agentState == AgentState.FAILED) {
+                        if (time == null) {
+                            AiAgentDashboardBundle.message("aiAgentDashboard.terminal.failed")
+                        } else {
+                            AiAgentDashboardBundle.message("aiAgentDashboard.terminal.failedAgo", time)
+                        }
+                    } else {
+                        time?.let { AiAgentDashboardBundle.message("aiAgentDashboard.terminal.waiting", it) }
+                    }
+                }
+
+                TerminalState.NOT_STARTED -> {
+                    AiAgentDashboardBundle.message("aiAgentDashboard.terminal.notStarted")
+                }
+
+                TerminalState.EXITED -> {
+                    AiAgentDashboardBundle.message("aiAgentDashboard.terminal.exited")
+                }
             }
         val harness = entry.harness?.productName ?: return state
         if (state == null) return harness
