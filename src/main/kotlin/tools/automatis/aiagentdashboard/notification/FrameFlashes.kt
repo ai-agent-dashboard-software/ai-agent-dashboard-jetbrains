@@ -91,7 +91,12 @@ internal interface FrameFlasher {
  * **The flash after a switch to another project** (the blue frame). The user came to the window of another project, by any way ([switchedTo]):
  * the blue frame of the terminal that has the keyboard focus in that window flashes, once, by the same rule as after a click: the request waits for
  * that frame to be visible while the IDE is active, for at most [FrameFlashStyle.WAIT_MILLIS], so a focus that lands in the editor flashes nothing,
- * and a later click into a terminal does not. Every switch gives the frame of the new terminal a full flash from its start, and the flash of the
+ * and a later click into a terminal does not. When the user asked for a terminal, the switch is for that terminal and for no other: the window
+ * comes to the front with the focus where it was before and moves to the terminal a moment later, so a flash of the switch would be spent on the
+ * terminal that the focus passes through, and the terminal of the user would not flash. A click on a notification is a request ([opened]); a click
+ * on a row of the panel, or an action, tells [clicked], which becomes the request of that terminal when the window change arrives, and does
+ * nothing when it does not (a click inside the active window flashes nothing). A switch that no terminal was asked for flashes the terminal that
+ * has the focus. Every switch gives the frame of the new terminal a full flash from its start, and the flash of the
  * terminals of the other projects ends at once (the time that a brief loss of the focus is allowed is for a pass of the focus inside the project, not
  * for a switch). A click on a notification also switches to a project, and that is one flash: an arrival is a request of the click or of the window
  * change, and a request that finds the flash of the other kind playing for the same terminal, started less than [FrameFlashStyle.SAME_ACTION_MILLIS]
@@ -140,6 +145,10 @@ internal class FrameFlashes(
     private val switching = LinkedHashMap<String, Long>()
     private val startedBySwitch = HashSet<TerminalTarget>()
 
+    // The terminal that the user asked for by a click in the panel, for each project, with the time of the click: it becomes a request when the window
+    // of that project becomes active.
+    private val clicks = HashMap<String, Pair<TerminalTarget, Long>>()
+
     // The project that the user arrived in last, by a click on a notification or by a switch of the window, and for each switch that waits the project
     // of the arrival before it: a request is the same action as a flash that plays only when no other project was arrived in between.
     private var lastArrival: String? = null
@@ -179,9 +188,31 @@ internal class FrameFlashes(
     @Synchronized
     fun switchedTo(projectId: String) {
         if (!enabled()) return
-        arrivalBefore[projectId] = lastArrival
+        val now = clock()
+        val before = lastArrival
         lastArrival = projectId
-        switching[projectId] = clock()
+        val clicked = clicks.remove(projectId)?.takeIf { now - it.second <= FrameFlashStyle.WAIT_MILLIS }?.first
+        val asked = requested.any { (target, since) -> target.projectId == projectId && now - since <= FrameFlashStyle.WAIT_MILLIS }
+        // A switch that waited for an earlier arrival has nothing to wait for now.
+        if (asked || clicked != null) switching.remove(projectId)
+        when {
+            // A request for a terminal of the project waits already (a click on a notification): the flash is that request's. The window is
+            // brought to the front with the focus where it was before, and a flash of the switch would be spent on that terminal first.
+            asked -> {}
+
+            // A click on a row in the panel is the same, and it comes as a request now, as the window change shows that it is a switch.
+            clicked != null -> {
+                playing.remove(clicked)
+                startedBySwitch.remove(clicked)
+                away.remove(clicked)
+                requested[clicked] = now
+            }
+
+            else -> {
+                arrivalBefore[projectId] = before
+                switching[projectId] = now
+            }
+        }
         // The terminals that were left have no flash any more, and no request waits for them: the allowance for a brief loss of the focus is for a
         // pass of the focus inside a project, and a window change is not that.
         val left = playing.keys.filter { it.projectId != projectId }
@@ -192,6 +223,20 @@ internal class FrameFlashes(
         }
         switching.keys.retainAll { it == projectId }
         changed()
+    }
+
+    /**
+     * The user asked for [target] by a click on its row in the panel, or by an action: the window of its project is being brought to the front and
+     * the terminal focused. This is not a request for a flash, because a click inside the window that is already active flashes nothing: only when
+     * the window change that it causes arrives ([switchedTo], within [FrameFlashStyle.WAIT_MILLIS]) the click becomes a request for the frame of
+     * this terminal, and that switch flashes it and no other terminal of the window. Called before the window is raised.
+     */
+    @Synchronized
+    fun clicked(target: TerminalTarget) {
+        if (!enabled()) return
+        val now = clock()
+        clicks.values.removeAll { now - it.second > FrameFlashStyle.WAIT_MILLIS }
+        clicks[target.projectId] = target to now
     }
 
     @Synchronized
@@ -330,6 +375,7 @@ internal class FrameFlashes(
         away.keys.removeAll { it.projectId == projectId }
         startedBySwitch.removeAll { it.projectId == projectId }
         arrivalBefore.remove(projectId)
+        clicks.remove(projectId)
         if (lastArrival == projectId) lastArrival = null
         val had =
             listOf(
@@ -349,6 +395,7 @@ internal class FrameFlashes(
         val had = requested.isNotEmpty() || playing.isNotEmpty() || calling.isNotEmpty() || calls.isNotEmpty() || switching.isNotEmpty()
         requested.clear()
         switching.clear()
+        clicks.clear()
         startedBySwitch.clear()
         arrivalBefore.clear()
         lastArrival = null

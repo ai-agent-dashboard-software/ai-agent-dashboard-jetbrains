@@ -535,6 +535,26 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         assertEquals(listOf("raise ${AiAgentDashboardModel.idOf(project)} with First", "selected Second"), steps)
     }
 
+    // The click on a row of another project: the window change that the raise causes flashes the terminal of the click, though the focus is
+    // in another terminal of that window first.
+    fun testFocusTerminalTellsTheFlashesWhichTerminalTheSwitchIsFor() {
+        val (_, second) = listedProjectWithTwoRestoredTabs()
+        val id = AiAgentDashboardModel.idOf(project)
+        val first = tools.automatis.aiagentdashboard.TerminalTarget(id, "in the window first")
+        val asked = tools.automatis.aiagentdashboard.TerminalTarget(id, second.id)
+        val flashes = applicationModel.frameFlashes
+        Disposer.register(testRootDisposable) { flashes.clear(id) }
+        replaceRaiseWindow { }
+
+        applicationModel.focusTerminal(id, second.id)
+        flashes.switchedTo(id)
+        flashes.update(id, listOf(first))
+        flashes.update(id, listOf(asked))
+        Thread.sleep(30)
+
+        assertEquals(setOf(asked), flashes.levels().keys)
+    }
+
     // The published list can still show a terminal that the tracker has dropped: the close has not reached the list yet.
     fun testFocusTerminalNeitherRaisesTheWindowNorSelectsAnythingForATerminalThatTheTrackerNoLongerHas() {
         val (toolWindow, _) = listedProjectWithTwoRestoredTabs()

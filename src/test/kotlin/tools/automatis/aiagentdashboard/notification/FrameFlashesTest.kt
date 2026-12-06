@@ -561,6 +561,85 @@ class FrameFlashesTest {
         assertEquals(RowFlashStyle.strength(400), flashes.levels().getValue(a), 0f)
     }
 
+    // The window comes to the front with the focus still in the terminal that had it before (a), and the focus moves to the terminal that the user
+    // asked for (b) a moment later: the flash belongs to b, never to a.
+
+    @Test
+    fun `a click on a notification flashes its terminal and not the one that has the focus while the window comes up`() {
+        flashes.opened(b)
+        flashes.switchedTo("p")
+        flashes.update("p", listOf(a))
+        now += 100
+        flashes.update("p", listOf(b))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(setOf(b), flashes.levels().keys)
+    }
+
+    @Test
+    fun `a click on a row of another project flashes its terminal and not the one that has the focus while the window comes up`() {
+        flashes.clicked(b)
+        flashes.switchedTo("p")
+        flashes.update("p", listOf(a))
+        now += 100
+        flashes.update("p", listOf(b))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(setOf(b), flashes.levels().keys)
+        // A flash of the terminal that was passed through does not come back later.
+        now += FrameFlashStyle.TOTAL_MILLIS
+        flashes.update("p", listOf(b))
+        assertEquals(emptyMap<TerminalTarget, Float>(), flashes.levels())
+    }
+
+    @Test
+    fun `a click on a row of another project flashes its terminal when the focus is there at once`() {
+        flashes.clicked(b)
+        flashes.switchedTo("p")
+        flashes.update("p", listOf(b))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(1f, flashes.levels().getValue(b), 0f)
+    }
+
+    @Test
+    fun `a click on a row without a switch of the window flashes nothing, and the click is forgotten after the wait`() {
+        flashes.clicked(b)
+        flashes.update("p", listOf(b))
+        now += RowFlashStyle.RISE_MILLIS
+        assertEquals(emptyMap<TerminalTarget, Float>(), flashes.levels())
+        assertFalse(flashes.isActive("p"))
+
+        // The user comes to the project by another way later: the old click does not choose the terminal.
+        now += FrameFlashStyle.WAIT_MILLIS + 1
+        flashes.switchedTo("p")
+        flashes.update("p", listOf(a))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(setOf(a), flashes.levels().keys)
+    }
+
+    @Test
+    fun `a click on a row and the switch of another project do not mix`() {
+        flashes.clicked(other)
+        flashes.switchedTo("p")
+        flashes.update("p", listOf(a))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(setOf(a), flashes.levels().keys)
+    }
+
+    @Test
+    fun `a click on a row flashes nothing while the setting is off`() {
+        enabled = false
+        flashes.clicked(b)
+        flashes.switchedTo("p")
+        enabled = true
+        flashes.update("p", listOf(b))
+
+        assertEquals(emptyMap<TerminalTarget, Float>(), flashes.levels())
+    }
+
     @Test
     fun `nothing flashes after a switch while the setting is off, and turning it off drops a switch that waits`() {
         enabled = false

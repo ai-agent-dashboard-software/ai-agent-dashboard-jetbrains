@@ -586,6 +586,9 @@ class AiAgentDashboardModel(
     ) {
         val project = listedOpenProject(projectId) ?: return
         val terminal = project.service<AiAgentDashboardTerminalService>().terminal(terminalId) ?: return
+        // Told before the window is raised: when the raise is a switch to the project, the frame of this terminal flashes, not the one that has
+        // the focus in that window first. A switch inside the active window flashes nothing, see [FrameFlashes.clicked].
+        frameFlashes.clicked(TerminalTarget(projectId, terminalId))
         raiseWindow(project)
         terminal.focus()
     }
