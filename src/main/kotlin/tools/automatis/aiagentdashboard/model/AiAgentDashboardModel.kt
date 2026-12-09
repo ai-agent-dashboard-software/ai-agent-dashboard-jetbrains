@@ -207,8 +207,8 @@ class AiAgentDashboardModel(
     val focusMode: StateFlow<Boolean> get() = focusModeOn
 
     /**
-     * The id of the hidden project that the user visits now, or null. A project that the user opens from the list of the hidden projects stays hidden, and the panels
-     * list it as an ordinary project block while the user is in it: until the window of another project becomes active, or the user goes to a terminal or to the window of
+     * The id of the hidden project that the user visits now, or null. A project that the user opens from the list of the hidden projects, or whose window he brings to the front by
+     * other means (the window switcher of the OS, a click on the window), stays hidden, and the panels list it as an ordinary project block while the user is in it: until the window of another project becomes active, or the user goes to a terminal or to the window of
      * another project through the panel, or the project closes, or it is shown for good. It is kept for the session only, and it is the same in every window.
      */
     val temporarilyShown: StateFlow<String?> get() = shownHiddenState
@@ -464,7 +464,7 @@ class AiAgentDashboardModel(
 
     /**
      * The user opens the hidden project [projectId] from the list of the hidden projects: it stays hidden and is listed by the panels while the user is in it, see
-     * [temporarilyShown], and the window of the project comes to the front (a minimized one is restored) and its first terminal gets the focus, which is what a click on its
+     * [temporarilyShown] (the window of a hidden project that the user brings to the front by other means starts the same visit, see [projectWindowActivated]), and the window of the project comes to the front (a minimized one is restored) and its first terminal gets the focus, which is what a click on its
      * row does: the first listed terminal in Focus Mode, else the first one; a project without a terminal only gets its window in front. Does nothing for a project that
      * is not listed and open. A project that is not hidden is only gone to. Call it on the event dispatch thread.
      */
@@ -478,10 +478,20 @@ class AiAgentDashboardModel(
     }
 
     /**
-     * The window of the project [projectId] became active, and it is not the window of the project that was active before: the visit of another hidden project ends.
-     * The window of the project that is visited does not end it, and neither does another application, which tells nothing here.
+     * The window of the project [projectId] became active, whatever the way (the window switcher of the OS, a click on the window, a switch through the panel), and it is not the
+     * window of the project that was active before. The visit of another hidden project ends. When [projectId] is a hidden project that is listed and open, the visit of it starts,
+     * the same as the visit from the list of the hidden projects, see [visitHiddenProject], but without moving the window or the focus: the user is already there. The window
+     * of the project that is visited already keeps its visit, and neither does another application end it, which tells nothing here. A project that is not hidden, not listed or
+     * not open is no visit.
      */
-    internal fun projectWindowActivated(projectId: String) = leaveHiddenProject(except = projectId)
+    internal fun projectWindowActivated(projectId: String) {
+        leaveHiddenProject(except = projectId)
+        val entry = projects.value.firstOrNull { it.id == projectId } ?: return
+        if (!entry.hidden || listedOpenProject(projectId) == null) return
+        if (shownHiddenState.value == projectId) return
+        shownHiddenState.value = projectId
+        refreshToolbars()
+    }
 
     // Ends the visit of a hidden project, unless it is the project [except].
     private fun leaveHiddenProject(except: String?) {

@@ -739,6 +739,66 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         assertNull(applicationModel.temporarilyShown.value)
     }
 
+    // The user comes to the window of a hidden project by himself (the window switcher of the OS, a click on the window): it is a visit as much as the one from the menu.
+    fun testTheWindowOfAHiddenProjectThatBecomesActiveStartsTheVisitAndTheWindowOfAnotherProjectEndsIt() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        assertNull(applicationModel.temporarilyShown.value)
+
+        applicationModel.projectWindowActivated(id)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+        assertTrue(
+            "it stays hidden, and in the list of the projects",
+            applicationModel.projects.value
+                .single { it.id == id }
+                .hidden,
+        )
+
+        applicationModel.projectWindowActivated("/another/project")
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheSwitchOfTheWindowsFromAnotherProjectToAHiddenProjectStartsTheVisit() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        val switches = ProjectSwitches(first = "/another/project", onSwitch = applicationModel::projectWindowActivated)
+
+        switches.windowActivated(id)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+        switches.windowActivated(null)
+        assertEquals("another application changes nothing", id, applicationModel.temporarilyShown.value)
+        switches.windowActivated("/another/project")
+        assertNull(applicationModel.temporarilyShown.value)
+        switches.windowActivated(id)
+        assertEquals("and again", id, applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheWindowOfAProjectThatIsNotHiddenOrNotListedStartsNoVisit() {
+        applicationModel.projectOpened(project)
+        val id = AiAgentDashboardModel.idOf(project)
+        assertFalse(
+            applicationModel.projects.value
+                .single { it.id == id }
+                .hidden,
+        )
+
+        applicationModel.projectWindowActivated(id)
+        assertNull("a project that is shown for good is no visit", applicationModel.temporarilyShown.value)
+
+        applicationModel.projectWindowActivated("/no/such/project")
+        assertNull("a project that is not listed is no visit", applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheVisitThatStartedWithTheWindowEndsWhenTheProjectIsShownForGood() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        applicationModel.projectWindowActivated(id)
+
+        applicationModel.setHidden(id, false)
+
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
     fun testTheVisitEndsThroughTheSwitchesOfTheWindowsAsTheWatcherMakesThem() {
         applicationModel.projectOpened(project)
         val id = hideTheTestProject()

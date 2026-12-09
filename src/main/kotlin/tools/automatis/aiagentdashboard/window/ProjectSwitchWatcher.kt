@@ -32,7 +32,7 @@ internal class ProjectSwitchWatcher(
     onSwitch: (projectId: String) -> Unit = {
         val model = service<AiAgentDashboardModel>()
         model.frameFlashes.switchedTo(it)
-        // The window of another project ends the visit of a hidden project.
+        // The window of another project ends the visit of a hidden project, and the window of a hidden project starts its visit.
         model.projectWindowActivated(it)
     },
 ) : Disposable {
@@ -45,6 +45,9 @@ internal class ProjectSwitchWatcher(
     init {
         focusManager.addPropertyChangeListener(ACTIVE_WINDOW, listener)
     }
+
+    /** The id of the project of the active window now, or null when there is none. Call it on the event dispatch thread. */
+    fun activeProjectId(): String? = activeProject()
 
     /** Looks at the active window again: the switch to a project that the window did not have at its activation is found now. Call it on the event dispatch thread. */
     fun recheck() = switches.windowActivated(activeProject())

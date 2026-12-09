@@ -32,7 +32,12 @@ class AiAgentDashboardProjectActivity : ProjectActivity {
         // The switch to the window of another project makes the blue frame of the focused terminal flash.
         val watcher = service<ProjectSwitchWatcher>()
         // The window of a project that has just opened may have become active before it had its project: look at the active window again, on the event dispatch thread.
-        ApplicationManager.getApplication().invokeLater { watcher.recheck() }
+        ApplicationManager.getApplication().invokeLater {
+            watcher.recheck()
+            // The window that is active when its project opens is no switch, so nothing else tells the model that the user is in it: a hidden project that the user is in is a visit.
+            val id = AiAgentDashboardModel.idOf(project)
+            if (watcher.activeProjectId() == id) service<AiAgentDashboardModel>().projectWindowActivated(id)
+        }
     }
 }
 
