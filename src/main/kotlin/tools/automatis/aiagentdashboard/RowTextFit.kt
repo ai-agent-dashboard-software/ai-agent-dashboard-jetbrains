@@ -8,16 +8,23 @@ import java.text.BreakIterator
  *
  * @property compact the shorter text that stands for the piece when the full text would leave the name too little room, or
  * null when the piece has none
+ * @property yieldsToName whether the piece takes only the room that is left when the whole name is shown: the full text when that
+ * fits, else the compact text, else nothing, and it never makes the name shorter
  */
 internal class TextPart(
     val text: String,
     val attributes: SimpleTextAttributes,
     val compact: String?,
+    val yieldsToName: Boolean = false,
 )
 
-/** The compact form of the grey text of a fragment, carried as the tag of the fragment. */
+/**
+ * The compact form of the grey text of a fragment, carried as the tag of the fragment. A text that [yieldsToName] never makes the
+ * name shorter, see [TextPart.yieldsToName].
+ */
 internal class CompactText(
     val text: String,
+    val yieldsToName: Boolean = false,
 )
 
 private const val ELLIPSIS = "…"
@@ -57,6 +64,9 @@ internal const val MAX_SCAN_UNITS = 256
  *   can go on in the rest of the name.
  * - A part with a compact form shows it when the full text would leave fewer than [NAME_BEFORE_COMPACT] characters of the
  *   name. A name that is shorter than that is compared with its own length.
+ * - A part that yields to the name, see [TextPart.yieldsToName], is shown only beside the whole name: in full when that fits, else in
+ *   its compact form, else it is dropped (with the parts after it, as the others). It never makes the name shorter: when the name
+ *   alone does not fit, it is cut as without the part.
  * - The name keeps at least [NAME_MINIMUM] characters. When the grey parts leave it less, they are dropped from the end, one
  *   by one, until it does. With none of them left the name takes all the room, and nothing is painted where not even the
  *   ellipsis fits.
@@ -91,12 +101,74 @@ internal fun fitText(
         val grey = (1..kept).sumOf { widthOf(texts[it], parts[it].attributes) }
         return nameIn(room - grey, wanted)?.let { listOf(it) + texts.subList(1, kept + 1) }
     }
+
+    // The whole name with the grey parts [texts] up to the part [kept], or null when they do not fit together.
+    fun fitWholeWith(
+        texts: List<String>,
+        kept: Int,
+    ): List<String>? {
+        val grey = (1..kept).sumOf { widthOf(texts[it], parts[it].attributes) }
+        return if (nameWidth != null && nameWidth + grey <= room) listOf(name) + texts.subList(1, kept + 1) else null
+    }
     for (kept in parts.size - 1 downTo 1) {
+        if ((1..kept).any { parts[it].yieldsToName }) {
+            // The name wins: both forms are tried only with the whole name.
+            fitWholeWith(full, kept)?.let { return it }
+            fitWholeWith(compact, kept)?.let { return it }
+            continue
+        }
         // Without a compact form among the kept parts both texts are the same, and the second test is the weaker one.
         if ((1..kept).any { parts[it].compact != null }) fitWith(full, kept, NAME_BEFORE_COMPACT)?.let { return it }
         fitWith(compact, kept, NAME_MINIMUM)?.let { return it }
     }
     return listOf(nameIn(room, 0) ?: "")
+}
+
+/** The fewest characters of the name of a project that a row of the Queue block shows when it cuts the name; with fewer it shows none. */
+private const val PLACE_MINIMUM = 3
+
+/**
+ * What a row of the Queue block paints: the [texts] of its parts, one for each part (the name of the project, the second part, is empty when it is dropped), and whether
+ * the [iconShown] of the project stands between the name of the terminal and the name of the project.
+ */
+internal class QueueFit(
+    val texts: List<String>,
+    val iconShown: Boolean,
+)
+
+/**
+ * What a row of the Queue block paints for its [parts] in [room] pixels: the name of the terminal, the name of its project (the second part), and the parts after them, with
+ * the icon of the project between the first two. The icon takes [iconWidth] pixels (with the small gap before it), and the name of the project starts [textGap] pixels after
+ * the icon. Fitting goes from what is least needed:
+ * - everything fits: all as it is, with the icon;
+ * - the name of the terminal fits whole with the icon: the name of the project is cut at its end and closed with an ellipsis; it shows at least [PLACE_MINIMUM] characters,
+ *   and with fewer it is dropped and the icon stays alone;
+ * - the name of the terminal does not fit whole even with the icon: the icon and the name of the project are dropped, and the name of the terminal is cut as [fitText] cuts it.
+ * The parts after the project name are kept as [fitText] keeps them without it. The result has the place of the project name always, empty when it is dropped, so a text is
+ * painted with its own part.
+ */
+internal fun fitQueueRow(
+    parts: List<TextPart>,
+    room: Int,
+    iconWidth: Int,
+    textGap: Int,
+    widthOf: (String, SimpleTextAttributes) -> Int,
+): QueueFit {
+    if (parts.size < 2) return QueueFit(fitText(parts, room, widthOf), false)
+    if (parts.indices.sumOf { widthOf(parts[it].text, parts[it].attributes) } + iconWidth + textGap <= room) {
+        return QueueFit(parts.map { it.text }, true)
+    }
+    val place = parts[1]
+    val others = parts.filterIndexed { index, _ -> index != 1 }
+    val withIcon = fitText(others, room - iconWidth, widthOf)
+    if (withIcon[0] == parts[0].text) {
+        val placeRoom = room - iconWidth - textGap - withIcon.indices.sumOf { widthOf(withIcon[it], others[it].attributes) }
+        val cut = fitText(listOf(place), placeRoom, widthOf).first()
+        val shown = if (cut.removeSuffix(ELLIPSIS).trim().length >= PLACE_MINIMUM) cut else ""
+        return QueueFit(listOf(withIcon[0], shown) + withIcon.drop(1), true)
+    }
+    val bare = fitText(others, room, widthOf)
+    return QueueFit(listOf(bare[0], "") + bare.drop(1), false)
 }
 
 /**

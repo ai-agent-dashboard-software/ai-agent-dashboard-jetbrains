@@ -118,6 +118,11 @@ import java.util.UUID
  * usable result it is dropped, and the row goes quietly back to the plain agent icon. Without a usable settled read the end of a
  * turn is Your Turn, because nothing tells a question from a finished task.
  *
+ * **A status that is lost.** When the session file of Claude Code gave a usable status once and then [SessionMemory.UNAVAILABLE_AFTER_FAILED_READS]
+ * reads in a row gave none, the terminal is published with [TerminalEntry.statusUnavailable], until a read gives a usable status again. The
+ * state does not change by it: the row keeps the status that was confirmed last, or the Your Turn that the end of a turn falls back to, and
+ * says that nothing confirms it. A session that never gave a usable status gets no warning, and neither does a row while the agent works.
+ *
  * The session id of Claude Code is the one that the newest usable read of the session file of its process gave, see [SessionMemory]. It is
  * published with the terminal, and it is the only thing of the file that the tracker keeps besides the status.
  *
@@ -362,8 +367,10 @@ class TerminalTracker internal constructor(
         fun noteWait(
             real: Boolean,
             now: Long,
+            focused: Boolean,
         ) {
             val state = agent.state
+            noteUnread(state, focused)
             if (!state.waitsForUser()) {
                 waitState = null
                 waitingSince = null
@@ -380,6 +387,37 @@ class TerminalTracker internal constructor(
             waitState = null
             waitingSince = null
             observed = false
+            unread = false
+            unreadKind = null
+        }
+
+        /**
+         * Whether the user has not looked at the wait of the agent: it is true from the moment that a wait starts, in Your Turn, Failed or Finished, until the
+         * terminal has the keyboard focus, which is also what turns Finished and Failed to the idle look. A terminal that has the focus when its wait starts is
+         * read at once. A new wait, which is a change from one of the states to another (a Finished that turns out to be a Failed is the same wait),
+         * makes it unread again. Your Turn stays when the user looks and is only read; the other two end.
+         */
+        var unread = false
+            private set
+
+        // The state that the unread flag is of, or null while the agent does not wait.
+        private var unreadKind: AgentState? = null
+
+        private fun noteUnread(
+            state: AgentState,
+            focused: Boolean,
+        ) {
+            if (!state.waitsForUser()) {
+                unread = false
+                unreadKind = null
+                return
+            }
+            val sameWait = unreadKind == AgentState.FINISHED && state == AgentState.FAILED
+            if (state != unreadKind) {
+                unreadKind = state
+                if (!sameWait) unread = true
+            }
+            if (focused) unread = false
         }
 
         /** The end of a turn that waits for the flush that decides it, or null. It is dropped with the process. */
@@ -1072,7 +1110,7 @@ class TerminalTracker internal constructor(
                     !terminal.endSeen -> {
                     log.debug("late turn failure of process ${plan.process.pid} after Finished: the row turns Failed")
                     terminal.agent.update(plan.process, AgentObservation.FAILED, false)
-                    terminal.noteWait(true, clock())
+                    terminal.noteWait(true, clock(), terminal.id == focused)
                     refresh()
                 }
 
@@ -1204,7 +1242,7 @@ class TerminalTracker internal constructor(
         awaitsFile: Boolean = false,
     ) {
         val real = evaluate(terminal, signal, settledFloor, awaitsFile)
-        terminal.noteWait(real, clock())
+        terminal.noteWait(real, clock(), terminal.id == focused)
     }
 
     // Feeds the state machine with what the look found for the terminal, and whether the user looked at it. [settledFloor] is the
@@ -1426,8 +1464,11 @@ class TerminalTracker internal constructor(
                     if (ownSession != null) it.session.hasConversation || ownSession == opened?.second else opened != null,
                     it.opened,
                     it.waitingSince.takeIf { _ -> harness != null && it.agent.state.waitsForUser() },
+                    harness != null && it.agent.state.waitsForUser() && it.unread,
                     harness != null && it.worked,
                     harness != null && it.noSession,
+                    // The status says nothing while the agent works, and then no row says that it is unavailable.
+                    claude && it.session.statusUnavailable && it.agent.state != AgentState.WORKING,
                 )
             }
         if (entries == published) return

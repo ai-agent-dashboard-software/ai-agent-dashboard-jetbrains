@@ -209,7 +209,7 @@ internal class TerminalFocusFrame(
     private val focusOwner: () -> Component? = { KeyboardFocusManager.getCurrentKeyboardFocusManager().permanentFocusOwner },
     private val isShown: (Component) -> Boolean = { it.isShowing },
     private val later: (Runnable) -> Unit = { ApplicationManager.getApplication().invokeLater(it, ModalityState.any()) },
-    private val enabled: () -> Boolean = { service<AiAgentDashboardSettings>().frameFocusedTerminal },
+    private val enabled: () -> Boolean = { service<AiAgentDashboardSettings>().highlight },
     private val stateOf: (TerminalHandle) -> AgentState = { AgentState.NONE },
     private val toolWindow: () -> Component? = { null },
     private val flashes: FrameFlashes? = null,

@@ -73,7 +73,6 @@ internal class AiAgentDashboardFocusModeTest : ColumnsTestCase() {
                 listOf(calm, idle, clock),
                 listOf(onlyWorking),
                 listOf(beta),
-                listOf(HiddenGroup),
             ),
             itemsOf(columns),
         )
@@ -139,7 +138,6 @@ internal class AiAgentDashboardFocusModeTest : ColumnsTestCase() {
                 AgentState.WORKING,
                 AgentState.NONE,
                 AgentState.WORKING,
-                AgentState.NONE,
                 AgentState.NONE,
                 AgentState.NONE,
             ),
@@ -221,16 +219,11 @@ internal class AiAgentDashboardFocusModeTest : ColumnsTestCase() {
         assertEquals(setOf(busy.id), model.collapsedProjects.value)
     }
 
-    fun testTheHiddenGroupKeepsItsArrowAndItsNumberAndAHiddenProjectShowsNoTerminalAndNoIcon() {
-        model.setHiddenGroupExpanded(true)
+    fun testAHiddenProjectHasNoRowInFocusModeEither() {
         model.setFocusMode(true)
         val columns = columnsOn(MutableStateFlow(listOf(onlyBare, hiddenBusy)))
 
-        assertEquals(listOf(listOf(onlyBare), listOf(HiddenGroup, hiddenBusy)), itemsOf(columns))
-        assertEquals("Hidden  1", textOf(columns.blocks[1].header))
-        assertEquals("the arrow of the Hidden group is unchanged", Arrow.EXPANDED, columns.blocks[1].header.arrow)
-        assertEquals("hidden", textOf(columns.blocks[1].rows[1]))
-        assertEquals(AgentState.NONE, columns.blocks[1].rows[1].summary)
+        assertEquals(listOf(listOf(onlyBare)), itemsOf(columns))
     }
 
     fun testRowsComeAndGoWithTheStateAndAFinishedTerminalStaysListedAfterTheUserLookedAtIt() {

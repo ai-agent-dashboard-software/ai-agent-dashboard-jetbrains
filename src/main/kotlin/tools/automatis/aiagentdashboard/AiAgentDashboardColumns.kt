@@ -4,6 +4,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.platform.util.coroutines.childScope
 import com.intellij.ui.JBColor
@@ -26,9 +27,13 @@ import kotlinx.coroutines.launch
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
+import tools.automatis.aiagentdashboard.model.QueueRow
+import tools.automatis.aiagentdashboard.model.QueueSide
 import tools.automatis.aiagentdashboard.model.TerminalEntry
+import tools.automatis.aiagentdashboard.model.queueRowsOf
 import tools.automatis.aiagentdashboard.notification.RowFlashStyle
 import tools.automatis.aiagentdashboard.notification.RowFlashes
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
@@ -41,6 +46,7 @@ import java.awt.Insets
 import java.awt.LayoutManager
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.RenderingHints
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.HierarchyBoundsAdapter
@@ -62,15 +68,14 @@ import kotlin.math.min
 
 /**
  * The columns of the AI Agent Dashboard panel, its only layout: a [ProjectBlock] for each project that is not hidden, in the
- * order of [projects], and then, only when a project is hidden, the block of the Hidden group. The blocks stand in columns: a
+ * order of [projects]; a hidden project has no block, the title of the tool window lists the hidden projects. The blocks stand in columns: a
  * narrow panel has one column, which is then a list of the projects, and a wide panel has several. The first row of a project block
- * is the project, and below it is one row for each terminal that is listed, in the order of [ProjectEntry.terminals]. The first
- * row of the Hidden block is the Hidden group, and below it is one row for each hidden project, in the order of [projects], without
- * terminals. The item of a row is a [ProjectEntry], a [TerminalEntry] or [HiddenGroup]. While there is no block, which is when no
+ * is the project, and below it is one row for each terminal that is listed, in the order of [ProjectEntry.terminals]. The item of a
+ * row is a [ProjectEntry], a [TerminalEntry] or [QueueGroup]. While there is no block, which is when no
  * project is open, the view shows the text `No open projects`.
  *
  * The state of the model decides what a block lists:
- * - a project that the user collapsed, and the Hidden group when the user did not expand it, is one row with an arrow, and
+ * - a project that the user collapsed is one row with an arrow, and
  *   a project shows the grey number of its terminals;
  * - with [AiAgentDashboardModel.focusMode] on, only the terminals that [RowPresentation.isListed] lists, which are those that the
  *   usual rule lists, see [TerminalEntry.listedByAgentState], and the terminal that the focus keeps listed, see
@@ -79,15 +84,14 @@ import kotlin.math.min
  *   (the icon of work while an agent of the project works, see [ProjectEntry.focusSummary]), and the rows of the listed terminals
  *   below it. The collapsed state of the projects is not used, so no project has an arrow or a number, and the header row keeps no
  *   room for an arrow: its name may use that room, and its summary icon stands where the arrow would stand, in the line of the
- *   marks of the terminal rows below it. The Hidden group is as without the mode.
+ *   marks of the terminal rows below it.
  * The arrow of a header row, which is the platform's arrow of a tree at the right edge of the row, collapses and expands it in the model, so the columns
  * of every window show the same. Only a click on the arrow toggles; a click on the project row switches to its
  * first terminal, which [RowPointerBehaviour] does.
  *
  * The header row of a project that is collapsed and not hidden shows one icon between its text and its arrow: the most
  * important state among the terminals of the project, in the order Your Turn, Finished, Working, External Wait (the clock of
- * a background shell), see [summaryOf], and nothing when all of them are Idle or have no harness. An expanded project shows none, and a hidden project and the Hidden group
- * are silent. A gap of the icon-text gap of the row separates the text from the icon and the icon from the arrow. In Focus Mode the row has no arrow, and the icon stands in the place of the arrow. The row paints
+ * a background shell), see [summaryOf], and nothing when all of them are Idle or have no harness. An expanded project shows none. A gap of the icon-text gap of the row separates the text from the icon and the icon from the arrow. In Focus Mode the row has no arrow, and the icon stands in the place of the arrow. The row paints
  * the icon itself and takes its room out of the room of its text when it paints, so the name is cut with an ellipsis and the grey
  * number stays, and an icon that appears, changes or goes lays nothing out and changes no preferred size: the row is repainted.
  * The arrow, the click areas and the hover are unchanged, and a click on the icon is a click on the project row.
@@ -102,8 +106,8 @@ import kotlin.math.min
  * A view narrower than two columns of the minimum width has one column, and the column takes all the width of the view. The view is
  * [Scrollable] and scrolls only vertically; a row whose text does not fit cuts the name with an ellipsis and keeps the grey text
  * after it, see [ColumnRow]. A terminal row that runs a harness shows its mark at its right edge, in the line of the arrows of the
- * header rows, see [ColumnRow.markLeft]. Thin lines separate the columns. The icon of a row below a project row, or below the
- * Hidden group row, stands under the first letter of the name of that row.
+ * header rows, see [ColumnRow.markLeft]. Thin lines separate the columns. The icon of a row below a project row stands under the first
+ * letter of the name of that row.
  *
  * No row is selected. The row under the pointer is highlighted, a click acts on the row, and the context menu is the one of the
  * rows, both through [RowPointerBehaviour]. The user drags the project row of a block to another place through
@@ -126,6 +130,21 @@ import kotlin.math.min
  * shorter than a second, so no second of the first minute is skipped on the screen, whatever the phase of the job and the start of the
  * wait; a wait that begins while the job sleeps counts from its own start, which the text takes from the entry and not from the job.
  *
+ * **The Queue block.** While the option "Show Queue" is on and a project is not hidden, the first block is the [QueueGroup] block: a header row with
+ * the bold name and the grey number of the waiting terminals (just the name while none waits), and below it one terminal row for each terminal
+ * that waits for the user in a project that is not hidden, see [queueRowsOf], oldest wait first. The row is the terminal row of the project block
+ * with the icon and the name of its project after the name of the terminal, in the plain text of a project row; the name is cut first when the row is narrow, then
+ * dropped with the icon kept, then the icon goes too, see [fitQueueRow]; the
+ * terminal stays in its own block too. A click and the menu act as on the terminal row, and a flash plays on the row of the block only, not on the row of
+ * the project block; a click on a row also flashes the row of the terminal in its project block in the blue of the frame of the focus, see [RowFlashes.locate].
+ * The header has no arrow and no collapse; the number of the waiting terminals is a badge after its name, see [ColumnRow.badgeBounds]. The block stands
+ * on a card, see [queueCard]: a rounded rectangle with the background of the block, see [QueueLook], and a border of the colour of the lines between the
+ * columns, which are not drawn next to it. The card is the column of the block, inset from its edges, when two or more columns fit (the first or the last
+ * one by [queueSide], where the user moves it by dragging its header, see [queueDropPositionAt]), and the block and a space around it at the top of the list
+ * with one column. No project and no terminal is dropped in the block, and no terminal is dragged out of it.
+ * The user changes the width of the Queue column by dragging the edge of its card, see [QueueResizing]; the layout shares the rest of
+ * the width among the project columns as without the Queue, see [planQueueColumns]. Nothing changes with one column.
+ *
  * The view collects the flows on the EDT in coroutines that are cancelled when [parentDisposable] is disposed; the job of the times is one
  * of them.
  *
@@ -141,6 +160,9 @@ import kotlin.math.min
  *   view is the [RenameSite] of that rename and holds its field in the row, see [ColumnRow.attachEditor]
  * @param clock the wall time in milliseconds, which the times of the waits are counted against
  * @param flashes the flashes of the rows, which the notifier starts, see [showFlashes]
+ * @param navigateFromQueue switches to the terminal of a row of the Queue, the model's switch that also asks the blue frame of the terminal to flash by default,
+ *   as a click on a notification does, see [AiAgentDashboardModel.focusTerminal]
+ * @param moveQueue moves the Queue block to the first or the last column, the model's by default, see [queueDropPositionAt]
  */
 internal class AiAgentDashboardColumns(
     private val currentProjectId: String,
@@ -154,6 +176,10 @@ internal class AiAgentDashboardColumns(
     private val renaming: StateFlow<TerminalTarget?> = MutableStateFlow(null),
     private val clock: () -> Long = System::currentTimeMillis,
     private val flashes: RowFlashes = dashboardModel.flashes,
+    moveQueue: (QueueSide) -> Unit = dashboardModel::setQueueSide,
+    navigateFromQueue: (projectId: String, terminalId: String) -> Unit = { projectId, terminalId ->
+        dashboardModel.focusTerminal(projectId, terminalId, flashFrame = true)
+    },
 ) : JBPanelWithEmptyText(ColumnsLayout()),
     Scrollable,
     RenameSite {
@@ -161,13 +187,19 @@ internal class AiAgentDashboardColumns(
     private data class Inputs(
         val entries: List<ProjectEntry>,
         val collapsed: Set<String>,
-        val hiddenGroupExpanded: Boolean,
         val focusMode: Boolean,
         // The terminal that the focus keeps listed while Focus Mode is on, and null otherwise, so that without the
         // mode a focus move does not change what the view shows.
         val focused: TerminalTarget?,
         // The terminal that is renamed while Focus Mode is on, which lists it, and null otherwise, for the same reason.
         val renaming: TerminalTarget?,
+        // Whether the Queue block is listed, see [AiAgentDashboardModel.queueShown], and the side of its column.
+        val queueOn: Boolean,
+        val queueSide: QueueSide,
+        // The width of the Queue column that the user chose, in unscaled pixels, or 0, see [AiAgentDashboardModel.queueWidth]; the layout reads it from [queueWidthUnscaled].
+        val queueWidth: Int,
+        // The hidden project that the user visits, which is listed as an ordinary project while the visit lasts, see [AiAgentDashboardModel.temporarilyShown].
+        val shownHidden: String?,
     )
 
     // The scope of the view: it ends with the lifetime of the view and holds the collections of the flows, the job of the times of the waits and
@@ -178,7 +210,6 @@ internal class AiAgentDashboardColumns(
 
     private var shown: Inputs? = null
     private var visibleEntries: List<ProjectEntry> = emptyList()
-    private var hiddenEntries: List<ProjectEntry> = emptyList()
 
     // Whether the pointer was over the visible part of the view, not over a row, the last time that it was looked for. No
     // position is kept: it only tells the layout, which runs often, whether it is worth asking the screen where the pointer
@@ -207,9 +238,18 @@ internal class AiAgentDashboardColumns(
             navigateToTerminal,
             navigateToProject,
             onArrowClick = ::toggleArrow,
+            queueRowAt = ::queueRowAt,
+            navigateFromQueue = { projectId, terminalId ->
+                val target = TerminalTarget(projectId, terminalId)
+                navigateFromQueue(projectId, terminalId)
+                // The terminal is in its project block as well: its row flashes there, in every panel, so that the user sees whose it is.
+                flashes.locate(target)
+            },
             moreAnchorAt = ::moreAnchorAt,
             projectMenuOpened = { project -> dashboardModel.refreshSessionHistory(project.id) },
             terminalMenuOpened = { terminal -> dashboardModel.refreshSessionHistory(terminal.projectId) },
+            onEyeClick = { projectId -> dashboardModel.setHidden(projectId, false) },
+            firstQueueRow = { queueBlock?.rows?.getOrNull(1)?.key as? TerminalTarget },
         ).apply {
             afterSessionsLooked = { projectId, then -> dashboardModel.afterSessionsLooked(projectId, then) }
         }
@@ -220,11 +260,14 @@ internal class AiAgentDashboardColumns(
             this,
             parentDisposable,
             ::projectAt,
-            ::terminalAt,
+            ::draggableTerminalAt,
             ::projectDropPositionAt,
             ::terminalDropPositionAt,
             moveProject,
             moveTerminal,
+            queueHeaderAt = ::queueHeaderAt,
+            queueDropPositionAt = ::queueDropPositionAt,
+            moveQueue = moveQueue,
         ) { hover(null) }
 
     // The highlight follows the pointer over the rows and leaves with it.
@@ -253,8 +296,41 @@ internal class AiAgentDashboardColumns(
             override fun ancestorResized(event: HierarchyEvent) = followPointer()
         }
 
-    /** The blocks, in the order of the projects. */
+    /** The blocks: the Queue block first when it is listed, then the projects in their order. */
     internal val blocks: List<ProjectBlock> get() = components.map { it as ProjectBlock }
+
+    /** The Queue block, or null while it is not listed. It is always the first component, whatever its side, see [ColumnsLayout]. */
+    internal val queueBlock: ProjectBlock? get() =
+        if (componentCount >
+            0
+        ) {
+            (getComponent(0) as ProjectBlock).takeIf { it.key === QueueGroup }
+        } else {
+            null
+        }
+
+    /**
+     * The width of the Queue column that the user chose, in unscaled pixels, or 0 while none was chosen, which the layout reads; it clamps it to
+     * what fits and keeps the value, see [planQueueColumns]. A change lays the view out again.
+     */
+    internal var queueWidthUnscaled: Int = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            revalidate()
+            repaint()
+        }
+
+    /**
+     * The side of the column of the Queue block, which the layout reads. A change lays the view out again.
+     */
+    internal var queueSide: QueueSide = QueueSide.LEFT
+        set(value) {
+            if (field == value) return
+            field = value
+            revalidate()
+            repaint()
+        }
 
     /**
      * The scale of the screen that the view is on, which sizes the marks of all its rows: one value for the view, taken from the platform
@@ -309,10 +385,13 @@ internal class AiAgentDashboardColumns(
             listOf(
                 projects,
                 dashboardModel.collapsedProjects,
-                dashboardModel.hiddenGroupExpanded,
                 dashboardModel.focusMode,
                 dashboardModel.listedForFocus,
                 renaming,
+                dashboardModel.queueShown,
+                dashboardModel.queueSide,
+                dashboardModel.queueWidth,
+                dashboardModel.temporarilyShown,
             )
         for (flow in flows) scope.launch(start = CoroutineStart.UNDISPATCHED) { flow.collect { refresh() } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { dashboardModel.focusedTerminal.collect { markFocusedRow() } }
@@ -352,11 +431,13 @@ internal class AiAgentDashboardColumns(
         val bright = JBColor.isBright()
         val now = HashMap<ColumnRow, Color>(levels.size * 2)
         for (level in levels) {
-            val row = rowToFlash(level.target) ?: continue
-            val colour = StateColours.of(level.state) ?: continue
+            // The flash that shows where a terminal is, after a click on its row of the Queue, has the blue of the frame of the focus.
+            val colour = (if (level.locating) JBUI.CurrentTheme.DefaultTabs.underlineColor() else StateColours.of(level.state)) ?: continue
             val alpha = RowFlashStyle.alpha(level.strength, bright)
-            if (alpha <= (now[row]?.alpha ?: 0)) continue
-            now[row] = Color(colour.red, colour.green, colour.blue, alpha)
+            for (row in rowsToFlash(level.target, level.locating)) {
+                if (alpha <= (now[row]?.alpha ?: 0)) continue
+                now[row] = Color(colour.red, colour.green, colour.blue, alpha)
+            }
         }
         for (row in flashedRows) if (row !in now) row.flash = null
         for ((row, colour) in now) row.flash = colour
@@ -364,9 +445,16 @@ internal class AiAgentDashboardColumns(
         return levels.isNotEmpty()
     }
 
-    private fun rowToFlash(target: TerminalTarget): ColumnRow? {
-        val block = components.firstOrNull { it is ProjectBlock && it.key == target.projectId } as ProjectBlock? ?: return null
-        return block.rows.firstOrNull { it.key == target.terminalId } ?: block.header
+    // While the Queue block lists the terminal, only its row there flashes, which is where the eye looks, and its row in the project block does not.
+    // Otherwise the row of the terminal in its project block flashes, or the row of the project when the terminal has none.
+    // The flash that shows where a terminal is ([locating]) is for the row of its project block only: it is the row that the user looks for.
+    private fun rowsToFlash(
+        target: TerminalTarget,
+        locating: Boolean = false,
+    ): List<ColumnRow> {
+        if (!locating) queueBlock?.rows?.firstOrNull { it.key == target }?.let { return listOf(it) }
+        val block = components.firstOrNull { it is ProjectBlock && it.key == target.projectId } as ProjectBlock? ?: return emptyList()
+        return listOf(block.rows.firstOrNull { it.key == target.terminalId } ?: block.header)
     }
 
     /** Looks at the time of the wait of every terminal row and repaints the rows whose text changed. The job of the view calls it. */
@@ -384,7 +472,12 @@ internal class AiAgentDashboardColumns(
         target: TerminalTarget,
         field: JTextField,
     ): Boolean {
-        val row = blocks.firstNotNullOfOrNull { block -> block.rows.firstOrNull { terminalOf(it) == target } } ?: return false
+        // The row of the project block first: the field belongs where the terminal stands among its own. A terminal that has no row there, because its
+        // project is collapsed, is renamed in the Queue block.
+        val row =
+            blocks
+                .sortedBy { it.key === QueueGroup }
+                .firstNotNullOfOrNull { block -> block.rows.firstOrNull { terminalOf(it) == target } } ?: return false
         row.attachEditor(field)
         return true
     }
@@ -408,23 +501,42 @@ internal class AiAgentDashboardColumns(
 
     /**
      * The terminal of the row at the point ([x], [y]), or null when no row is there or when the row is a project or the
-     * Hidden group. It is the terminal that a click and the context menu act on.
+     * header of the Queue. It is the terminal that a click and the context menu act on.
      */
     fun terminalAt(
         x: Int,
         y: Int,
     ): TerminalTarget? = rowAt(x, y)?.let(::terminalOf)
 
-    /** The terminal of the row, or null when the row is a project or the Hidden group. */
+    /** The terminal of the row, or null when the row is a project or the header of the Queue. */
     private fun terminalOf(row: ColumnRow): TerminalTarget? {
         val terminal = row.item as? TerminalEntry ?: return null
-        // Only a project block has terminal rows, so the first row of the block of a terminal is a project row.
-        return TerminalTarget(((row.parent as ProjectBlock).header.item as ProjectEntry).id, terminal.id)
+        // A row of the Queue block knows its project. In another block the first row of the block of a terminal is a project row.
+        val projectId = row.project?.id ?: ((row.parent as ProjectBlock).header.item as ProjectEntry).id
+        return TerminalTarget(projectId, terminal.id)
     }
+
+    /** The terminal that a drag that starts at the point ([x], [y]) carries: the terminal of a project block. A row of the Queue block is not dragged. */
+    private fun draggableTerminalAt(
+        x: Int,
+        y: Int,
+    ): TerminalTarget? = rowAt(x, y)?.takeIf { it.project == null }?.let(::terminalOf)
+
+    // Whether the point ([x], [y]) is on a terminal row of the Queue block, which the click switches from.
+    private fun queueRowAt(
+        x: Int,
+        y: Int,
+    ): Boolean = rowAt(x, y)?.let { it.project != null } == true
+
+    /** Whether the point ([x], [y]) is on the header row of the Queue block, which the user drags to move the block. */
+    internal fun queueHeaderAt(
+        x: Int,
+        y: Int,
+    ): Boolean = rowAt(x, y)?.item === QueueGroup
 
     /**
      * What is at the point ([x], [y]), or null when no row is there: the row, identified by the id of a project, a
-     * [TerminalTarget] for a terminal or [HiddenGroup], and its part, the arrow of a header row, where it shows one, or the
+     * [TerminalTarget] for a terminal, or [QueueGroup] for the header of the Queue, and its part, the arrow of a header row, where it shows one, or the
      * body. The arrow is the same thing whether it is open or closed. A press and a release are the same thing when the row and
      * the part are the same, wherever the row has moved to in between, so a row that loses its arrow between them is not the row
      * that was pressed. A project row has no arrow in Focus Mode, and all of it is the body.
@@ -440,6 +552,7 @@ internal class AiAgentDashboardColumns(
             when {
                 row.arrowContains(inRow) -> RowPart.ARROW
                 row.moreContains(inRow) -> RowPart.MORE
+                row.eyeContains(inRow) -> RowPart.EYE
                 else -> RowPart.BODY
             }
         val item = row.item
@@ -464,7 +577,8 @@ internal class AiAgentDashboardColumns(
         for (block in blocks) {
             for (row in block.rows) {
                 val terminal = row.item as? TerminalEntry
-                row.marked = terminal != null && focused?.matches((block.header.item as ProjectEntry).id, terminal.id) == true
+                val projectId = row.project?.id ?: (block.header.item as? ProjectEntry)?.id
+                row.marked = terminal != null && projectId != null && focused?.matches(projectId, terminal.id) == true
             }
         }
     }
@@ -485,10 +599,12 @@ internal class AiAgentDashboardColumns(
      * or the bottom edge of the visible rectangle across the half of the block on the side of the place, so that the places
      * before and after a block differ, and a vertical line in view never looks like it. A cue is at most half as high as the
      * visible rectangle, so the cues of the top and the bottom edge do not meet. The destination does not depend on the
-     * line. A view with no visible part offers no place.
+     * line. A view with no visible part offers no place. The column of the Queue block, when it has one of its own, offers none either.
      */
     internal fun projectDropPositionAt(point: Point): DropPosition? {
         if (inOneColumn()) return projectDropPositionInOneColumn(point)
+        // A project is never dropped into the Queue column, whatever is under the pointer there.
+        if (queueColumnContains(point.x)) return null
         // One pass over the children, which are read in place: this runs for every mouse move of a drag. The project blocks
         // come first and the Hidden block, when there is one, is the last. The blocks of a column are in the order of their
         // tops.
@@ -532,6 +648,94 @@ internal class AiAgentDashboardColumns(
         if (point.x < target.x + target.width / 2) return positionAtEdge(target, right = false, beforeProjectId = key)
         val next = if (targetIndex + 1 < componentCount) getComponent(targetIndex + 1) as ProjectBlock else null
         return positionAtEdge(target, right = true, beforeProjectId = next?.key as? String)
+    }
+
+    /**
+     * Whether the Queue block has a column of its own, which is when it is listed and the layout stands the other blocks in other columns. With one
+     * column the Queue block is the first block of the list, and has no column of its own.
+     */
+    internal fun queueHasOwnColumn(): Boolean {
+        val queue = queueBlock ?: return false
+        if (componentCount < 2) return false
+        for (index in 1 until componentCount) if (getComponent(index).x == queue.x) return false
+        return true
+    }
+
+    /**
+     * The x of the separator line between the Queue column and its neighbour, in the coordinates of the view: the right edge of the column while
+     * the Queue is on the left, its left edge while it is on the right. Null while the Queue block has no column of its own.
+     */
+    internal fun queueEdgeX(): Int? {
+        val card = queueCard()?.takeIf { queueHasOwnColumn() } ?: return null
+        return if (queueSide == QueueSide.RIGHT) card.x else card.x + card.width
+    }
+
+    /**
+     * The card of the Queue block in the coordinates of the view, or null while the block is not listed. With a column of its own the card is the column
+     * inset by [CARD_INSET] from its edges on all four sides; with one column it is the block and a space of [CARD_INSET] around it, as wide as the view
+     * less the inset on both sides. The rows keep their places in the block, which is in the card with at least [CARD_INSET] of room on every side.
+     */
+    internal fun queueCard(): Rectangle? {
+        val queue = queueBlock ?: return null
+        val inset = JBUI.scale(CARD_INSET)
+        if (queueHasOwnColumn()) {
+            val padding = JBUI.scale(COLUMN_PADDING)
+            return Rectangle(
+                queue.x - padding + inset,
+                inset,
+                queue.width + 2 * padding - 2 * inset,
+                max(height, queue.y + queue.height + inset) - 2 * inset,
+            )
+        }
+        return Rectangle(inset, max(queue.y - inset, 0), max(width - 2 * inset, 1), queue.height + 2 * inset)
+    }
+
+    /** The resizing of the Queue column by its edge, see [QueueResizing]. */
+    internal val queueResizing =
+        QueueResizing(
+            this,
+            parentDisposable,
+            ::queueEdgeX,
+            { queueBlock?.let { it.width + 2 * JBUI.scale(COLUMN_PADDING) } ?: 0 },
+            { queueSide == QueueSide.RIGHT },
+            { JBUI.scale(MIN_COLUMN) },
+            { width - insets.left - insets.right - JBUI.scale(MIN_COLUMN) },
+            dashboardModel::setQueueWidth,
+            {
+                if (eyeCursorShown) {
+                    java.awt.Cursor.getPredefinedCursor(
+                        java.awt.Cursor.HAND_CURSOR,
+                    )
+                } else {
+                    java.awt.Cursor.getDefaultCursor()
+                }
+            },
+        )
+
+    // Whether the x is in the column of the Queue block, with the padding on both of its sides, when the block has a column of its own.
+    private fun queueColumnContains(x: Int): Boolean {
+        val queue = queueBlock?.takeIf { queueHasOwnColumn() } ?: return false
+        val padding = JBUI.scale(COLUMN_PADDING)
+        return x >= queue.x - padding && x < queue.x + queue.width + padding
+    }
+
+    /**
+     * Where the Queue block that is dropped at [point] goes, or null when it cannot go there: it has no column of its own (one column fits, or it
+     * is not listed). There are two places, the first column and the last column, whichever the pointer is over: the first column when [point] is
+     * in the left half of the columns, and the last column when it is in the right half, see [DropPosition.side]. The line is the vertical line at the left
+     * edge of the first column or the right edge of the last one, over the height of the columns, cut to the visible rectangle.
+     */
+    internal fun queueDropPositionAt(point: Point): DropPosition? {
+        if (!queueHasOwnColumn()) return null
+        val padding = JBUI.scale(COLUMN_PADDING)
+        val left = components.minOf { it.x } - padding
+        val right = components.maxOf { it.x + it.width } + padding
+        val bottom = components.maxOf { it.y + it.height }
+        val side = if (point.x < (left + right) / 2) QueueSide.LEFT else QueueSide.RIGHT
+        val thickness = JBUI.scale(DROP_LINE_THICKNESS)
+        val x = if (side == QueueSide.LEFT) left else right
+        val line = visibleMarker(Rectangle(x - thickness / 2, insets.top, thickness, bottom - insets.top), visibleRect)
+        return line?.let { DropPosition(null, it, side) }
     }
 
     /** Whether the layout stands all the blocks in one column, which is true also while there is no block. */
@@ -599,9 +803,9 @@ internal class AiAgentDashboardColumns(
     ): DropPosition? {
         val row = rowAt(point.x, point.y) ?: return null
         val terminal = row.item as? TerminalEntry ?: return null
-        // Only a project block has terminal rows, so the first row of the block of a terminal is a project row.
+        // A terminal is dropped among the terminals of its own project block, never in the Queue block, whose order is the one of the waits.
         val block = row.parent as ProjectBlock
-        if ((block.header.item as ProjectEntry).id != dragged.projectId) return null
+        if (row.project != null || (block.header.item as ProjectEntry).id != dragged.projectId) return null
         val bounds = SwingUtilities.convertRectangle(block, row.bounds, this)
         val beforeId: String?
         val edge: Int
@@ -621,7 +825,14 @@ internal class AiAgentDashboardColumns(
         return line?.let { DropPosition(beforeId, it) }
     }
 
-    override fun getToolTipText(event: MouseEvent): String? = rowAt(event.x, event.y)?.currentToolTip()
+    /** The tooltip of the row at the pointer; over the eye of a visited hidden project it is the one of the eye, "Unhide project". */
+    override fun getToolTipText(event: MouseEvent): String? {
+        val row = rowAt(event.x, event.y) ?: return null
+        if (row.eyeContains(SwingUtilities.convertPoint(this, event.x, event.y, row).x)) {
+            return AiAgentDashboardBundle.message("aiAgentDashboard.hiddenVisit.eye.tooltip")
+        }
+        return row.currentToolTip()
+    }
 
     /**
      * Moves the highlight to the row under the pointer, or removes it when the pointer is not over the visible part of the
@@ -648,7 +859,17 @@ internal class AiAgentDashboardColumns(
         hover(row)
         // The button of a row has its own highlight, which follows the pointer inside the row.
         row?.let { it.moreHovered = it.moreContains(SwingUtilities.convertPoint(this, visible, it).x) }
+        // The eye of a visited hidden project is a click area too: it has the hover of a button, and the pointer is the hand over it.
+        val overEye = row?.let { it.eyeContains(SwingUtilities.convertPoint(this, visible, it).x) } == true
+        row?.eyeHovered = overEye
+        if (overEye != eyeCursorShown) {
+            eyeCursorShown = overEye
+            cursor = if (overEye) java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR) else java.awt.Cursor.getDefaultCursor()
+        }
     }
+
+    // Whether the pointer is over the eye of a visited hidden project, so the cursor of the view is the hand.
+    private var eyeCursorShown = false
 
     // A view that leaves its window, as a tool window that is docked again does, gets no event that the pointer left it.
     override fun removeNotify() {
@@ -677,7 +898,6 @@ internal class AiAgentDashboardColumns(
     private fun toggleArrow(row: Any) {
         when (row) {
             is String -> dashboardModel.setProjectCollapsed(row, collapsed = row !in dashboardModel.collapsedProjects.value)
-            else -> dashboardModel.setHiddenGroupExpanded(!dashboardModel.hiddenGroupExpanded.value)
         }
     }
 
@@ -687,10 +907,13 @@ internal class AiAgentDashboardColumns(
             Inputs(
                 projects.value,
                 dashboardModel.collapsedProjects.value,
-                dashboardModel.hiddenGroupExpanded.value,
                 focusMode,
                 if (focusMode) dashboardModel.listedForFocus.value else null,
                 if (focusMode) renaming.value else null,
+                dashboardModel.queueShown.value,
+                dashboardModel.queueSide.value,
+                dashboardModel.queueWidth.value,
+                dashboardModel.temporarilyShown.value,
             )
         if (inputs == shown) return
         shown = inputs
@@ -699,15 +922,17 @@ internal class AiAgentDashboardColumns(
 
     /**
      * Brings the blocks to [inputs] by id and keeps the component of every block and row that stays. Only the rows that
-     * change are filled again. A project that is hidden or shown again moves to the other part as a new block or row.
+     * change are filled again. A project that is hidden loses its block, and one that is shown again gets a new one.
      * Precondition: the project ids are unique (the registry guarantees it), and so are the terminal ids.
      */
     private fun showEntries(inputs: Inputs) {
         val oldVisible = visibleEntries
-        val oldHidden = hiddenEntries
-        val (hidden, visible) = inputs.entries.partition { it.hidden }
+        // A hidden project has a block only while the user visits it.
+        val visible = inputs.entries.filter { !it.hidden || it.id == inputs.shownHidden }
+        queueSide = inputs.queueSide
+        // The setter lays the view out again when the width changes.
+        queueWidthUnscaled = inputs.queueWidth
         visibleEntries = visible
-        hiddenEntries = hidden
 
         val projectBlocks =
             visible.map { entry ->
@@ -725,23 +950,38 @@ internal class AiAgentDashboardColumns(
                     RowSpec(
                         HEADER,
                         entry,
-                        RowPresentation.projectCount(entry, collapsed),
+                        RowPresentation.projectCount(looksVisible(entry), collapsed),
                         arrow,
-                        RowPresentation.projectSummary(entry, collapsed, inputs.focusMode),
+                        RowPresentation.projectSummary(looksVisible(entry), collapsed, inputs.focusMode),
                     )
                 BlockSpec(entry.id, listOf(header) + if (collapsed) emptyList() else listed.map { RowSpec(it.id, it, null, Arrow.NONE) })
             }
-        val hiddenBlock =
-            BlockSpec(
-                HiddenGroup,
-                listOf(RowSpec(HEADER, HiddenGroup, null, if (inputs.hiddenGroupExpanded) Arrow.EXPANDED else Arrow.COLLAPSED)) +
-                    if (inputs.hiddenGroupExpanded) hidden.map { RowSpec(it.id, it, null, Arrow.NONE) } else emptyList(),
-            )
+        // The Queue block lists the terminals that wait, in the projects that are not hidden. It has no use without a project that is not hidden.
+        val queueBlock =
+            if (inputs.queueOn && visible.isNotEmpty()) {
+                val queued = queueRowsOf(visible)
+                val count = queued.size.takeIf { it > 0 }?.toString()
+                BlockSpec(
+                    QueueGroup,
+                    listOf(RowSpec(HEADER, QueueGroup, count, Arrow.NONE)) +
+                        queued.map {
+                            RowSpec(
+                                TerminalTarget(it.project.id, it.terminal.id),
+                                it.terminal,
+                                null,
+                                Arrow.NONE,
+                                project = it.project,
+                            )
+                        },
+                )
+            } else {
+                null
+            }
         var structureChanged = false
         val blocksChanged =
             syncComponents(
                 this,
-                if (hidden.isEmpty()) projectBlocks else projectBlocks + hiddenBlock,
+                listOfNotNull(queueBlock) + projectBlocks,
                 BlockSpec::key,
                 ProjectBlock::key,
                 { ProjectBlock(it.key) },
@@ -757,6 +997,7 @@ internal class AiAgentDashboardColumns(
                                 it.key,
                                 it.item,
                                 indented = it.key !== HEADER,
+                                project = it.project,
                                 count = it.count,
                                 arrow = it.arrow,
                                 clock = clock,
@@ -767,10 +1008,12 @@ internal class AiAgentDashboardColumns(
                         },
                     ) { row, rowSpec ->
                         val old = row.item
+                        val oldProject = row.project
                         row.item = rowSpec.item
+                        row.project = rowSpec.project
                         val changed =
-                            row.count != rowSpec.count || row.arrow != rowSpec.arrow ||
-                                contentChanged(old, rowSpec.item, oldVisible, oldHidden)
+                            row.count != rowSpec.count || row.arrow != rowSpec.arrow || oldProject?.name != rowSpec.project?.name ||
+                                contentChanged(old, rowSpec.item, oldVisible)
                         row.count = rowSpec.count
                         row.arrow = rowSpec.arrow
                         if (changed) {
@@ -804,23 +1047,24 @@ internal class AiAgentDashboardColumns(
         old: Any,
         new: Any,
         oldVisible: List<ProjectEntry>,
-        oldHidden: List<ProjectEntry>,
     ): Boolean =
         when (new) {
             is ProjectEntry -> {
-                val (oldPart, newPart) = if (new.hidden) oldHidden to hiddenEntries else oldVisible to visibleEntries
-                RowPresentation.projectRowChanged(old as ProjectEntry, new, oldPart, newPart)
+                RowPresentation.projectRowChanged(old as ProjectEntry, new, oldVisible, visibleEntries)
             }
 
             is TerminalEntry -> {
                 RowPresentation.terminalRowChanged(old as TerminalEntry, new)
             }
 
-            // The Hidden group shows the number of the hidden projects.
+            // The header of the Queue block shows the number of the rows, which is the count of its row.
             else -> {
-                hiddenEntries.size != oldHidden.size
+                false
             }
         }
+
+    // A hidden project that is visited looks as an ordinary project in its row; its item stays the entry of the model, so that the menu of the row knows it is hidden.
+    private fun looksVisible(entry: ProjectEntry): ProjectEntry = if (entry.hidden) entry.copy(hidden = false) else entry
 
     /** Fills the row with what its item shows, in place of what it showed. */
     private fun fill(row: ColumnRow) {
@@ -828,17 +1072,27 @@ internal class AiAgentDashboardColumns(
         row.toolTip = null
         when (val item = row.item) {
             is ProjectEntry -> {
-                RowPresentation.customizeProject(row, item, currentProjectId, if (item.hidden) hiddenEntries else visibleEntries, row.count)
+                // A hidden project that is in the columns is visited: its row says it is hidden, in grey text, with the eye and the tooltip.
+                row.hiddenVisit = item.hidden
+                RowPresentation.customizeProject(
+                    row,
+                    looksVisible(item),
+                    currentProjectId,
+                    visibleEntries,
+                    row.count,
+                    hiddenVisit = item.hidden,
+                )
+                if (item.hidden) row.toolTip = AiAgentDashboardBundle.message("aiAgentDashboard.hiddenVisit.tooltip")
             }
 
             is TerminalEntry -> {
                 row.agentIcon.state = item.agentState
-                RowPresentation.customizeTerminal(row, item, row.agentIcon)
+                RowPresentation.customizeTerminal(row, item, row.agentIcon, row.project)
                 row.toolTip = RowPresentation.terminalToolTip(item)
             }
 
             else -> {
-                RowPresentation.customizeHiddenGroup(row, hiddenEntries.size)
+                RowPresentation.customizeQueue(row)
             }
         }
     }
@@ -879,20 +1133,28 @@ internal class AiAgentDashboardColumns(
     }
 
     /**
-     * The vertical lines between the columns that hold blocks, over the whole height of the columns, from the places of the
-     * laid-out blocks: one line at the left edge of every column but the first, a padding before its blocks. There is none
-     * before the first column or after the last one.
+     * The vertical lines between the columns that hold blocks, from the places of the laid-out blocks: one line at the left edge of every column but the first,
+     * a padding before its blocks. There is none before the first column or after the last one. The lines run over the whole height of the view, the height
+     * of the viewport while the content is shorter and the height of the content when it is taller and scrolls, with the inset of the card of the Queue at the top and at the
+     * bottom, so that they line up with the card, with the Queue or without it.
      */
     internal fun separators(): List<Rectangle> {
         val blocks = components
         val padding = JBUI.scale(COLUMN_PADDING)
         val thickness = JBUI.scale(1)
+        val inset = JBUI.scale(CARD_INSET)
         val bottom = blocks.maxOfOrNull { it.y + it.height } ?: 0
+        val lineHeight = max(height, bottom + inset) - 2 * inset
+        // The card of the Queue column has its own border, which stands where the line next to it would be.
+        val queue = queueBlock?.takeIf { queueHasOwnColumn() }
+        val edges = queue?.let { setOf(it.x - padding, it.x + it.width + padding) } ?: emptySet()
         return blocks
             .map { it.x - padding }
             .distinct()
+            .sorted()
             .drop(1)
-            .map { Rectangle(it, insets.top, thickness, bottom - insets.top) }
+            .filterNot { it in edges }
+            .map { Rectangle(it, inset, thickness, lineHeight) }
     }
 
     // The view is opaque, so Swing repaints a part of it without its parent below. A background that is translucent would be painted
@@ -910,8 +1172,28 @@ internal class AiAgentDashboardColumns(
         } else {
             super.paintComponent(g)
         }
+        paintQueueCard(g)
         g.color = JBUI.CurrentTheme.ToolWindow.headerBorderBackground()
         for (line in separators()) g.fillRect(line.x, line.y, line.width, line.height)
+    }
+
+    // The Queue block stands on a card: a rounded rectangle with the background of the block and a border of the colour of the lines between the columns,
+    // see [queueCard]. It is painted under the rows, with the edges smoothed.
+    private fun paintQueueCard(g: Graphics) {
+        val card = queueCard() ?: return
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val arc = JBUI.scale(CARD_ARC)
+            g2.color = QueueLook.background(background ?: JBUI.CurrentTheme.Tree.BACKGROUND)
+            g2.fillRoundRect(card.x, card.y, card.width, card.height, arc, arc)
+            g2.color = JBUI.CurrentTheme.ToolWindow.headerBorderBackground()
+            val line = JBUI.scale(1)
+            g2.stroke = BasicStroke(line.toFloat())
+            g2.drawRoundRect(card.x + line / 2, card.y + line / 2, card.width - line, card.height - line, arc, arc)
+        } finally {
+            g2.dispose()
+        }
     }
 
     // The preferred height depends on the width, which the viewport gives to the view: the layout asks the viewport, and
@@ -948,6 +1230,8 @@ internal class AiAgentDashboardColumns(
         val count: String?,
         val arrow: Arrow,
         val summary: AgentState = AgentState.NONE,
+        // The project of a row of the Queue block.
+        val project: ProjectEntry? = null,
     )
 
     private companion object {
@@ -978,19 +1262,79 @@ internal enum class Arrow {
     val shown: Boolean get() = this != NONE
 }
 
+/** The item of the header row of the Queue block, and the key of the block. */
+internal object QueueGroup
+
 /**
- * One project or the Hidden group in the columns: its first row is the [header], and the rows below it follow in order. The
+ * How the Queue block looks: its background is the background of the editor of the current theme when that differs clearly from the background of
+ * the panel (white in the light theme and the darker shade in the dark themes of the new UI). A theme whose editor and tool windows share one
+ * background (the Islands themes) would show no difference, so the block gets the background of the panel shifted by a small step, lighter in a
+ * dark theme and darker in a light one. The colours are read each time that the block paints, so a change of the theme shows at once.
+ */
+internal object QueueLook {
+    /** The smallest difference of luminance (0 to 255) between the editor and the panel that counts as visible. */
+    const val VISIBLE_DIFFERENCE = 5.0
+
+    /** The share of white, or of black, that is mixed into the background of the panel when the editor does not differ from it. */
+    const val SHIFT = 0.05
+
+    private const val RED = 0.299
+    private const val GREEN = 0.587
+    private const val BLUE = 0.114
+    private const val DARK_BELOW = 128.0
+    private const val CHANNEL_MAX = 255
+
+    /** The background of the Queue block for the [panel] background of the view, with the background of the editor of the global colour scheme. */
+    fun background(panel: Color): Color =
+        of(
+            panel,
+            EditorColorsManager
+                .getInstance()
+                .globalScheme
+                .defaultBackground,
+        )
+
+    /**
+     * The colour of the block for a [panel] and an [editor] background: the [editor] one when its luminance differs from the panel's by at least
+     * [VISIBLE_DIFFERENCE]; otherwise the panel mixed with white by [SHIFT] when the panel is dark, and with black by [SHIFT] when it is light.
+     */
+    fun of(
+        panel: Color,
+        editor: Color,
+    ): Color {
+        if (abs(luminance(editor) - luminance(panel)) >= VISIBLE_DIFFERENCE) return editor
+        val target = if (luminance(panel) < DARK_BELOW) CHANNEL_MAX else 0
+        return Color(mix(panel.red, target), mix(panel.green, target), mix(panel.blue, target))
+    }
+
+    private fun luminance(colour: Color): Double = RED * colour.red + GREEN * colour.green + BLUE * colour.blue
+
+    private fun mix(
+        channel: Int,
+        target: Int,
+    ): Int = Math.round(channel + (target - channel) * SHIFT).toInt()
+}
+
+/**
+ * One project or the Queue in the columns: its first row is the [header], and the rows below it follow in order. The
  * icon of every row below the header stands under the first letter of the name of the header.
  *
- * @property key the id of the project of the block, or [HiddenGroup] for the Hidden block
+ * @property key the id of the project of the block, or [QueueGroup] for the Queue block
  */
 internal class ProjectBlock(
     val key: Any,
 ) : JPanel(BlockLayout()) {
     init {
-        isOpaque = false
+        // The Queue block paints its own lighter background, which is also what the marks of its rows are read against.
+        isOpaque = key === QueueGroup
         isFocusable = false
     }
+
+    // The colour follows the theme at each paint.
+    override fun getBackground(): Color? = if (key === QueueGroup) QueueLook.background(panelBackground()) else super.getBackground()
+
+    // The background that the view of the columns paints, which the Queue block is told apart from.
+    private fun panelBackground(): Color = parent?.background ?: JBUI.CurrentTheme.Tree.BACKGROUND
 
     /** The rows of the block, from the top. */
     val rows: List<ColumnRow> get() = components.map { it as ColumnRow }
@@ -1018,13 +1362,15 @@ internal class ProjectBlock(
  * The mark is painted only where it stands wholly to the right of the icon at the left and the gap after it.
  *
  * @property key identifies the row in its block
- * @property item what the row shows: a [ProjectEntry], a [TerminalEntry] or [HiddenGroup]
+ * @property item what the row shows: a [ProjectEntry], a [TerminalEntry] or [QueueGroup]
  * @property indented whether the whole row, the icon and the text, is indented to the [indent] of the block; the first row is
  * the header
  * @property count the grey number after the name of a project, or null
  * @property arrow what the arrow of a header row shows
  * @property toolTip the tooltip of the row that does not change with the clock, or null; [currentToolTip] adds the wait
  * @param clock the wall time in milliseconds, which the time of a wait is counted against
+ * @property project the project of a terminal row of the Queue block, whose name the row shows after the name of the terminal, or null for
+ * every other row
  */
 internal class ColumnRow(
     val key: Any,
@@ -1033,6 +1379,7 @@ internal class ColumnRow(
     var count: String?,
     arrow: Arrow,
     private val clock: () -> Long = System::currentTimeMillis,
+    var project: ProjectEntry? = null,
 ) : SimpleColoredComponent() {
     var arrow: Arrow = arrow
         set(value) {
@@ -1097,7 +1444,10 @@ internal class ColumnRow(
         set(value) {
             if (field == value) return
             field = value
-            if (!value) moreHovered = false
+            if (!value) {
+                moreHovered = false
+                eyeHovered = false
+            }
             repaint()
         }
 
@@ -1106,6 +1456,14 @@ internal class ColumnRow(
      * cleared when the row loses the highlight. It paints the hover background of the button.
      */
     var moreHovered = false
+        set(value) {
+            if (field == value) return
+            field = value
+            repaint()
+        }
+
+    /** Whether the pointer is over the eye of the row, see [eyeContains]. Set by the view with the position of the pointer. It paints the hover background of the eye. */
+    var eyeHovered = false
         set(value) {
             if (field == value) return
             field = value
@@ -1235,6 +1593,25 @@ internal class ColumnRow(
             repaint()
         }
 
+    /**
+     * Where the badge of the number of the waiting terminals stands, in the coordinates of the row, or null when the row shows none: only the header row of the
+     * Queue block has one, and only while it has a [count]. The badge is the [CountPill] after the name of the block and a gap of [BADGE_GAP] unscaled pixels.
+     */
+    internal fun badgeBounds(): Rectangle? {
+        val number = count?.takeIf { item === QueueGroup } ?: return null
+        val name = parts().firstOrNull() ?: return null
+        val left = textLeft() + getFontMetrics(fontOf(name.attributes)).stringWidth(name.text) + JBUI.scale(BADGE_GAP)
+        val size = CountPill.size(this, number, getBaseFont())
+        return Rectangle(left, (height - size.height) / 2, size.width, size.height)
+    }
+
+    // The badge is the pill of the plugin: a fully rounded one of the colour of links, with the number in white.
+    private fun paintBadge(g: Graphics) {
+        val bounds = badgeBounds() ?: return
+        val number = count ?: return
+        CountPill.paint(g, bounds.x, bounds.y, bounds.size, number, getBaseFont())
+    }
+
     /** The mark of the harness that the row shows, or null for a header row and for a terminal without a harness. */
     internal fun markIcon(): HarnessMark? = (item as? TerminalEntry)?.harness?.let { HarnessMarks.icon(it) }
 
@@ -1263,31 +1640,55 @@ internal class ColumnRow(
         left: Int = textLeft(),
         metricsOf: (Font) -> FontMetrics = ::getFontMetrics,
         now: Long = clock(),
-    ): Pair<List<String>, String?> {
+    ): Pair<List<String>, String?> = shownFit(parts, left, metricsOf, now).let { it.first.texts to it.second }
+
+    /** What [shown] gives, with whether the icon of the project is painted between the two names of a row of the Queue, see [fitQueueRow]. */
+    internal fun shownFit(
+        parts: List<TextPart> = parts(),
+        left: Int = textLeft(),
+        metricsOf: (Font) -> FontMetrics = ::getFontMetrics,
+        now: Long = clock(),
+    ): Pair<QueueFit, String?> {
         val wait = if (editor == null) waitText(now) else null
         if (wait != null) {
             val room = textRight() - left - metricsOf(fontOf(WAIT_ATTRIBUTES)).stringWidth(wait) - iconTextGap
-            val texts = fitWidth(parts, room, metricsOf)
-            if (room >= 0 && nameStaysReadable(texts.first(), parts.first().text)) return texts to wait
+            val fit = fitWidth(parts, room, metricsOf)
+            if (room >= 0 && nameStaysReadable(fit.texts.first(), parts.first().text)) return fit to wait
         }
         return fitWidth(parts, textRight() - left, metricsOf) to null
     }
 
+    // A row of the Queue block cuts the name of its project first, then drops it and keeps the icon, then drops the icon too, see [fitQueueRow].
     private fun fitWidth(
         parts: List<TextPart>,
         room: Int,
         metricsOf: (Font) -> FontMetrics,
-    ): List<String> =
-        fitText(parts, room) { text, attributes ->
-            metricsOf(fontOf(attributes)).stringWidth(text)
+    ): QueueFit {
+        val widthOf = { text: String, attributes: SimpleTextAttributes -> metricsOf(fontOf(attributes)).stringWidth(text) }
+        val icon = placeIcon()
+        return if (icon != null) {
+            fitQueueRow(parts, room, JBUI.scale(PLACE_GAP) + icon.iconWidth, iconTextGap, widthOf)
+        } else {
+            QueueFit(fitText(parts, room, widthOf), false)
         }
+    }
 
-    private fun parts(): List<TextPart> {
+    // The icon of the project of a row of the Queue, the one that its project row shows; it is looked up once for a project.
+    private var placeIconOf: Pair<ProjectEntry, Icon>? = null
+
+    private fun placeIcon(): Icon? {
+        val entry = project ?: return null
+        placeIconOf?.takeIf { it.first == entry }?.let { return it.second }
+        return RowPresentation.iconOf(entry).also { placeIconOf = entry to it }
+    }
+
+    internal fun parts(): List<TextPart> {
         val iterator = iterator()
         var index = 0
         return buildList {
             while (iterator.hasNext()) {
-                add(TextPart(iterator.next(), iterator.textAttributes, (getFragmentTag(index++) as? CompactText)?.text))
+                val tag = getFragmentTag(index++) as? CompactText
+                add(TextPart(iterator.next(), iterator.textAttributes, tag?.text, tag?.yieldsToName ?: false))
             }
         }
     }
@@ -1320,7 +1721,8 @@ internal class ColumnRow(
         val left = textLeftFor(textStart)
         val now = clock()
         waitShown = waitText(now)
-        val (texts, wait) = shown(parts, left, g::getFontMetrics, now)
+        val (fit, wait) = shownFit(parts, left, g::getFontMetrics, now)
+        val texts = fit.texts
         val clip = g.clip
         g.clipRect(0, 0, width - ipad.right, height)
         try {
@@ -1330,6 +1732,16 @@ internal class ColumnRow(
                 g.color = getActiveTextColor(parts[index].attributes.fgColor)
                 g.drawString(text, x, baseline)
                 x += g.fontMetrics.stringWidth(text)
+                // The icon of the project stands after the name of the terminal, after a small gap, and the name of the project after the icon.
+                if (index == 0 && fit.iconShown) {
+                    val icon = placeIcon()
+                    if (icon != null) {
+                        x += JBUI.scale(PLACE_GAP)
+                        icon.paintIcon(this, g, x, (height - icon.iconHeight) / 2)
+                        x += icon.iconWidth
+                        if (texts.getOrNull(1)?.isNotEmpty() == true) x += iconTextGap
+                    }
+                }
             }
             if (wait != null) {
                 g.font = fontOf(WAIT_ATTRIBUTES)
@@ -1342,8 +1754,40 @@ internal class ColumnRow(
         }
     }
 
-    /** The width of the icon of the [summary], or 0 when the row shows none. */
-    internal fun summaryWidth(): Int = if (summary == AgentState.NONE) 0 else AiAgentDashboardIcons.terminal(summary).iconWidth
+    /**
+     * Whether the row is the header of a hidden project that the user visits: it shows the eye of the Hidden button at its right end, in the place of the summary icon, and
+     * the tooltip says that the project is hidden. The name is grey, see [RowPresentation.customizeProject]. A change fills the row again, so it lays nothing out here.
+     */
+    var hiddenVisit = false
+        set(value) {
+            if (field == value) return
+            field = value
+            repaint()
+        }
+
+    // The icon at the right end of a header row: the eye of a visited hidden project, else the icon of the summary, or none.
+    private fun summaryIcon(): Icon? =
+        when {
+            hiddenVisit -> AllIcons.General.InspectionsEye
+            summary != AgentState.NONE -> AiAgentDashboardIcons.terminal(summary)
+            else -> null
+        }
+
+    /**
+     * The x range of the eye of the header row of a visited hidden project, in the coordinates of the row: the icon and the room of a button around it, as the "more" button
+     * has, or an empty range while the row shows no eye. A click on it unhides the project, see [RowPart.EYE].
+     */
+    internal fun eyeArea(): IntRange {
+        if (!hiddenVisit) return IntRange.EMPTY
+        val room = JBUI.scale(MORE_PADDING)
+        return (summaryLeft() - room) until (summaryLeft() + summaryWidth() + room)
+    }
+
+    /** Whether the x of a point of the row, in the coordinates of the row, is on the eye. */
+    internal fun eyeContains(x: Int): Boolean = x in eyeArea()
+
+    /** The width of the icon at the right end of a header row, the eye or the one of the [summary], or 0 when the row shows none. */
+    internal fun summaryWidth(): Int = summaryIcon()?.iconWidth ?: 0
 
     /**
      * The x, in the coordinates of the row, where the icon of the [summary] starts. Next to an arrow it ends a gap before the arrow
@@ -1362,15 +1806,14 @@ internal class ColumnRow(
     // the "more" button, which the row shows while it is highlighted.
     private fun textRight(): Int =
         when {
-            summary != AgentState.NONE -> summaryLeft() - iconTextGap
+            summaryIcon() != null -> summaryLeft() - iconTextGap
             showsMore() -> moreArea().first - iconTextGap
             else -> width - ipad.right
         }
 
     /**
-     * Whether the row shows the "more" button: the row of a project that is not hidden, while it is highlighted. The button opens the menu of
-     * the project, as a click with the right button does, see [RowPointerBehaviour]. The row of a hidden project, which has its text indented
-     * under the Hidden group, shows none, and neither does a terminal row.
+     * Whether the row shows the "more" button: the row of a project, while it is highlighted. The button opens the menu of
+     * the project, as a click with the right button does, see [RowPointerBehaviour]. A terminal row shows none.
      */
     internal fun showsMore(): Boolean = hovered && !indented && item is ProjectEntry
 
@@ -1430,10 +1873,23 @@ internal class ColumnRow(
         // The flash is painted over the highlight and under the text, so the highlight shows through and the letters stay as they are.
         flash?.let { paintBackground(g, it) }
         super.paintComponent(g)
+        paintBadge(g)
         paintMark(g, highlight)
-        if (summary != AgentState.NONE) {
-            val icon = AiAgentDashboardIcons.terminal(summary)
-            icon.paintIcon(this, g, summaryLeft(), (height - icon.iconHeight) / 2)
+        summaryIcon()?.let {
+            if (eyeHovered) {
+                val area = eyeArea()
+                val side = min(height, area.last - area.first + 1)
+                g.color = JBUI.CurrentTheme.ActionButton.hoverBackground()
+                RectanglePainter.FILL.paint(
+                    g as Graphics2D,
+                    area.first,
+                    (height - side) / 2,
+                    area.last - area.first + 1,
+                    side,
+                    JBUI.scale(MORE_ARC),
+                )
+            }
+            it.paintIcon(this, g, summaryLeft(), (height - it.iconHeight) / 2)
         }
         // The arrow icons are the ones of the current look, taken when the row is painted, so that a change of the theme
         // shows at once.
@@ -1546,6 +2002,12 @@ internal class ColumnRow(
         // Unscaled pixels: the gap between the end of the text of a terminal row and its mark.
         const val MARK_GAP = 5
 
+        // Unscaled pixels: the gap between the name of a terminal and the icon of its project in a row of the Queue.
+        const val PLACE_GAP = 12
+
+        // Unscaled pixels: the room before the badge of the number of the Queue, see [CountPill].
+        const val BADGE_GAP = 6
+
         // Unscaled pixels: the room between the icon of the "more" button and the edge of its box.
         const val MORE_PADDING = 3
 
@@ -1565,6 +2027,13 @@ internal const val WAIT_LOOK_MILLIS = 500L
 
 // Unscaled pixels.
 private const val COLUMN_PADDING = 12
+
+// Unscaled pixels: the room between the card of the Queue block and the edges of its column, and its rounding.
+private const val CARD_INSET = 6
+private const val CARD_ARC = 10
+
+// Unscaled pixels: the narrowest column.
+private const val MIN_COLUMN = 220
 
 // Unscaled pixels: the gap between two blocks of a column.
 private const val BLOCK_GAP = 10
@@ -1610,6 +2079,45 @@ private class BlockLayout : LayoutManager {
 }
 
 /**
+ * The widths of the columns of a view with the Queue column: the [queueWidth] of the Queue column, the number of the columns of the project
+ * blocks and their width [blockColumnWidth]; the first [remainder] of the project columns are one pixel wider, so that the columns fill the whole area
+ * of the project blocks and nothing is left between them and the Queue column.
+ */
+internal class QueueColumnPlan(
+    val queueWidth: Int,
+    val blockColumns: Int,
+    val blockColumnWidth: Int,
+    val remainder: Int = 0,
+)
+
+/**
+ * Shares [available] pixels between the Queue column and the columns of the [others] project blocks when two or more columns of [minColumn] fit.
+ * The Queue column has the width that the user [chosen], at least [minColumn] and at most [available] less [minColumn], so that one project column of the minimum width
+ * still fits; the stored width is clamped here and never changed, and nothing else changes it. Without a chosen width the Queue column is as wide as a project column
+ * would be with the columns of equal width, at most [maxColumn]. The project columns share the whole rest of the width, the project area: as many as fit in it in the
+ * minimum width (at least one, at most one for each block), and they share it equally, with no maximum, so that they always touch the Queue column and no empty strip
+ * is left between them and the edge; the pixels that the division leaves make the first columns one pixel wider. Precondition: [available] is at least two
+ * minimum columns and [others] is at least one.
+ */
+internal fun planQueueColumns(
+    available: Int,
+    minColumn: Int,
+    maxColumn: Int,
+    others: Int,
+    chosen: Int?,
+): QueueColumnPlan {
+    val queueWidth =
+        if (chosen == null) {
+            min(maxColumn, available / (min(max(available / minColumn, 1) - 1, others) + 1))
+        } else {
+            chosen.coerceIn(minColumn, available - minColumn)
+        }
+    val area = available - queueWidth
+    val columns = min(max(area / minColumn, 1), others)
+    return QueueColumnPlan(queueWidth, columns, area / columns, area % columns)
+}
+
+/**
  * Puts the blocks in columns. The number of columns is the largest number of columns of the minimum width, [MIN_COLUMN]
  * scaled with the IDE, that fit in the width, and at least one. The blocks are placed in their order, and each one stands in
  * the column that is the shortest at that moment, the leftmost of equally short ones, a little below the block that was the
@@ -1617,6 +2125,11 @@ private class BlockLayout : LayoutManager {
  * maximum of [MAX_COLUMN] scaled, and a view that has fewer blocks than columns shares the width among the columns that
  * hold a block. A view narrower than two columns of the minimum width has one column as wide as the view, with no maximum. A block
  * is narrower than its column by a padding on each side.
+ *
+ * The Queue block, which is always the first component, takes a column of its own when two or more columns fit and another block exists: the first
+ * column, or, when [AiAgentDashboardColumns.queueSide] is right, the last one: it is at the outer edge of its side, and the project columns share all the rest
+ * of the width equally, with no maximum, so that there is no empty strip anywhere, see [planQueueColumns]. The other blocks fill the other columns as
+ * above, in their order. In one column the Queue block is the first block of the list.
  */
 private class ColumnsLayout : LayoutManager {
     override fun addLayoutComponent(
@@ -1685,41 +2198,77 @@ private class ColumnsLayout : LayoutManager {
         if (heights.isEmpty()) return Dimension(insets.left + insets.right, insets.top + insets.bottom)
         val minColumn = JBUI.scale(MIN_COLUMN)
         val available = width - insets.left - insets.right
+        // The Queue block is the first component, whatever its side.
+        val hasQueue = (parent.getComponent(0) as ProjectBlock).key === QueueGroup
+        val fitting = if (width > 0) max(available / minColumn, 1) else heights.size
+        // The Queue block takes a column of its own when two or more columns fit and there is another block; else it is the first block of the list.
+        val queueColumn = hasQueue && fitting >= 2 && heights.size >= 2
+        val first = if (queueColumn) 1 else 0
+        val view = parent as? AiAgentDashboardColumns
+        val chosen = view?.queueWidthUnscaled?.takeIf { it > 0 }?.let { JBUI.scale(it) }
+        val plan =
+            if (queueColumn && width > 0) planQueueColumns(available, minColumn, JBUI.scale(MAX_COLUMN), heights.size - 1, chosen) else null
         // A column without a block takes no width and no room.
-        val columns = min(if (width > 0) max(available / minColumn, 1) else heights.size, heights.size)
+        val blockColumns = plan?.blockColumns ?: min(if (queueColumn) fitting - 1 else fitting, heights.size - first)
         val columnWidth =
-            when {
+            plan?.blockColumnWidth ?: when {
                 width <= 0 -> minColumn
 
                 // A view that is narrower than two columns has one column, which is a list: it takes all the width.
                 available < 2 * minColumn -> max(available, 1)
 
-                else -> min(JBUI.scale(MAX_COLUMN), available / columns)
+                else -> min(JBUI.scale(MAX_COLUMN), available / (blockColumns + if (queueColumn) 1 else 0))
             }
+        val queueWidth = if (queueColumn) plan?.queueWidth ?: columnWidth else 0
+        // The project columns of a view with the Queue column fill the whole project area: the first [extra] of them are one pixel wider.
+        val extra = plan?.remainder ?: 0
         val padding = JBUI.scale(COLUMN_PADDING)
         val gap = JBUI.scale(BLOCK_GAP)
+        val queueOnRight = view?.queueSide == QueueSide.RIGHT
+        // The columns of the other blocks start after the Queue column when it is the first one.
+        val blocksLeft = insets.left + if (queueColumn && !queueOnRight) queueWidth else 0
         // The bottom of the last block of each column, without the padding of the view, or -gap before its first block.
-        val bottoms = IntArray(columns) { -gap }
+        val bottoms = IntArray(blockColumns) { -gap }
+        var queueBottom = 0
         heights.forEachIndexed { index, height ->
+            if (queueColumn && index == 0) {
+                if (place) {
+                    // On the right the Queue column stands at the right edge of the view, and the project columns fill the rest: nothing is between them.
+                    val queueLeft =
+                        when {
+                            !queueOnRight -> insets.left
+                            plan != null -> insets.left + available - queueWidth
+                            else -> insets.left + blockColumns * columnWidth
+                        }
+                    parent.getComponent(index).setBounds(
+                        queueLeft + padding,
+                        insets.top,
+                        max(queueWidth - 2 * padding, 1),
+                        height,
+                    )
+                }
+                queueBottom = height
+                return@forEachIndexed
+            }
             // The shortest column; minBy returns the first, so the leftmost one when columns are equally high.
             val column = bottoms.indices.minBy { bottoms[it] }
             val y = bottoms[column] + gap
             if (place) {
                 parent.getComponent(index).setBounds(
-                    insets.left + column * columnWidth + padding,
+                    blocksLeft + column * columnWidth + min(column, extra) + padding,
                     insets.top + y,
-                    max(columnWidth - 2 * padding, 1),
+                    max(columnWidth + (if (column < extra) 1 else 0) - 2 * padding, 1),
                     height,
                 )
             }
             bottoms[column] = y + height
         }
-        return Dimension(insets.left + columns * columnWidth + insets.right, insets.top + bottoms.max() + insets.bottom)
+        val bottom = max(queueBottom, bottoms.maxOrNull() ?: 0)
+        return Dimension(insets.left + queueWidth + blockColumns * columnWidth + extra + insets.right, insets.top + bottom + insets.bottom)
     }
 
     private companion object {
         // Unscaled pixels.
-        const val MIN_COLUMN = 220
         const val MAX_COLUMN = 320
     }
 }

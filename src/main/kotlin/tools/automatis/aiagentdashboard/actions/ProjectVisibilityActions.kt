@@ -10,11 +10,12 @@ import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 
 /**
- * Moves the project that the context menu of the AI Agent Dashboard was opened on between the list and the
- * Hidden group. The project is the data of [AiAgentDashboardPanel.TARGET_PROJECT]. The action applies to a project
+ * Hides or shows for good the project that the context menu of the AI Agent Dashboard was opened on. A hidden project has no block in the columns; the title of
+ * the tool window lists the hidden projects, see [HiddenProjectsAction], and the block of one that the user visits stands in the columns while the visit lasts,
+ * with "Unhide Project" in its menu in place of "Hide Project". The project is the data of [AiAgentDashboardPanel.TARGET_PROJECT]. The action applies to a project
  * whose [ProjectEntry.hidden] is not [hide], and it is neither enabled nor visible without such a project.
  *
- * @param hide true to hide a visible project, false to show a hidden one
+ * @param hide true to hide a project that is not hidden, false to show a hidden one that is visited
  */
 abstract class ProjectVisibilityAction(
     private val hide: Boolean,

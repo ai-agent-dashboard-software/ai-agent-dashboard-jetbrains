@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.3.29"
+version = "1.4.32"
 
 repositories {
     mavenCentral()
@@ -346,6 +346,14 @@ class TestSummaryListener : TestListener {
 }
 
 tasks.test {
+    // The tests must give the same result in any parent environment. When Gradle runs from a terminal of an IDE that has this plugin installed, the
+    // terminal holds the variables that the plugin sets for its agents (the plugin directories of Claude Code, the state files, the start file of the
+    // shell); the test IDE would inherit them and the tests would see a value that they did not set.
+    environment.keys.removeIf { name ->
+        name == "CLAUDE_CODE_PLUGIN_DIRS" ||
+            name.startsWith("AI_AGENT_DASHBOARD_") ||
+            (name == "JEDITERM_SOURCE" && environment[name].toString().contains("ai-agent-dashboard"))
+    }
     // Tells the tests whether this is the build of a release (-PreleaseTag), which has no version resource in the jar and shows no
     // version in the header of the tool window. The release workflow runs the tests with the property, so they must pass both ways.
     systemProperty("aiAgentDashboard.releaseBuild", isReleaseBuild.get().toString())

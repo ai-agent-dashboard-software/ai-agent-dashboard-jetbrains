@@ -121,21 +121,6 @@ internal class AiAgentDashboardColumnsCollapseTest : ColumnsTestCase() {
         assertEquals(emptyList<String>(), raised)
     }
 
-    fun testEveryClickOnTheArrowOfTheHiddenBlockTogglesWhateverItsClickCount() {
-        val columns = columnsOn(MutableStateFlow(listOf(alpha, gamma)))
-        layOut(columns)
-        val point = arrowOf(columns, headerOf(columns, 1))
-
-        click(columns, point, clickCount = 1)
-        assertTrue(model.hiddenGroupExpanded.value)
-        click(columns, point, clickCount = 2)
-        assertFalse(model.hiddenGroupExpanded.value)
-        click(columns, point, clickCount = 3)
-        assertTrue(model.hiddenGroupExpanded.value)
-        assertEquals(emptyList<Pair<String, String>>(), navigated)
-        assertEquals(emptyList<String>(), raised)
-    }
-
     fun testAClickWithAModifierKeyOrAnotherButtonDoesNotToggle() {
         val columns = columnsOn(MutableStateFlow(listOf(alpha)))
         layOut(columns)
@@ -159,34 +144,6 @@ internal class AiAgentDashboardColumnsCollapseTest : ColumnsTestCase() {
         assertEquals(listOf(listOf(alpha), listOf(beta)), itemsOf(second))
     }
 
-    fun testTheHiddenBlockHasTheArrowAndUsesTheStateOfTheHiddenGroup() {
-        val columns = columnsOn(MutableStateFlow(listOf(alpha, gamma)))
-        layOut(columns)
-        val header = headerOf(columns, 1)
-        assertEquals(Arrow.COLLAPSED, header.arrow)
-        assertFalse(model.hiddenGroupExpanded.value)
-
-        click(columns, arrowOf(columns, header))
-        settle()
-
-        assertTrue(model.hiddenGroupExpanded.value)
-        assertEquals(Arrow.EXPANDED, header.arrow)
-        assertEquals(listOf(HiddenGroup, gamma), columns.blocks[1].rows.map { it.item })
-
-        layOut(columns)
-        click(columns, arrowOf(columns, header))
-        settle()
-        assertFalse(model.hiddenGroupExpanded.value)
-        assertEquals(listOf(HiddenGroup), columns.blocks[1].rows.map { it.item })
-
-        layOut(columns)
-        click(columns, nameOf(columns, header), clickCount = 1)
-        click(columns, nameOf(columns, header), clickCount = 2)
-        assertFalse("a double click on the row does not toggle", model.hiddenGroupExpanded.value)
-        assertEquals(emptyList<Pair<String, String>>(), navigated)
-        assertEquals(emptyList<String>(), raised)
-    }
-
     // The icon of a row is painted at the left padding of the row, and its text after the icon and the gap.
     private fun textStartOf(row: ColumnRow) = row.ipad.left + row.icon.iconWidth + row.iconTextGap
 
@@ -202,8 +159,7 @@ internal class AiAgentDashboardColumnsCollapseTest : ColumnsTestCase() {
         val headers = columns.blocks.map { it.header }
 
         assertEquals("the arrow takes no room at the left", listOf(collapsedLeft), headers.map { it.ipad.left }.distinct())
-        val projectHeaders = headers.dropLast(1)
-        assertEquals("every project header has the same icon size", 1, projectHeaders.map { it.icon.iconWidth }.distinct().size)
+        assertEquals("every project header has the same icon size", 1, headers.map { it.icon.iconWidth }.distinct().size)
     }
 
     // The icon of a terminal row is exactly under the first letter of the name of its project row.
@@ -215,24 +171,6 @@ internal class AiAgentDashboardColumnsCollapseTest : ColumnsTestCase() {
         assertEquals(textStartOf(header), rowOf(columns, 0, 1).ipad.left)
         assertEquals(rowOf(columns, 0, 1).ipad.left, rowOf(columns, 0, 2).ipad.left)
         assertTrue("the icon is not under the project icon", rowOf(columns, 0, 1).ipad.left > header.ipad.left + header.icon.iconWidth)
-    }
-
-    // The folder of the Hidden group is not as wide as a project icon, and the rows of the Hidden block follow it.
-    fun testTheIconOfAHiddenProjectRowIsUnderTheFirstLetterOfHidden() {
-        model.setHiddenGroupExpanded(true)
-        val columns = columnsOn(MutableStateFlow(listOf(alpha, gamma, delta)))
-        val hiddenHeader = headerOf(columns, 1)
-
-        assertEquals(HiddenGroup, hiddenHeader.item)
-        assertEquals(
-            listOf(gamma, delta),
-            columns.blocks[1]
-                .rows
-                .drop(1)
-                .map { it.item },
-        )
-        for (row in columns.blocks[1].rows.drop(1)) assertEquals(textStartOf(hiddenHeader), row.ipad.left)
-        assertEquals("the Hidden header starts at the left edge too", headerOf(columns, 0).ipad.left, hiddenHeader.ipad.left)
     }
 
     // The indent is the one of the icon and the gap of the header as they are, so it follows another icon, as the IDE gives it

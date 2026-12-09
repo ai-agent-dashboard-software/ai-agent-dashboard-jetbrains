@@ -17,7 +17,7 @@
     <ul>
     <li>Brings back the panes of a split Terminal tool window after an IDE restart, and restored agents continue their own conversations</li>
     <li>Shows how long an agent has waited for you and when it stopped with an error, and flashes and frames the terminals that need you</li>
-    <li>Quick settings next to Focus Mode for the restore of the terminal layout, frames, flashes and the sound of notifications</li>
+    <li>A Queue of the agents that wait for you, with Mute and Hidden projects buttons in the panel title</li>
     </ul>
     ]]></change-notes>
 
@@ -71,9 +71,14 @@
                 class="tools.automatis.aiagentdashboard.actions.RestoreAgentsAction"/>
         <action id="AiAgentDashboard.RestoreAgent"
                 class="tools.automatis.aiagentdashboard.actions.RestoreAgentAction"/>
+        <action id="AiAgentDashboard.HiddenProjects"
+                class="tools.automatis.aiagentdashboard.actions.HiddenProjectsAction"/>
+        <action id="AiAgentDashboard.ShowQueue"
+                class="tools.automatis.aiagentdashboard.actions.ShowQueueAction"/>
+        <action id="AiAgentDashboard.PlaySound"
+                class="tools.automatis.aiagentdashboard.actions.PlaySoundAction"/>
         <action id="AiAgentDashboard.FocusMode"
-                class="tools.automatis.aiagentdashboard.actions.FocusModeAction"
-                icon="tools.automatis.aiagentdashboard.AiAgentDashboardIcons.FocusMode"/>
+                class="tools.automatis.aiagentdashboard.actions.FocusModeAction"/>
         <group id="AiAgentDashboard.QuickSettings"
                class="tools.automatis.aiagentdashboard.actions.QuickSettingsGroup"
                popup="true"

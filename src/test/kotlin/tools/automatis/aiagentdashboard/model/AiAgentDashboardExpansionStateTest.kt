@@ -22,11 +22,53 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
             ),
         )
 
-    fun testNothingIsCollapsedAndTheHiddenGroupIsCollapsedAtFirst() {
+    fun testNothingIsCollapsedAndTheQueueIsOnTheLeftAtFirst() {
         val expansionState = AiAgentDashboardExpansionState()
 
         assertEquals(emptySet<String>(), expansionState.collapsedProjects)
-        assertFalse(expansionState.hiddenGroupExpanded)
+        assertFalse(expansionState.queueOnRight)
+    }
+
+    fun testTheQueueIsOnTheLeftAtFirstAndTheSideIsWrittenOnlyWhenItIsTheRight() {
+        val expansionState = AiAgentDashboardExpansionState()
+        assertFalse(expansionState.queueOnRight)
+        assertFalse(serialised(expansionState).contains("queueOnRight"))
+
+        expansionState.setQueueOnRight(true)
+        val count = expansionState.stateModificationCount
+        expansionState.setQueueOnRight(true)
+        assertEquals("the same side changes nothing", count, expansionState.stateModificationCount)
+
+        val written = serialised(expansionState)
+        assertTrue(written.contains("queueOnRight=\"true\""))
+        val loaded = AiAgentDashboardExpansionState()
+        load(loaded, written)
+        assertTrue(loaded.queueOnRight)
+        load(loaded, "<AiAgentDashboardExpansion />")
+        assertFalse("a file without the attribute is the left side", loaded.queueOnRight)
+    }
+
+    fun testTheWidthOfTheQueueIsNotStoredUntilChosenAndRoundTrips() {
+        val expansionState = AiAgentDashboardExpansionState()
+        assertEquals(0, expansionState.queueWidth)
+        assertFalse(serialised(expansionState).contains("queueWidth"))
+
+        expansionState.setQueueWidth(340)
+        val count = expansionState.stateModificationCount
+        expansionState.setQueueWidth(340)
+        assertEquals("the same width changes nothing", count, expansionState.stateModificationCount)
+
+        val written = serialised(expansionState)
+        assertTrue(written.contains("queueWidth=\"340\""))
+        val loaded = AiAgentDashboardExpansionState()
+        load(loaded, written)
+        assertEquals(340, loaded.queueWidth)
+        load(loaded, "<AiAgentDashboardExpansion />")
+        assertEquals("a file without the attribute has no chosen width", 0, loaded.queueWidth)
+        expansionState.setQueueWidth(-5)
+        assertEquals(0, expansionState.queueWidth)
+        expansionState.setQueueWidth(1_000_000)
+        assertEquals(MAX_QUEUE_WIDTH, expansionState.queueWidth)
     }
 
     fun testTheSettersKeepTheValues() {
@@ -34,22 +76,22 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
 
         expansionState.setProjectCollapsed("/a", true)
         expansionState.setProjectCollapsed("/b", true)
-        expansionState.setHiddenGroupExpanded(true)
+        expansionState.setQueueOnRight(true)
         expansionState.setProjectCollapsed("/a", false)
 
         assertEquals(setOf("/b"), expansionState.collapsedProjects)
-        assertTrue(expansionState.hiddenGroupExpanded)
+        assertTrue(expansionState.queueOnRight)
     }
 
     fun testASetterWithTheCurrentValueChangesNothing() {
         val expansionState = AiAgentDashboardExpansionState()
         expansionState.setProjectCollapsed("/a", true)
-        expansionState.setHiddenGroupExpanded(true)
+        expansionState.setQueueOnRight(true)
         val count = expansionState.stateModificationCount
 
         expansionState.setProjectCollapsed("/a", true)
         expansionState.setProjectCollapsed("/b", false)
-        expansionState.setHiddenGroupExpanded(true)
+        expansionState.setQueueOnRight(true)
 
         assertEquals(count, expansionState.stateModificationCount)
     }
@@ -59,10 +101,10 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
 
         expansionState.setProjectCollapsed("/a", true)
         expansionState.setProjectCollapsed("/b", true)
-        expansionState.setHiddenGroupExpanded(true)
+        expansionState.setQueueOnRight(true)
 
         assertEquals(
-            "<State hiddenGroupExpanded=\"true\">\n  <collapsed path=\"/a\" />\n  <collapsed path=\"/b\" />\n</State>",
+            "<State queueOnRight=\"true\">\n  <collapsed path=\"/a\" />\n  <collapsed path=\"/b\" />\n</State>",
             serialised(expansionState),
         )
     }
@@ -74,19 +116,19 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
     fun testLoadingKeepsTheStoredValues() {
         val expansionState = AiAgentDashboardExpansionState()
 
-        load(expansionState, """<component hiddenGroupExpanded="true"><collapsed path="/a" /><collapsed path="/b" /></component>""")
+        load(expansionState, """<component queueOnRight="true"><collapsed path="/a" /><collapsed path="/b" /></component>""")
 
         assertEquals(setOf("/a", "/b"), expansionState.collapsedProjects)
-        assertTrue(expansionState.hiddenGroupExpanded)
+        assertTrue(expansionState.queueOnRight)
     }
 
-    fun testAFileWithoutTheFlagLoadsTheHiddenGroupCollapsed() {
+    fun testAFileWithoutTheFlagLoadsTheQueueOnTheLeft() {
         val expansionState = AiAgentDashboardExpansionState()
 
         load(expansionState, """<component><collapsed path="/a" /></component>""")
 
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
-        assertFalse(expansionState.hiddenGroupExpanded)
+        assertFalse(expansionState.queueOnRight)
     }
 
     fun testAttributesAndElementsOfALaterVersionAreIgnored() {
@@ -94,11 +136,11 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
 
         load(
             expansionState,
-            """<component hiddenGroupExpanded="true" sortOrder="byName"><collapsed path="/a" since="2027-01-02"><note>kept</note></collapsed><layout columns="2" /></component>""",
+            """<component queueOnRight="true" sortOrder="byName"><collapsed path="/a" since="2027-01-02"><note>kept</note></collapsed><layout columns="2" /></component>""",
         )
 
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
-        assertTrue(expansionState.hiddenGroupExpanded)
+        assertTrue(expansionState.queueOnRight)
     }
 
     fun testAnEntryWithoutAPathIsDroppedAndTheValidEntriesAreKept() {
@@ -116,7 +158,7 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
     // wrote has its attribute with either value; the serializer of the platform ignores an attribute that the state class does not have,
     // so the file loads without an error and exactly as the same file without the attribute, and the attribute is not written back.
     private val choicesOfAnEarlierVersion =
-        """hiddenGroupExpanded="true" focusMode="true"><collapsed path="/a" /><ordered path="/b" /><ordered path="/a" />""" +
+        """queueOnRight="true" focusMode="true"><collapsed path="/a" /><ordered path="/b" /><ordered path="/a" />""" +
             """<terminals path="/a"><terminal name="zsh" /><terminal name="build" /></terminals></component>"""
 
     private fun assertLoadsWithoutEffectOfTheColumnViewAttribute(value: String) {
@@ -126,7 +168,7 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
 
         load(with, """<component columnView="$value" $choicesOfAnEarlierVersion""")
 
-        assertTrue(with.hiddenGroupExpanded)
+        assertTrue(with.queueOnRight)
         assertTrue(with.focusMode)
         assertEquals(setOf("/a"), with.collapsedProjects)
         assertEquals(listOf("/b", "/a"), with.projectOrder)
@@ -160,25 +202,25 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
     fun testFocusModeIsAnAttributeThatIsWrittenOnlyWhenOffAndSurvivesARoundTripBesideTheOtherChoices() {
         val stored = AiAgentDashboardExpansionState()
         stored.setFocusMode(false)
-        stored.setHiddenGroupExpanded(true)
+        stored.setQueueOnRight(true)
 
-        assertEquals("<State focusMode=\"false\" hiddenGroupExpanded=\"true\" />", serialised(stored))
+        assertEquals("<State focusMode=\"false\" queueOnRight=\"true\" />", serialised(stored))
         val loaded = AiAgentDashboardExpansionState()
         load(loaded, serialised(stored))
         assertFalse(loaded.focusMode)
-        assertTrue(loaded.hiddenGroupExpanded)
+        assertTrue(loaded.queueOnRight)
         stored.setFocusMode(true)
-        assertEquals("<State hiddenGroupExpanded=\"true\" />", serialised(stored))
+        assertEquals("<State queueOnRight=\"true\" />", serialised(stored))
     }
 
     // A file that has no attribute for the mode, which is the file of a user who never touched the button, has the mode on.
     fun testAFileWithoutTheFocusModeAttributeHasTheModeOnAndKeepsTheOtherChoices() {
         val expansionState = AiAgentDashboardExpansionState()
 
-        load(expansionState, """<component hiddenGroupExpanded="true"><collapsed path="/a" /></component>""")
+        load(expansionState, """<component queueOnRight="true"><collapsed path="/a" /></component>""")
 
         assertTrue(expansionState.focusMode)
-        assertTrue(expansionState.hiddenGroupExpanded)
+        assertTrue(expansionState.queueOnRight)
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
     }
 
@@ -225,10 +267,10 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
     fun testAFileWithoutTheAttributeOfTheMessageMeansItWasNotSeenAndAnUnknownAttributeIsIgnored() {
         val expansionState = AiAgentDashboardExpansionState()
 
-        load(expansionState, """<component hiddenGroupExpanded="true" tipsSeen="3"><collapsed path="/a" /></component>""")
+        load(expansionState, """<component queueOnRight="true" tipsSeen="3"><collapsed path="/a" /></component>""")
 
         assertFalse(expansionState.onboardingDismissed)
-        assertTrue(expansionState.hiddenGroupExpanded)
+        assertTrue(expansionState.queueOnRight)
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
     }
 
@@ -240,13 +282,13 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
 
         load(
             expansionState,
-            """<component agentsOnly="true" focusMode="true" hiddenGroupExpanded="true">""" +
+            """<component agentsOnly="true" focusMode="true" queueOnRight="true">""" +
                 """<collapsed path="/a" /><ordered path="/b" /><ordered path="/a" />""" +
                 """<terminals path="/a"><terminal name="zsh" /><terminal name="build" /></terminals></component>""",
         )
 
         assertTrue(expansionState.focusMode)
-        assertTrue(expansionState.hiddenGroupExpanded)
+        assertTrue(expansionState.queueOnRight)
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
         assertEquals(listOf("/b", "/a"), expansionState.projectOrder)
         assertEquals(listOf("zsh", "build"), expansionState.terminalOrder("/a"))
@@ -298,7 +340,7 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
     fun testAFileWithoutAnOrderLoadsWithoutAnOrder() {
         val expansionState = AiAgentDashboardExpansionState()
 
-        load(expansionState, """<component hiddenGroupExpanded="true"><collapsed path="/a" /></component>""")
+        load(expansionState, """<component queueOnRight="true"><collapsed path="/a" /></component>""")
 
         assertEquals(emptyList<String>(), expansionState.projectOrder)
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
@@ -507,5 +549,15 @@ class AiAgentDashboardExpansionStateTest : BasePlatformTestCase() {
         load(loaded, serialised(stored))
 
         assertEquals(records, loaded.agentRecords("/a"))
+    }
+
+    // The Hidden group of the columns is gone: the attribute that an earlier version wrote for it is ignored, and is not written again.
+    fun testTheAttributeOfTheHiddenGroupOfAnEarlierVersionIsIgnoredAndNotWrittenAgain() {
+        val expansionState = AiAgentDashboardExpansionState()
+
+        load(expansionState, """<component hiddenGroupExpanded="true"><collapsed path="/a" /></component>""")
+
+        assertEquals(setOf("/a"), expansionState.collapsedProjects)
+        assertFalse(serialised(expansionState).contains("hiddenGroupExpanded"))
     }
 }

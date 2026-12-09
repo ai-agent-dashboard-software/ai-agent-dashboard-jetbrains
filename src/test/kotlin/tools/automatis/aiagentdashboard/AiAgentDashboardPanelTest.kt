@@ -119,8 +119,12 @@ internal class AiAgentDashboardPanelTest : ColumnsTestCase() {
 
         flow.value = listOf(one.copy(hidden = true))
         settle()
-        // The Hidden block is something to list, so the text goes.
-        assertEquals(listOf("Hidden  1"), textsOf(panel))
+        // A hidden project has no block: the panel lists nothing, and the title of the tool window has the button of the hidden projects.
+        assertEquals(emptyList<String>(), textsOf(panel))
+        assertTrue(paintsTextInTheMiddleOf(panel))
+
+        flow.value = listOf(one)
+        settle()
         assertFalse(paintsTextInTheMiddleOf(panel))
 
         flow.value = emptyList()
@@ -399,78 +403,30 @@ internal class AiAgentDashboardPanelTest : ColumnsTestCase() {
         assertEquals(listOf("one 1"), textsOf(panel))
     }
 
-    // ---- the Hidden group
+    // ---- the hidden projects: they have no block, the button in the title of the tool window lists them
 
-    fun testThereIsNoHiddenGroupWhenNothingIsHidden() {
-        val panel = panelOn(MutableStateFlow(listOf(one.copy(terminals = listOf(bash)), two)))
-
-        assertEquals(listOf("one", "bash", "two"), textsOf(panel))
-        assertTrue(panel.columns.blocks.none { it.key == HiddenGroup })
-    }
-
-    fun testAHiddenProjectIsListedUnderACollapsedHiddenGroupThatIsTheLastBlock() {
+    fun testAHiddenProjectHasNoRowAndNoGroupStandsInItsPlace() {
         val panel = panelOn(MutableStateFlow(listOf(one.copy(hidden = true), two, three)))
 
-        assertEquals(listOf("two", "three", "Hidden  1"), textsOf(panel))
-        assertEquals(
-            Arrow.COLLAPSED,
-            panel.columns.blocks
-                .last()
-                .header.arrow,
-        )
-        assertEquals(
-            listOf("Hidden" to SimpleTextAttributes.REGULAR_ATTRIBUTES, "  1" to SimpleTextAttributes.GRAYED_ATTRIBUTES),
-            fragmentsOf(
-                panel.columns.blocks
-                    .last()
-                    .header,
-            ),
-        )
+        assertEquals(listOf("two", "three"), textsOf(panel))
+        assertEquals(2, panel.columns.blocks.size)
     }
 
-    fun testHiddenProjectsAreRowsOfTheGroupInTheOrderOfTheList() {
-        model.setHiddenGroupExpanded(true)
-        val hiddenOne = one.copy(hidden = true)
-        val hiddenThree = three.copy(hidden = true)
-        val panel = panelOn(MutableStateFlow(listOf(hiddenOne, two, hiddenThree)))
-
-        assertEquals(listOf("two", "Hidden  2", "one", "three"), textsOf(panel))
-        assertEquals(
-            listOf<Any>(HiddenGroup, hiddenOne, hiddenThree),
-            panel.columns.blocks
-                .last()
-                .rows
-                .map { it.item },
-        )
-    }
-
-    fun testHidingAProjectMovesItUnderTheHiddenGroup() {
+    fun testHidingAProjectRemovesItsBlockAndShowingItBringsItBackInItsPlace() {
         val flow = MutableStateFlow(listOf(one, two, three))
         val panel = panelOn(flow)
         assertEquals(listOf("one", "two", "three"), textsOf(panel))
 
         flow.value = listOf(one, two.copy(hidden = true), three)
         settle()
+        assertEquals(listOf("one", "three"), textsOf(panel))
 
-        assertEquals(listOf("one", "three", "Hidden  1"), textsOf(panel))
-        assertEquals(
-            Arrow.COLLAPSED,
-            panel.columns.blocks
-                .last()
-                .header.arrow,
-        )
-    }
-
-    fun testHiddenProjectsHaveNoTerminalRows() {
-        model.setHiddenGroupExpanded(true)
-        val withTerminals = one.copy(terminals = listOf(bash, claudeTab), hidden = true)
-        val panel = panelOn(MutableStateFlow(listOf(withTerminals, two)))
-
-        assertEquals(listOf("two", "Hidden  1", "one"), textsOf(panel))
+        flow.value = listOf(one, two, three)
+        settle()
+        assertEquals(listOf("one", "two", "three"), textsOf(panel))
     }
 
     fun testHidingAProjectWithTerminalsRemovesItsTerminalRowsAndShowingItPutsThemBack() {
-        model.setHiddenGroupExpanded(true)
         val withTerminals = one.copy(terminals = listOf(bash, claudeTab))
         val flow = MutableStateFlow(listOf(withTerminals, two))
         val panel = panelOn(flow)
@@ -478,71 +434,28 @@ internal class AiAgentDashboardPanelTest : ColumnsTestCase() {
 
         flow.value = listOf(withTerminals.copy(hidden = true), two)
         settle()
-        assertEquals(listOf("two", "Hidden  1", "one"), textsOf(panel))
+        assertEquals(listOf("two"), textsOf(panel))
 
         flow.value = listOf(withTerminals, two, three.copy(hidden = true))
         settle()
-        assertEquals(listOf("one", "bash", "claude", "two", "Hidden  1", "three"), textsOf(panel))
+        assertEquals(listOf("one", "bash", "claude", "two"), textsOf(panel))
     }
 
-    fun testShowingTheLastHiddenProjectRemovesTheGroup() {
-        val flow = MutableStateFlow(listOf(one.copy(hidden = true), two))
-        val panel = panelOn(flow)
-        assertEquals(listOf("two", "Hidden  1"), textsOf(panel))
-
-        flow.value = listOf(one, two)
-        settle()
-
-        assertEquals(listOf("one", "two"), textsOf(panel))
-        assertEquals(2, panel.columns.blocks.size)
-    }
-
-    fun testEveryProjectHiddenLeavesOnlyTheGroupRow() {
+    fun testEveryProjectHiddenLeavesNoBlockAtAll() {
         val panel = panelOn(MutableStateFlow(listOf(one.copy(hidden = true), two.copy(hidden = true))))
 
-        assertEquals(listOf("Hidden  2"), textsOf(panel))
-        assertEquals(1, panel.columns.blocks.size)
+        assertEquals(emptyList<String>(), textsOf(panel))
+        assertEquals(0, panel.columns.blocks.size)
     }
 
-    fun testTheCountOfTheGroupFollowsTheHiddenProjectsAndItsBlockStays() {
-        val flow = MutableStateFlow(listOf(one.copy(hidden = true), two, three))
-        val panel = panelOn(flow)
-        val group = panel.columns.blocks.last()
-
-        flow.value = listOf(one.copy(hidden = true), two.copy(hidden = true), three)
-        settle()
-        assertEquals(listOf("three", "Hidden  2"), textsOf(panel))
-
-        flow.value = listOf(one, two.copy(hidden = true), three)
-        settle()
-        assertEquals(listOf("one", "three", "Hidden  1"), textsOf(panel))
-        assertSame(group, panel.columns.blocks.last())
-    }
-
-    fun testTheGroupIsGoneWhenTheLastHiddenProjectCloses() {
-        val flow = MutableStateFlow(listOf(one.copy(hidden = true), two))
-        val panel = panelOn(flow)
-
-        flow.value = listOf(two)
-        settle()
-
-        assertEquals(listOf("two"), textsOf(panel))
-        assertEquals(1, panel.columns.blocks.size)
-    }
-
-    fun testTwoPanelsOnOneFlowAgreeOnTheHiddenGroup() {
+    fun testTwoPanelsOnOneFlowAgreeOnTheHiddenProjects() {
         val flow = MutableStateFlow(listOf(one, two, three))
         val first = panelOn(flow, currentProjectId = one.id)
         val second = panelOn(flow, currentProjectId = two.id)
 
         flow.value = listOf(one, two.copy(hidden = true), three.copy(hidden = true))
         settle()
-        assertEquals(listOf("one", "Hidden  2"), textsOf(first))
-        assertEquals(textsOf(first), textsOf(second))
-
-        flow.value = listOf(one, two, three.copy(hidden = true))
-        settle()
-        assertEquals(listOf("one", "two", "Hidden  1"), textsOf(first))
+        assertEquals(listOf("one"), textsOf(first))
         assertEquals(textsOf(first), textsOf(second))
     }
 
@@ -558,8 +471,7 @@ internal class AiAgentDashboardPanelTest : ColumnsTestCase() {
         assertEquals(listOf(before[0], before[1], before[3]), rowsOf(panel).take(3))
     }
 
-    fun testTerminalChangesOfAHiddenProjectChangeNothingTheGroupShows() {
-        model.setHiddenGroupExpanded(true)
+    fun testTerminalChangesOfAHiddenProjectChangeNothingThePanelShows() {
         val flow = MutableStateFlow(listOf(one.copy(hidden = true), two))
         val panel = panelOn(flow)
         val before = rowsOf(panel)
@@ -570,40 +482,6 @@ internal class AiAgentDashboardPanelTest : ColumnsTestCase() {
         settle()
 
         assertEquals(before, rowsOf(panel))
-        assertEquals(listOf("two", "Hidden  1", "one"), textsOf(panel))
-    }
-
-    fun testAHiddenProjectHasNoLocationHintUnlessNamesClashAmongHiddenProjects() {
-        model.setHiddenGroupExpanded(true)
-        val first = ProjectEntry("/work/a/shop", "shop", "/work/a/shop")
-        val second = ProjectEntry("/work/b/shop", "shop", "/work/b/shop")
-        val flow = MutableStateFlow(listOf(first, second.copy(hidden = true)))
-        val panel = panelOn(flow, currentProjectId = one.id)
-
-        assertEquals(listOf("shop", "Hidden  1", "shop"), textsOf(panel))
-
-        flow.value = listOf(first.copy(hidden = true), second.copy(hidden = true))
-        settle()
-
-        assertEquals(listOf("Hidden  2", "shop /work/a/shop", "shop /work/b/shop"), textsOf(panel))
-    }
-
-    fun testTheProjectOfTheWindowStaysBoldWhenItIsHidden() {
-        model.setHiddenGroupExpanded(true)
-        val panel = panelOn(MutableStateFlow(listOf(one.copy(hidden = true), two)), currentProjectId = one.id)
-        val hiddenRow = rowsOf(panel).last()
-
-        assertEquals(SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES.fontStyle, nameAttributesOf(hiddenRow).fontStyle)
-        assertEquals("one", textOf(hiddenRow))
-    }
-
-    fun testHiddenProjectsShowTheirIconAndTheGroupHasNoTooltip() {
-        model.setHiddenGroupExpanded(true)
-        val panel = panelOn(MutableStateFlow(listOf(one.copy(hidden = true))))
-        val rows = rowsOf(panel)
-
-        assertSame(AllIcons.Nodes.IdeaProject, rows[1].icon)
-        assertNull(rows[0].toolTip)
-        assertNull(rows[0].toolTipText)
+        assertEquals(listOf("two"), textsOf(panel))
     }
 }

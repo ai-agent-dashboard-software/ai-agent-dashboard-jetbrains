@@ -430,4 +430,170 @@ class TerminalTrackerWaitingTimeTest {
             cancelled = true
         }
     }
+
+    // Your Turn keeps counting from the moment the wait began until the agent works again or leaves it: the focus, the loss of it and the looks that come with
+    // them (the user sees the terminal) neither end nor restart it. Finished and Failed are different: the user looking ends them, see above.
+    private fun assertAskKeepsItsStartThroughTheFocus(
+        start: Long,
+        afterFocus: () -> Unit = {},
+    ) {
+        assertEquals(AgentState.YOUR_TURN, state)
+        assertEquals(start, since)
+        tracker.focusedTerminalChanged(entry.id)
+        assertEquals("focus", AgentState.YOUR_TURN, state)
+        assertEquals("focus", start, since)
+        now += 5_000
+        afterFocus()
+        assertEquals("a look while it has the focus", AgentState.YOUR_TURN, state)
+        assertEquals("a look while it has the focus", start, since)
+        tracker.focusedTerminalChanged(null)
+        assertEquals("lost focus", AgentState.YOUR_TURN, state)
+        assertEquals("lost focus", start, since)
+    }
+
+    @Test
+    fun aCodexThatAsksKeepsItsStartWhenTheUserFocusesTheTerminalAndLeavesIt() {
+        val terminal = terminal(codex)
+        title(terminal, spinner, at = 1_500)
+        title(terminal, asks, at = 2_000)
+        assertAskKeepsItsStartThroughTheFocus(2_000) { title(terminal, "[ . ] Action Required | thread | project", at = now) }
+    }
+
+    @Test
+    fun aClaudeCodeThatAsksKeepsItsStartWhenTheUserFocusesTheTerminalAndLeavesIt() {
+        fileSays[101] = SessionStatus.OTHER
+        val terminal = terminal(claude)
+        title(terminal, working, at = 2_000)
+        fileSays[101] = SessionStatus.ASKS
+        endTurn(terminal, at = 4_000)
+        assertAskKeepsItsStartThroughTheFocus(4_000) { runDetection() }
+    }
+
+    @Test
+    fun aKimiCodeThatAsksKeepsItsStartWhenTheUserFocusesTheTerminalAndLeavesIt() {
+        terminal(kimi)
+        said(TitleSignal.WORKING, at = 2_000)
+        said(TitleSignal.ASKS, at = 3_000)
+        assertAskKeepsItsStartThroughTheFocus(3_000) { said(TitleSignal.ASKS, at = now) }
+    }
+
+    @Test
+    fun anAntigravityThatAsksKeepsItsStartWhenTheUserFocusesTheTerminalAndLeavesIt() {
+        val terminal = terminal(antigravity)
+        title(terminal, AgyTitles.WORKING, at = 2_000)
+        title(terminal, AgyTitles.ASKS, at = 3_000)
+        assertAskKeepsItsStartThroughTheFocus(3_000) { title(terminal, AgyTitles.ASKS, at = now) }
+    }
+
+    // The unread flag: a wait is unread from its start until the user looks, which is the keyboard focus in the terminal.
+
+    private val unread get() = entry.unread
+
+    @Test
+    fun aWaitIsUnreadFromItsStartAndTheLookReadsIt() {
+        val terminal = terminal(codex)
+        assertEquals(false, unread)
+
+        title(terminal, spinner, at = 2_000)
+        title(terminal, asks, at = 3_000)
+        assertEquals(AgentState.YOUR_TURN, state)
+        assertEquals(true, unread)
+
+        tracker.focusedTerminalChanged(entry.id)
+        assertEquals(false, unread)
+        assertEquals("Your Turn stays when the user looks", AgentState.YOUR_TURN, state)
+        assertEquals("and its time keeps counting", 3_000L, since)
+
+        tracker.focusedTerminalChanged(null)
+        assertEquals("a read wait is not unread again by leaving", false, unread)
+        assertEquals(AgentState.YOUR_TURN, state)
+        assertEquals(3_000L, since)
+    }
+
+    @Test
+    fun aFinishedTerminalThatTheUserLooksAtGoesIdleAndIsRead() {
+        val terminal = terminal(codex)
+        title(terminal, spinner, at = 2_000)
+        title(terminal, "thread | project", at = 3_000)
+        assertEquals(AgentState.FINISHED, state)
+        assertEquals(true, unread)
+
+        tracker.focusedTerminalChanged(entry.id)
+
+        assertEquals(AgentState.IDLE, state)
+        assertEquals(false, unread)
+        assertNull(since)
+    }
+
+    @Test
+    fun aWaitThatStartsInTheTerminalThatHasTheFocusIsReadAtOnce() {
+        val terminal = terminal(codex)
+        title(terminal, spinner, at = 2_000)
+        tracker.focusedTerminalChanged(entry.id)
+
+        title(terminal, asks, at = 3_000)
+
+        assertEquals(AgentState.YOUR_TURN, state)
+        assertEquals(3_000L, since)
+        assertEquals(false, unread)
+    }
+
+    @Test
+    fun aNewWaitMakesTheTerminalUnreadAgain() {
+        val terminal = terminal(codex)
+        title(terminal, spinner, at = 2_000)
+        title(terminal, asks, at = 3_000)
+        tracker.focusedTerminalChanged(entry.id)
+        tracker.focusedTerminalChanged(null)
+        assertEquals(false, unread)
+
+        title(terminal, spinner, at = 5_000)
+        assertEquals(false, unread)
+        title(terminal, asks, at = 6_000)
+
+        assertEquals(6_000L, since)
+        assertEquals("a second question is a new wait", true, unread)
+    }
+
+    @Test
+    fun aChangeFromYourTurnToFinishedIsANewWaitAndUnread() {
+        fileSays[101] = SessionStatus.OTHER
+        val terminal = terminal(claude)
+        title(terminal, working, at = 2_000)
+        fileSays[101] = SessionStatus.ASKS
+        endTurn(terminal, at = 4_000)
+        tracker.focusedTerminalChanged(entry.id)
+        tracker.focusedTerminalChanged(null)
+        assertEquals(AgentState.YOUR_TURN, state)
+        assertEquals(false, unread)
+
+        title(terminal, working, at = 5_000)
+        fileSays[101] = SessionStatus.OTHER
+        endTurn(terminal, at = 6_000)
+
+        assertEquals(AgentState.FINISHED, state)
+        assertEquals(true, unread)
+    }
+
+    @Test
+    fun aFailedTurnIsUnreadUntilTheUserLooks() {
+        terminal(kimi)
+        said(TitleSignal.WORKING, at = 2_000)
+        said(TitleSignal.FAILED, at = 3_000)
+        assertEquals(AgentState.FAILED, state)
+        assertEquals(true, unread)
+
+        tracker.focusedTerminalChanged(entry.id)
+
+        assertEquals(AgentState.IDLE, state)
+        assertEquals(false, unread)
+    }
+
+    @Test
+    fun anAgentThatDoesNotWaitIsNeverUnread() {
+        val terminal = terminal(codex)
+        assertEquals(false, unread)
+        title(terminal, spinner, at = 2_000)
+        assertEquals(false, unread)
+    }
 }

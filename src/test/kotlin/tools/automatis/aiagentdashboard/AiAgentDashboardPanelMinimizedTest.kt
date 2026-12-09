@@ -63,13 +63,6 @@ internal class AiAgentDashboardPanelMinimizedTest : ColumnsTestCase() {
         assertEquals(SimpleTextAttributes.STYLE_BOLD or SimpleTextAttributes.STYLE_ITALIC, attributes.fontStyle)
     }
 
-    fun testAHiddenProjectThatIsMinimizedShowsNoMark() {
-        model.setHiddenGroupExpanded(true)
-        val panel = panelOn(MutableStateFlow(listOf(alpha.copy(terminals = emptyList()), beta.copy(hidden = true, minimized = true))))
-
-        assertEquals(listOf("beta" to SimpleTextAttributes.REGULAR_ATTRIBUTES), fragmentsOf(rowsOf(panel).last()))
-    }
-
     // Only the row of the project changes: the rows of the terminal and of the other blocks stay as they are, in every panel. Both
     // panels show the same model.
     fun testAChangeOfTheFlagRefreshesOnlyTheProjectRowInEveryPanel() {

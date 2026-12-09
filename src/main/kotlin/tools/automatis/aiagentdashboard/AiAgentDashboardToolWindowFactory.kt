@@ -41,11 +41,17 @@ class AiAgentDashboardToolWindowFactory :
         content.setPreferredFocusableComponent(panel.columns)
         content.isCloseable = false
         toolWindow.contentManager.addContent(content)
-        // Focus Mode and the quick settings sit in the title, after the platform's own buttons: a row of its own would cost height. The gear
+        // The hidden projects (while there are some), Focus Mode and the quick settings sit in the title, after the platform's own buttons: a row of its own would cost height. The gear
         // is ours and has the tooltip "Settings"; the menu with the three dots is the platform's menu of the tool window.
         val actions = ActionManager.getInstance()
         toolWindow.setTitleActions(
-            listOf(actions.getAction("AiAgentDashboard.FocusMode"), actions.getAction("AiAgentDashboard.QuickSettings")),
+            listOf(
+                actions.getAction("AiAgentDashboard.HiddenProjects"),
+                actions.getAction("AiAgentDashboard.ShowQueue"),
+                actions.getAction("AiAgentDashboard.FocusMode"),
+                actions.getAction("AiAgentDashboard.PlaySound"),
+                actions.getAction("AiAgentDashboard.QuickSettings"),
+            ),
         )
     }
 }

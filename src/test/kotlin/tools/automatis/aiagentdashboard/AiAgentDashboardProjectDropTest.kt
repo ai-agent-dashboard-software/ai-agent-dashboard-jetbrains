@@ -13,6 +13,7 @@ import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
 import tools.automatis.aiagentdashboard.model.newTestModel
+import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import tools.automatis.aiagentdashboard.terminal.TestTerminalService
 import java.awt.Container
 import java.awt.Dimension
@@ -36,7 +37,17 @@ class AiAgentDashboardProjectDropTest : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         TestTerminalService.install(project, testRootDisposable)
+        // The tests are about the blocks of the projects: the Queue block is on by default and has its own tests.
+        service<AiAgentDashboardSettings>().showQueue = false
         model = newTestModel(testRootDisposable)
+    }
+
+    override fun tearDown() {
+        try {
+            service<AiAgentDashboardSettings>().showQueue = true
+        } finally {
+            super.tearDown()
+        }
     }
 
     private fun settle() {
@@ -197,15 +208,14 @@ class AiAgentDashboardProjectDropTest : BasePlatformTestCase() {
         assertSame(before[2], columns.blocks[2])
     }
 
-    fun testDroppingAProjectOnTheRightOfTheLastProjectOrOnTheHiddenBlockMovesItLast() {
+    fun testDroppingAProjectOnTheRightOfTheLastProjectMovesItLast() {
         val columns = columnsOf(arrayOf("/drop/alpha", "/drop/beta", "/drop/gamma"), hidden = "/drop/gamma")
-        val hiddenBlock = columns.blocks.last()
-        assertEquals(HiddenGroup, hiddenBlock.key)
+        val beta = columns.blocks.last()
 
-        columns.dragAndDrop.drop(FakeDragEvent(DraggedProject("/drop/alpha"), Point(hiddenBlock.x + 5, hiddenBlock.y + 2)).event)
+        columns.dragAndDrop.drop(FakeDragEvent(DraggedProject("/drop/alpha"), Point(beta.x + beta.width - 5, beta.y + 2)).event)
         settle()
 
-        assertEquals(listOf("/drop/beta", "/drop/alpha", HiddenGroup), columns.blocks.map { it.key })
+        assertEquals(listOf("/drop/beta", "/drop/alpha"), columns.blocks.map { it.key })
     }
 
     fun testDroppingAProjectInTheBlankAreaOfTheColumnsMovesItLastAndTheLastProjectStaysWhereItIs() {

@@ -47,6 +47,23 @@ internal class RowTextFitTest : TestCase() {
         assertEquals("7 would stay", listOf("shop-with-a-l\u2026", " min"), fit(18, name(shop), minimized))
     }
 
+    // The warning of a terminal gives way to the name: it gets only the room that the whole name leaves.
+    fun testAWordThatYieldsToTheNameIsShownFullThenCompactThenNotAtAllAndNeverCutsTheName() {
+        val warning = TextPart(" Claude Code status unavailable", SimpleTextAttributes.GRAYED_ATTRIBUTES, " status unavailable", true)
+        val terminal = "claude-code"
+        assertEquals("the full warning fits", listOf(terminal, " Claude Code status unavailable"), fit(42, name(terminal), warning))
+        assertEquals("the compact one fits", listOf(terminal, " status unavailable"), fit(30, name(terminal), warning))
+        assertEquals("the compact one needs one more", listOf(terminal), fit(29, name(terminal), warning))
+        assertEquals("no room for the whole name: it is cut, no warning", listOf("claude-co\u2026"), fit(10, name(terminal), warning))
+        assertEquals(listOf("claude-code"), fit(11, name(terminal), warning))
+    }
+
+    fun testAWordThatYieldsToTheNameStaysWhenOtherGreyPartsAreDropped() {
+        val warning = TextPart(" warning", SimpleTextAttributes.GRAYED_ATTRIBUTES, " warn", true)
+        assertEquals(listOf("claude", " warn"), fit(11, name("claude"), warning))
+        assertEquals(listOf("claude"), fit(10, name("claude"), warning))
+    }
+
     fun testANameThatIsShorterThanTheThresholdIsComparedWithItsOwnLength() {
         val minimized = grey(" minimized", " min")
         assertEquals(listOf("alpha", " minimized"), fit(15, name("alpha"), minimized))

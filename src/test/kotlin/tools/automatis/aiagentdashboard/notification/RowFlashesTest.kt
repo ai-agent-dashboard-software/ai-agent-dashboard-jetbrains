@@ -32,6 +32,47 @@ class RowFlashesTest {
 
     private fun strengthOf(target: TerminalTarget): Float? = flashes.levels().firstOrNull { it.target == target }?.strength
 
+    // The user asks for a terminal by the plugin, and the window of its project is raised: what waits for his return is not for this one.
+    @Test
+    fun `a navigation to a terminal consumes the flashes that wait for the return of the user, and only that terminal flashes`() {
+        val c = TerminalTarget("q", "c")
+        active = false
+        flashes.call(a, AgentState.YOUR_TURN)
+        flashes.call(b, AgentState.FINISHED)
+        flashes.call(c, AgentState.FAILED)
+
+        flashes.navigating("q", "c")
+        active = true
+        flashes.ideActivated()
+
+        assertEquals("only the terminal that the user asked for", listOf(c), flashes.levels().map { it.target })
+    }
+
+    @Test
+    fun `a plain return of the user plays every flash that waits, as before`() {
+        active = false
+        flashes.call(a, AgentState.YOUR_TURN)
+        flashes.call(b, AgentState.FINISHED)
+
+        active = true
+        flashes.ideActivated()
+
+        assertEquals(listOf(a, b), flashes.levels().map { it.target })
+    }
+
+    @Test
+    fun `a flash that is due after the navigation behaves as before, and a navigation without a terminal drops all that wait`() {
+        active = false
+        flashes.call(a, AgentState.YOUR_TURN)
+        flashes.navigating("p", null)
+        flashes.call(b, AgentState.FINISHED)
+
+        active = true
+        flashes.ideActivated()
+
+        assertEquals("the one that came after the navigation", listOf(b), flashes.levels().map { it.target })
+    }
+
     @Test
     fun `the strength rises fast to the peak and falls to nothing, smoothly, once`() {
         val peak = RowFlashStyle.RISE_MILLIS
@@ -253,5 +294,54 @@ class RowFlashesTest {
         flashes.ideActivated()
 
         assertFalse(flashes.isPlaying())
+    }
+
+    @Test
+    fun `a locating flash plays once in its own kind and the end of a wait does not end it`() {
+        flashes.call(a, AgentState.FINISHED)
+        flashes.locate(a)
+        now += RowFlashStyle.RISE_MILLIS
+
+        val levels = flashes.levels()
+        assertEquals(listOf(false, true), levels.map { it.locating })
+        assertEquals(listOf(AgentState.FINISHED, AgentState.NONE), levels.map { it.state })
+
+        // The click that locates the terminal also gives it the focus, which ends the flash of its wait.
+        flashes.end(a)
+        assertEquals(listOf(true), flashes.levels().map { it.locating })
+        assertTrue(flashes.isPlaying())
+
+        now += RowFlashStyle.TOTAL_MILLIS
+        assertEquals(emptyList<RowFlashes.Level>(), flashes.levels())
+        assertFalse(flashes.isPlaying())
+    }
+
+    @Test
+    fun `a locating flash plays at once even while the IDE is not active, tells the rows, and starts again with a new call`() {
+        active = false
+        val before = changes
+
+        flashes.locate(a)
+
+        assertEquals(before + 1, changes)
+        assertEquals(1, flashes.levels().size)
+        now += 1_000
+        flashes.locate(a)
+        assertEquals("a new call starts it again", 0f, strengthOf(a)!!, 0f)
+    }
+
+    @Test
+    fun `a locating flash follows the setting of the flashes`() {
+        enabled = false
+        flashes.locate(a)
+        assertEquals(emptyList<RowFlashes.Level>(), flashes.levels())
+        assertFalse(flashes.isPlaying())
+
+        enabled = true
+        flashes.locate(a)
+        assertTrue(flashes.isPlaying())
+        enabled = false
+        flashes.settingsChanged()
+        assertEquals("turning the flashes off drops it", emptyList<RowFlashes.Level>(), flashes.levels())
     }
 }

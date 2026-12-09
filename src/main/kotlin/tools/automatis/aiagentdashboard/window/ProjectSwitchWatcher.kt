@@ -17,13 +17,24 @@ import java.beans.PropertyChangeListener
  *
  * Only an existing service is disposed when the plugin is unloaded, so the activity of a project creates this one.
  *
+ * A window of a project that has just been opened can become active before the platform knows its project: the event then finds no project and tells
+ * nothing, and the window stays active, so no later event comes. The activity of the project calls [recheck] when the project has opened, which looks at the active window again,
+ * so a project that opens while the user visits a hidden project ends the visit whatever the order of the two events is.
+ *
  * @param projectOf the id of the project of a window, or null when the window has none; the tests replace it
+ * @param activeProject the id of the project of the active window now, which [recheck] reads; the tests replace it
  * @param onSwitch what a switch does; the tests replace it
  */
 @Service(Service.Level.APP)
 internal class ProjectSwitchWatcher(
     private val projectOf: (Window?) -> String? = ::projectIdOf,
-    onSwitch: (projectId: String) -> Unit = { service<AiAgentDashboardModel>().frameFlashes.switchedTo(it) },
+    private val activeProject: () -> String? = { projectOf(KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow) },
+    onSwitch: (projectId: String) -> Unit = {
+        val model = service<AiAgentDashboardModel>()
+        model.frameFlashes.switchedTo(it)
+        // The window of another project ends the visit of a hidden project.
+        model.projectWindowActivated(it)
+    },
 ) : Disposable {
     private val focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
 
@@ -34,6 +45,9 @@ internal class ProjectSwitchWatcher(
     init {
         focusManager.addPropertyChangeListener(ACTIVE_WINDOW, listener)
     }
+
+    /** Looks at the active window again: the switch to a project that the window did not have at its activation is found now. Call it on the event dispatch thread. */
+    fun recheck() = switches.windowActivated(activeProject())
 
     override fun dispose() {
         focusManager.removePropertyChangeListener(ACTIVE_WINDOW, listener)

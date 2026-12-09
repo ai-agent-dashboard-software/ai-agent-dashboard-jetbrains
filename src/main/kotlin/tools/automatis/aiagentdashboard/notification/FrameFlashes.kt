@@ -122,7 +122,7 @@ internal interface FrameFlasher {
 internal class FrameFlashes(
     private val clock: () -> Long = { System.nanoTime() / NANOS_IN_MILLI },
     private val ideActive: () -> Boolean = { ApplicationManager.getApplication().isActive },
-    private val enabled: () -> Boolean = { service<AiAgentDashboardSettings>().flashes },
+    private val enabled: () -> Boolean = { service<AiAgentDashboardSettings>().highlight },
 ) : FrameFlasher,
     RowFlasher {
     /** A flash of a call that plays: the frame of [state] of its terminal glows at [strength] (0 to 1). */
@@ -255,6 +255,20 @@ internal class FrameFlashes(
         if (StateColours.of(state) == null) return
         calling[target] = state
         changed()
+    }
+
+    /**
+     * The plugin goes to [terminalId] of the project [projectId] on the request of the user: the window of the project is brought to the front by this, and its frames show
+     * with the calls that wait for them. The calls of the other terminals of the project that wait now are dropped, before the window is raised, so the order of the events
+     * of the window does not matter, and only the terminal of the user flashes. A call that comes due after this one, the terminals of other projects, and a return of the
+     * user by himself are not touched. Without a [terminalId] all the waiting calls of the project are dropped.
+     */
+    @Synchronized
+    fun navigating(
+        projectId: String,
+        terminalId: String?,
+    ) {
+        calling.keys.removeAll { it.projectId == projectId && it.terminalId != terminalId }
     }
 
     @Synchronized

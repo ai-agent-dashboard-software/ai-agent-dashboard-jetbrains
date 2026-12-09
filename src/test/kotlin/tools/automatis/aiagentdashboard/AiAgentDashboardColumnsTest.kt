@@ -7,6 +7,7 @@ import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.flow.MutableStateFlow
 import tools.automatis.aiagentdashboard.model.AgentState
+import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
@@ -31,47 +32,183 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
         assertEquals(listOf(alpha.id, beta.id), columns.blocks.map { it.key })
     }
 
-    fun testTheHiddenBlockIsLastHasTheHiddenGroupAsItsHeaderAndTheHiddenProjectsAsRowsWithoutTerminalsWhenItIsExpanded() {
-        model.setHiddenGroupExpanded(true)
+    // A hidden project has no block and no row: the button in the title of the tool window lists it.
+    fun testAHiddenProjectHasNoBlockAndNoRowWhateverItsTerminals() {
         val hiddenWithTerminal = gamma.copy(terminals = listOf(shell))
-        val columns = columnsOn(MutableStateFlow(listOf(gamma.copy(terminals = listOf(shell)), alpha, delta, beta)))
+        val columns = columnsOn(MutableStateFlow(listOf(hiddenWithTerminal, alpha, delta, beta)))
 
-        assertEquals(listOf(listOf(alpha, shell, agent), listOf(beta), listOf(HiddenGroup, hiddenWithTerminal, delta)), itemsOf(columns))
-        assertEquals(HiddenGroup, columns.blocks.last().key)
+        assertEquals(listOf(listOf(alpha, shell, agent), listOf(beta)), itemsOf(columns))
+        assertEquals(listOf(alpha.id, beta.id), columns.blocks.map { it.key })
+        assertEquals(
+            "only hidden projects: nothing to show",
+            emptyList<ProjectBlock>(),
+            columnsOn(MutableStateFlow(listOf(gamma, delta))).blocks,
+        )
     }
 
-    // The Hidden group is collapsed until the user expands it, as in the tree, and it shows the number of the hidden projects.
-    fun testTheHiddenBlockIsOneRowWithTheCountUntilTheUserExpandsIt() {
-        val columns = columnsOn(MutableStateFlow(listOf(alpha, gamma, delta)))
+    // A hidden project that the user visits stands in the columns as an ordinary project in its place, with its terminals, and goes when the visit ends.
+    fun testAHiddenProjectThatTheUserVisitsHasItsBlockInItsPlaceWhileTheVisitLasts() {
+        val id = AiAgentDashboardModel.idOf(project)
+        val hiddenOne = ProjectEntry(id, "visited", id, terminals = listOf(shell), hidden = true)
+        model.setHidden(id, true)
+        Disposer.register(testRootDisposable) { model.setHidden(id, false) }
+        val flow = MutableStateFlow(listOf(alpha, hiddenOne, beta))
+        val columns = columnsOn(flow)
+        assertEquals(listOf(listOf(alpha, shell, agent), listOf(beta)), itemsOf(columns))
 
-        assertEquals(listOf(listOf(alpha, shell, agent), listOf(HiddenGroup)), itemsOf(columns))
-        assertEquals(
-            Arrow.COLLAPSED,
-            columns.blocks
-                .last()
-                .header.arrow,
-        )
-        assertEquals(
-            listOf("Hidden" to SimpleTextAttributes.REGULAR_ATTRIBUTES, "  2" to SimpleTextAttributes.GRAYED_ATTRIBUTES),
-            fragmentsOf(columns.blocks.last().header),
-        )
-
-        model.setHiddenGroupExpanded(true)
+        model.raiseWindow = {}
+        model.visitHiddenProject(id)
         settle()
 
-        assertEquals(listOf(listOf(alpha, shell, agent), listOf(HiddenGroup, gamma, delta)), itemsOf(columns))
-        assertEquals(
-            Arrow.EXPANDED,
-            columns.blocks
-                .last()
-                .header.arrow,
+        assertEquals(listOf(listOf(alpha, shell, agent), listOf(hiddenOne, shell), listOf(beta)), itemsOf(columns))
+        assertEquals("in its place by the order of the projects", listOf(alpha.id, id, beta.id), columns.blocks.map { it.key })
+        // It looks as an ordinary project, and its row knows that it is hidden, so that its menu offers Unhide Project.
+        assertEquals("visited", textOf(columns.blocks[1].header))
+        assertTrue((columns.blocks[1].header.item as ProjectEntry).hidden)
+        assertTrue(
+            "it is not dragged",
+            columns.dragAndDrop.startOf(centerOf(columns.also { layOut(it) }, columns.blocks[1].header)) == null,
+        )
+
+        // It says that it is hidden: the name in grey, the eye of the Hidden button at the right end, and the tooltip. The rows of the terminals are as they were.
+        val header = columns.blocks[1].header
+        val name = header.iterator()
+        name.next()
+        assertEquals("the name is in the grey text", com.intellij.ui.SimpleTextAttributes.GRAYED_ATTRIBUTES, name.textAttributes)
+        assertTrue("the eye stands at the right end", header.hiddenVisit && header.summaryWidth() > 0)
+        assertEquals("Hidden project \u2014 shown while you are in it", header.currentToolTip())
+        assertFalse("a terminal row is as it was", columns.blocks[1].rows[1].hiddenVisit)
+        assertNull(columns.blocks[0].header.currentToolTip())
+        assertFalse(columns.blocks[0].header.hiddenVisit)
+
+        model.projectWindowActivated(alpha.id)
+        settle()
+
+        assertEquals(listOf(listOf(alpha, shell, agent), listOf(beta)), itemsOf(columns))
+    }
+
+    fun testAClickOnTheRowOfAVisitedHiddenProjectSwitchesToItsFirstTerminal() {
+        val id = AiAgentDashboardModel.idOf(project)
+        val hiddenOne = ProjectEntry(id, "visited", id, terminals = listOf(shell), hidden = true)
+        model.setHidden(id, true)
+        Disposer.register(testRootDisposable) { model.setHidden(id, false) }
+        model.raiseWindow = {}
+        model.visitHiddenProject(id)
+        val columns = columnsOn(MutableStateFlow(listOf(hiddenOne)))
+        layOut(columns)
+
+        columns.pointer.pressAndRelease(released(columns, centerOf(columns, columns.blocks[0].header)), 1)
+
+        assertEquals(listOf(id to shell.id), navigated)
+    }
+
+    // The eye of a visited hidden project is a click area of its header row, as the arrow and the "more" button are.
+    private fun visitedColumns(): Pair<String, AiAgentDashboardColumns> {
+        val id = AiAgentDashboardModel.idOf(project)
+        val hiddenOne = ProjectEntry(id, "visited", id, terminals = listOf(shell), hidden = true)
+        model.setHidden(id, true)
+        Disposer.register(testRootDisposable) { model.setHidden(id, false) }
+        model.raiseWindow = {}
+        model.visitHiddenProject(id)
+        val columns = columnsOn(MutableStateFlow(listOf(hiddenOne)))
+        layOut(columns)
+        return id to columns
+    }
+
+    private fun eyePoint(
+        columns: AiAgentDashboardColumns,
+        dx: Int = 0,
+    ): Point {
+        val header = columns.blocks[0].header
+        val area = header.eyeArea()
+        return SwingUtilities.convertPoint(header, (area.first + area.last) / 2 + dx, header.height / 2, columns)
+    }
+
+    private fun pointerAt(
+        columns: AiAgentDashboardColumns,
+        point: Point,
+    ) = java.awt.event.MouseEvent(columns, java.awt.event.MouseEvent.MOUSE_MOVED, 0, 0, point.x, point.y, 0, false)
+
+    fun testTheEyeOfTheHeaderOfAVisitedHiddenProjectIsAClickAreaAtTheRightEndAndNoOtherRowHasOne() {
+        val (_, columns) = visitedColumns()
+        val header = columns.blocks[0].header
+        val area = header.eyeArea()
+
+        assertTrue(header.hiddenVisit)
+        assertFalse("the area has a width", area.isEmpty())
+        assertTrue("it is at the right end of the row, after the text", area.first > header.textStart() && area.last <= header.width)
+        assertTrue(header.eyeContains(area.first))
+        assertTrue(header.eyeContains(area.last))
+        assertFalse(header.eyeContains(area.first - 1))
+        assertFalse(header.eyeContains(area.last + 1))
+        assertTrue(
+            "the rows of terminals have none",
+            columns.blocks[0]
+                .rows
+                .drop(1)
+                .all { it.eyeArea().isEmpty() },
+        )
+        val ordinary = columnsOn(MutableStateFlow(listOf(alpha)))
+        layOut(ordinary)
+        assertTrue(
+            "a project that is not hidden has none",
+            ordinary.blocks[0]
+                .header
+                .eyeArea()
+                .isEmpty(),
         )
     }
 
-    fun testThereIsNoHiddenColumnWhenNothingIsHidden() {
-        val columns = columnsOn(MutableStateFlow(listOf(alpha, beta)))
+    fun testAClickOnTheEyeUnhidesTheProjectForGoodAndEndsTheVisitAndSwitchesNowhere() {
+        val (id, columns) = visitedColumns()
 
-        assertTrue(columns.blocks.none { it.key == HiddenGroup })
+        columns.pointer.pressAndRelease(released(columns, eyePoint(columns)), 1)
+
+        assertEquals("nothing is switched to", emptyList<Pair<String, String>>(), navigated)
+        assertFalse(
+            "the project is shown for good",
+            model.projects.value
+                .single { it.id == id }
+                .hidden,
+        )
+        assertNull("the visit is over", model.temporarilyShown.value)
+    }
+
+    fun testAClickOnTheRestOfTheHeaderOfAVisitedHiddenProjectSwitchesAsBeforeAndKeepsItHidden() {
+        val (id, columns) = visitedColumns()
+        val header = columns.blocks[0].header
+        val onText = SwingUtilities.convertPoint(header, header.textStart() + 2, header.height / 2, columns)
+
+        columns.pointer.pressAndRelease(released(columns, onText), 1)
+
+        assertEquals(listOf(id to shell.id), navigated)
+        assertTrue(
+            model.projects.value
+                .single { it.id == id }
+                .hidden,
+        )
+    }
+
+    fun testTheTooltipOfTheHeaderOfAVisitedHiddenProjectIsTheOneOfTheEyeOverTheEyeAndTheRowOtherwise() {
+        val (_, columns) = visitedColumns()
+        val header = columns.blocks[0].header
+        val onText = SwingUtilities.convertPoint(header, header.textStart() + 2, header.height / 2, columns)
+
+        assertEquals("Unhide project", columns.getToolTipText(pointerAt(columns, eyePoint(columns))))
+        assertEquals("Hidden project \u2014 shown while you are in it", columns.getToolTipText(pointerAt(columns, onText)))
+    }
+
+    // A click on the row of a project goes to the terminal that waits for the user the longest, the rule of the visit of a hidden project too.
+    fun testAClickOnTheRowOfAProjectSwitchesToTheTerminalThatWaitedLongestElseToTheFirstOne() {
+        val waitingAgent = agent.copy(id = "late", agentState = AgentState.YOUR_TURN, waitingSince = 200)
+        val oldest = agent.copy(id = "early", agentState = AgentState.FINISHED, waitingSince = 100)
+        val withWaits = alpha.copy(terminals = listOf(shell, waitingAgent, oldest))
+        val columns = columnsOn(MutableStateFlow(listOf(withWaits, beta)))
+        layOut(columns)
+
+        columns.pointer.pressAndRelease(released(columns, centerOf(columns, columns.blocks[0].header)), 1)
+
+        assertEquals("the oldest wait", listOf(alpha.id to "early"), navigated)
     }
 
     fun testWithoutProjectsThereAreNoColumns() {
@@ -81,18 +218,17 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
     }
 
     fun testTheColumnsFollowTheFlow() {
-        model.setHiddenGroupExpanded(true)
         val flow = MutableStateFlow(listOf(alpha))
         val columns = columnsOn(flow)
 
         flow.value = listOf(beta, alpha, gamma)
         settle()
-        assertEquals(listOf(listOf(beta), listOf(alpha, shell, agent), listOf(HiddenGroup, gamma)), itemsOf(columns))
+        assertEquals(listOf(listOf(beta), listOf(alpha, shell, agent)), itemsOf(columns))
 
         flow.value = listOf(alpha.copy(terminals = listOf(agent)), beta, gamma, delta)
         settle()
         assertEquals(
-            listOf(listOf(alpha.copy(terminals = listOf(agent)), agent), listOf(beta), listOf(HiddenGroup, gamma, delta)),
+            listOf(listOf(alpha.copy(terminals = listOf(agent)), agent), listOf(beta)),
             itemsOf(columns),
         )
 
@@ -102,7 +238,6 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
             listOf(
                 listOf(alpha.copy(terminals = listOf(agent, shell)), agent, shell),
                 listOf(gamma.copy(hidden = false)),
-                listOf(HiddenGroup, beta.copy(hidden = true)),
             ),
             itemsOf(columns),
         )
@@ -168,14 +303,13 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
         assertFalse(columns.blocks.contains(betaColumn))
     }
 
-    fun testAProjectThatIsHiddenMovesToTheHiddenColumnAsARowAndComesBackAsAColumn() {
-        model.setHiddenGroupExpanded(true)
+    fun testAProjectThatIsHiddenLosesItsColumnAndComesBackAsAColumn() {
         val flow = MutableStateFlow(listOf(alpha, beta))
         val columns = columnsOn(flow)
 
         flow.value = listOf(alpha, beta.copy(hidden = true))
         settle()
-        assertEquals(listOf(listOf(alpha, shell, agent), listOf(HiddenGroup, beta.copy(hidden = true))), itemsOf(columns))
+        assertEquals(listOf(listOf(alpha, shell, agent)), itemsOf(columns))
 
         flow.value = listOf(alpha, beta)
         settle()
@@ -184,16 +318,15 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
 
     // What the rows show: the name of the project of the window in bold, the grey word after a minimized project, the icons, and the tooltip.
     fun testTheRowsShowTheNamesTheIconsAndTheTooltips() {
-        model.setHiddenGroupExpanded(true)
         val minimizedBeta = beta.copy(minimized = true)
         val notStarted = TerminalEntry("t3", "build", TerminalState.NOT_STARTED)
         val entries = listOf(alpha.copy(terminals = listOf(shell, agent, notStarted)), minimizedBeta, gamma)
         val columns = columnsOn(MutableStateFlow(entries))
 
-        // The blocks have the rows alpha, three terminals, beta, the Hidden group and gamma.
+        // The blocks have the rows alpha, three terminals and beta; gamma is hidden and has none.
         val columnRows = columns.blocks.flatMap { it.rows }
 
-        assertEquals(7, columnRows.size)
+        assertEquals(5, columnRows.size)
         assertEquals(listOf("alpha"), fragmentsOf(columnRows[0]).map { it.first })
         assertEquals(SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES, fragmentsOf(columnRows[0]).single().second)
         assertEquals(listOf("bash", "claude", "build"), columnRows.subList(1, 4).map(::textOf))
@@ -202,10 +335,7 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
             columnRows.subList(1, 4).map { (it.icon as ColumnRow.AgentIcon).state },
         )
         assertEquals(listOf("beta", " minimized"), fragmentsOf(columnRows[4]).map { it.first })
-        assertEquals(listOf("Hidden", "  1"), fragmentsOf(columnRows[5]).map { it.first })
-        assertEquals("gamma", textOf(columnRows[6]))
         assertEquals(listOf(null, null, "Claude Code", "Not started"), columnRows.subList(0, 4).map { it.toolTip })
-        assertSame(AllIcons.Nodes.IdeaProject, columnRows[6].icon)
     }
 
     fun testTwoProjectsWithTheSameNameAreToldApartByTheirLocation() {
@@ -313,16 +443,13 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
         assertEquals(listOf(alpha.id to "t2", alpha.id to "t2"), navigated)
     }
 
-    fun testAClickOnTheHiddenGroupOrAHiddenProjectOrEmptySpaceOrWithAModifierKeyOrAnotherButtonOrAfterADragNavigatesNowhere() {
-        model.setHiddenGroupExpanded(true)
+    fun testAClickOnEmptySpaceOrWithAModifierKeyOrAnotherButtonOrAfterADragNavigatesNowhere() {
         val columns = columnsOn(MutableStateFlow(listOf(alpha, beta, gamma)))
         layOut(columns)
         val terminal = centerOf(columns, rowOf(columns, 0, 1))
         val click = columns.pointer.clickListener
         val gesture = columns.pointer.gestureListener
 
-        click.onClick(released(columns, centerOf(columns, rowOf(columns, 2, 0))), 1)
-        click.onClick(released(columns, centerOf(columns, rowOf(columns, 2, 1))), 1)
         click.onClick(released(columns, Point(5, 590)), 1)
         for (modifier in listOf(
             InputEvent.SHIFT_DOWN_MASK,
@@ -389,7 +516,6 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
     }
 
     fun testTheContextMenuTargetsAreTheProjectOfAProjectRowAndTheTerminalOfATerminalRow() {
-        model.setHiddenGroupExpanded(true)
         val columns = columnsOn(MutableStateFlow(listOf(alpha, beta, gamma)))
         layOut(columns)
 
@@ -401,15 +527,12 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
         assertEquals(alpha, columns.projectAt(at(0, 0).x, at(0, 0).y))
         assertNull("a terminal", columns.projectAt(at(0, 1).x, at(0, 1).y))
         assertEquals(beta, columns.projectAt(at(1, 0).x, at(1, 0).y))
-        assertNull("the Hidden group", columns.projectAt(at(2, 0).x, at(2, 0).y))
-        assertEquals(gamma, columns.projectAt(at(2, 1).x, at(2, 1).y))
+        assertEquals("a hidden project has no row", 2, columns.blocks.size)
         assertNull("empty space", columns.projectAt(5, 590))
 
         assertEquals(TerminalTarget(alpha.id, "t1"), columns.terminalAt(at(0, 1).x, at(0, 1).y))
         assertEquals(TerminalTarget(alpha.id, "t2"), columns.terminalAt(at(0, 2).x, at(0, 2).y))
         assertNull("a project", columns.terminalAt(at(0, 0).x, at(0, 0).y))
-        assertNull("the Hidden group", columns.terminalAt(at(2, 0).x, at(2, 0).y))
-        assertNull("a hidden project", columns.terminalAt(at(2, 1).x, at(2, 1).y))
         assertNull("empty space", columns.terminalAt(5, 590))
     }
 
@@ -438,7 +561,6 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
     // A headless component is not showing, and a popup menu refuses to show on it with this message: the refusal is the
     // proof that the view asked for a popup. Where no action applies, the view asks for none, and nothing is thrown.
     fun testARightClickAsksForAPopupOnAProjectRowAndOnATerminalRowOnly() {
-        model.setHiddenGroupExpanded(true)
         val columns = columnsOn(MutableStateFlow(listOf(alpha, gamma)))
         layOut(columns)
 
@@ -453,8 +575,6 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
 
         assertTrue("project row", requested(centerOf(columns, rowOf(columns, 0, 0))))
         assertTrue("terminal row", requested(centerOf(columns, rowOf(columns, 0, 1))))
-        assertTrue("hidden project row", requested(centerOf(columns, rowOf(columns, 1, 1))))
-        assertFalse("the Hidden group", requested(centerOf(columns, rowOf(columns, 1, 0))))
         assertFalse("empty space", requested(Point(5, 590)))
     }
 
@@ -490,7 +610,7 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
 
         requests.invalid.clear()
         requests.dirty.clear()
-        flow.value = flow.value + gamma
+        flow.value = flow.value + ProjectEntry("/work/new", "new", "/work/new")
         settle()
         assertTrue("a new column", columns in requests.invalid)
         assertTrue("a new column", columns in requests.dirty)
@@ -544,7 +664,7 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
         val columns = columnsInScrollPaneOn(flow)
         val requests = recordRepaintRequests()
 
-        // The hidden project is not listed while the Hidden group is collapsed.
+        // A hidden project is not listed.
         model.setProjectCollapsed(gamma.id, true)
         settle()
         // A project of this view that has nothing to expand.

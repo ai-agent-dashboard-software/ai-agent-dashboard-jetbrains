@@ -14,12 +14,15 @@ import tools.automatis.aiagentdashboard.harness.harnessCatalogue
 import tools.automatis.aiagentdashboard.history.SessionIds
 import kotlin.math.roundToInt
 
+/** The widest Queue column that is stored, in unscaled pixels: a wider width is cut to it when it is stored. */
+internal const val MAX_QUEUE_WIDTH = 4000
+
 /** The most projects whose choices are stored: when more have choices, the ones that were used least recently are forgotten. */
 internal const val MAX_STORED_PROJECTS = 200
 
 /**
  * What the user chose in the panel, kept across IDE restarts: the ids of the projects that the user collapsed
- * (see [AiAgentDashboardModel.idOf]), whether the Hidden group is expanded, whether Focus Mode is on, and the order of the projects, as a list of ids that holds also the projects that are not open, and the order of the
+ * (see [AiAgentDashboardModel.idOf]), whether Focus Mode is on, and the order of the projects, as a list of ids that holds also the projects that are not open, and the order of the
  * terminals of each project, as a list of at most [MAX_STORED_TERMINAL_NAMES] terminal names of at most
  * [MAX_STORED_TERMINAL_NAME_LENGTH] units, because a terminal has no identity that survives an IDE restart. It sits in
  * the file of the hidden projects as a second component, so that the stored shape of the first one does not change. The
@@ -61,9 +64,11 @@ internal const val MAX_STORED_PROJECTS = 200
 class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAgentDashboardExpansionState.State>(State()) {
     data class State(
         @get:Attribute
-        var hiddenGroupExpanded: Boolean = false,
-        @get:Attribute
         var focusMode: Boolean = true,
+        @get:Attribute
+        var queueOnRight: Boolean = false,
+        @get:Attribute
+        var queueWidth: Int = 0,
         @get:Attribute
         var onboardingDismissed: Boolean = false,
         @get:Property(surroundWithTag = false)
@@ -185,12 +190,16 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
 
     val collapsedProjects: Set<String> get() = state.collapsed.mapTo(LinkedHashSet()) { it.path }
 
-    val hiddenGroupExpanded: Boolean get() = state.hiddenGroupExpanded
-
     val focusMode: Boolean get() = state.focusMode
+
+    /** Whether the user moved the Queue block to the last column. It is in the first column until then, and only a stored `true` moves it. */
+    val queueOnRight: Boolean get() = state.queueOnRight
 
     /** Whether the user closed the one-time message of the panel. Once it is true it is never false again. */
     val onboardingDismissed: Boolean get() = state.onboardingDismissed
+
+    /** The width of the Queue column that the user chose, in unscaled pixels, or 0 while the user chose none. Only a positive width is written. */
+    val queueWidth: Int get() = state.queueWidth
 
     /** The ids of the projects in the order that the user chose, first to last. Empty until the user changes the order. */
     val projectOrder: List<String> get() = state.order.map { it.path }
@@ -258,14 +267,21 @@ class AiAgentDashboardExpansionState : SerializablePersistentStateComponent<AiAg
         }
     }
 
-    fun setHiddenGroupExpanded(expanded: Boolean) {
-        if (state.hiddenGroupExpanded == expanded) return
-        updateState { it.copy(hiddenGroupExpanded = expanded) }
-    }
-
     fun setFocusMode(focusMode: Boolean) {
         if (state.focusMode == focusMode) return
         updateState { it.copy(focusMode = focusMode) }
+    }
+
+    fun setQueueOnRight(onRight: Boolean) {
+        if (state.queueOnRight == onRight) return
+        updateState { it.copy(queueOnRight = onRight) }
+    }
+
+    /** Stores the width of the Queue column in unscaled pixels; a value that is not positive stores none. Does nothing when it is the stored one. */
+    fun setQueueWidth(width: Int) {
+        val kept = width.coerceIn(0, MAX_QUEUE_WIDTH)
+        if (state.queueWidth == kept) return
+        updateState { it.copy(queueWidth = kept) }
     }
 
     fun dismissOnboarding() {

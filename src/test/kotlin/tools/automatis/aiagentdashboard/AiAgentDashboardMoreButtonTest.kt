@@ -47,13 +47,10 @@ internal class AiAgentDashboardMoreButtonTest : ColumnsTestCase() {
     )
 
     fun testHoverButtonOnlyOnHoveredProjectRow() {
-        model.setHiddenGroupExpanded(true)
         val columns = columnsWith(listOf(alpha, beta, gamma))
         val alphaHeader = rowOf(columns, 0, 0)
         val alphaTerminal = rowOf(columns, 0, 1)
         val betaHeader = rowOf(columns, 1, 0)
-        val hiddenGroup = rowOf(columns, 2, 0)
-        val hiddenProject = rowOf(columns, 2, 1)
 
         assertFalse("no row shows it before the pointer comes", alphaHeader.showsMore())
 
@@ -67,11 +64,6 @@ internal class AiAgentDashboardMoreButtonTest : ColumnsTestCase() {
 
         columns.pointerOn(betaHeader)
         assertTrue(betaHeader.showsMore())
-
-        columns.pointerOn(hiddenGroup)
-        assertFalse("the Hidden group has none", hiddenGroup.showsMore())
-        columns.pointerOn(hiddenProject)
-        assertFalse("a hidden project has none", hiddenProject.showsMore())
     }
 
     fun testTheButtonStandsBeforeTheArrowAndGivesItsRoomAwayFromTheText() {

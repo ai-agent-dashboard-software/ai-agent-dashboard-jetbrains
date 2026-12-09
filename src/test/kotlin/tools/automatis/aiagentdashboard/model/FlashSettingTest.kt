@@ -12,7 +12,7 @@ class FlashSettingTest : BasePlatformTestCase() {
 
     override fun tearDown() {
         try {
-            settings.flashes = true
+            settings.highlight = true
         } finally {
             super.tearDown()
         }
@@ -29,7 +29,7 @@ class FlashSettingTest : BasePlatformTestCase() {
         val rows = rowsTold
         val frames = framesTold
 
-        settings.flashes = false
+        settings.highlight = false
 
         assertFalse(model.flashes.isPlaying())
         assertEquals(rows + 1, rowsTold)
@@ -37,7 +37,7 @@ class FlashSettingTest : BasePlatformTestCase() {
         model.callFlashers.call(target, AgentState.FAILED)
         assertFalse("nothing starts while it is off", model.flashes.isPlaying())
 
-        settings.flashes = true
+        settings.highlight = true
         model.callFlashers.call(target, AgentState.FAILED)
         assertTrue(model.flashes.isPlaying())
     }

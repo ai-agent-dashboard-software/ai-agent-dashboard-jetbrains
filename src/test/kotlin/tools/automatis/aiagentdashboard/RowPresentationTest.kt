@@ -15,6 +15,69 @@ class RowPresentationTest : TestCase() {
 
     private fun project(vararg terminals: TerminalEntry) = ProjectEntry("/p", "p", "/p", terminals = terminals.toList())
 
+    // The terminal that a click on a project row switches to: the one that waits for the user the longest, else the first one that is listed.
+    private fun waiting(
+        id: String,
+        state: AgentState,
+        since: Long?,
+    ) = agent.copy(id = id, agentState = state, waitingSince = since)
+
+    fun testAClickOnAProjectWithoutAWaitingTerminalGoesToTheFirstListedTerminalAsBefore() {
+        val working = agent.copy(id = "w", agentState = AgentState.WORKING)
+        val idle = agent.copy(id = "i", agentState = AgentState.IDLE)
+        val entry = project(shell, working, idle)
+
+        assertSame("without Focus Mode the first terminal", shell, RowPresentation.clickTarget(entry, focusMode = false, focused = null))
+        assertSame(
+            "Focus Mode: the first terminal that it lists",
+            idle,
+            RowPresentation.clickTarget(entry, focusMode = true, focused = null),
+        )
+        assertSame(
+            "the terminal that keeps the focus is listed",
+            working,
+            RowPresentation.clickTarget(entry, true, TerminalTarget(entry.id, "w")),
+        )
+        assertSame("Focus Mode lists none: the first terminal", shell, RowPresentation.clickTarget(project(shell, working), true, null))
+        assertNull("no terminal", RowPresentation.clickTarget(project(), focusMode = true, focused = null))
+    }
+
+    fun testAClickOnAProjectWithOneWaitingTerminalGoesToItWhereverItStands() {
+        val turn = waiting("turn", AgentState.YOUR_TURN, 10)
+        val entry = project(shell, agent.copy(id = "i", agentState = AgentState.IDLE), turn)
+
+        assertSame(turn, RowPresentation.clickTarget(entry, focusMode = false, focused = null))
+        assertSame(turn, RowPresentation.clickTarget(entry, focusMode = true, focused = null))
+    }
+
+    fun testAClickOnAProjectWithSeveralWaitingTerminalsGoesToTheOneThatWaitedLongest() {
+        val newer = waiting("newer", AgentState.FINISHED, 300)
+        val oldest = waiting("oldest", AgentState.FAILED, 100)
+        val middle = waiting("middle", AgentState.YOUR_TURN, 200)
+
+        assertSame(oldest, RowPresentation.clickTarget(project(shell, newer, oldest, middle), focusMode = true, focused = null))
+        assertSame(oldest, RowPresentation.clickTarget(project(newer, middle, oldest), focusMode = false, focused = null))
+    }
+
+    fun testAWaitingTerminalWithAnUnknownStartCountsAsTheOldestAndATieKeepsTheOrderOfTheTerminals() {
+        val known = waiting("known", AgentState.YOUR_TURN, 5)
+        val unknown = waiting("unknown", AgentState.FINISHED, null)
+        val twin = waiting("twin", AgentState.FINISHED, 5)
+
+        assertSame(unknown, RowPresentation.clickTarget(project(known, unknown), focusMode = true, focused = null))
+        assertSame(
+            "a tie: the first of the terminals",
+            known,
+            RowPresentation.clickTarget(project(known, twin), focusMode = true, focused = null),
+        )
+        assertSame(twin, RowPresentation.clickTarget(project(twin, known), focusMode = true, focused = null))
+        assertSame(
+            "two unknown starts: the first",
+            unknown,
+            RowPresentation.clickTarget(project(unknown, unknown.copy(id = "u2")), true, null),
+        )
+    }
+
     fun testWithoutFocusModeEveryTerminalIsListedAndAProjectHasNoNumberUnlessItIsCollapsed() {
         val entry = project(shell, agent, other)
 

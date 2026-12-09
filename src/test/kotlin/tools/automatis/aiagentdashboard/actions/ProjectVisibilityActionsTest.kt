@@ -70,8 +70,9 @@ class ProjectVisibilityActionsTest : BasePlatformTestCase() {
         assertUnavailable(updated(show, alpha))
     }
 
-    fun testAHiddenProjectEnablesOnlyShowProject() {
-        assertShown(updated(show, hiddenGamma), "Show Project")
+    // The row of a hidden project exists only while the user visits it, and its menu offers Unhide Project in place of Hide Project.
+    fun testAHiddenProjectThatIsVisitedEnablesOnlyShowProject() {
+        assertShown(updated(show, hiddenGamma), "Unhide Project")
         assertUnavailable(updated(hide, hiddenGamma))
     }
 
@@ -80,15 +81,7 @@ class ProjectVisibilityActionsTest : BasePlatformTestCase() {
         assertUnavailable(updated(show, null))
     }
 
-    fun testHideProjectHidesExactlyTheTargetProject() {
-        perform(hide, alpha)
-
-        assertTrue(hiddenProjects.isHidden(alpha.id))
-        assertFalse(hiddenProjects.isHidden(beta.id))
-        assertFalse(hiddenProjects.isHidden(hiddenGamma.id))
-    }
-
-    fun testShowProjectShowsExactlyTheTargetProject() {
+    fun testShowProjectShowsForGoodExactlyTheTargetProject() {
         hiddenProjects.setHidden(hiddenGamma.id, true)
         hiddenProjects.setHidden(alpha.id, true)
 
@@ -96,6 +89,14 @@ class ProjectVisibilityActionsTest : BasePlatformTestCase() {
 
         assertFalse(hiddenProjects.isHidden(hiddenGamma.id))
         assertTrue("another hidden project stays hidden", hiddenProjects.isHidden(alpha.id))
+    }
+
+    fun testHideProjectHidesExactlyTheTargetProject() {
+        perform(hide, alpha)
+
+        assertTrue(hiddenProjects.isHidden(alpha.id))
+        assertFalse(hiddenProjects.isHidden(beta.id))
+        assertFalse(hiddenProjects.isHidden(hiddenGamma.id))
     }
 
     fun testBothActionsUpdateInTheBackground() {
@@ -121,6 +122,6 @@ class ProjectVisibilityActionsTest : BasePlatformTestCase() {
             group.getChildren(null).map { manager.getId(it) },
         )
         assertEquals("Hide Project", manager.getAction("AiAgentDashboard.HideProject").templatePresentation.text)
-        assertEquals("Show Project", manager.getAction("AiAgentDashboard.ShowProject").templatePresentation.text)
+        assertEquals("Unhide Project", manager.getAction("AiAgentDashboard.ShowProject").templatePresentation.text)
     }
 }

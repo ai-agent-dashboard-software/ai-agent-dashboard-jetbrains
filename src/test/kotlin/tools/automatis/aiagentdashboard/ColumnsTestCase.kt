@@ -1,6 +1,7 @@
 package tools.automatis.aiagentdashboard
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.components.service
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -17,6 +18,7 @@ import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
 import tools.automatis.aiagentdashboard.model.newTestModel
 import tools.automatis.aiagentdashboard.notification.RowFlashes
+import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import tools.automatis.aiagentdashboard.terminal.TestTerminalService
 import java.awt.Color
 import java.awt.Container
@@ -48,6 +50,9 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
     protected val raised = mutableListOf<String>()
     protected val moved = mutableListOf<Pair<String, String?>>()
     protected val movedTerminals = mutableListOf<Triple<String, String, String?>>()
+
+    /** The switches that a click on a row of the Queue made, which are also in [navigated]. */
+    protected val queueNavigated = mutableListOf<Pair<String, String>>()
     protected lateinit var model: AiAgentDashboardModel
 
     /**
@@ -55,6 +60,9 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
      * start with it off and a test of Focus Mode turns it on itself; a test of the start overrides this.
      */
     protected open val focusModeAtStart: Boolean = false
+
+    /** Whether the option "Show Queue" is on when a test starts: most tests describe the panel without the block. */
+    protected open val queueAtStart: Boolean = false
 
     /** Whether the one-time message of the panel is closed when a test starts: most tests are about the list, which it must not move. */
     protected open val onboardingClosedAtStart: Boolean = true
@@ -68,6 +76,8 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
         systemScale = JBUIScale.sysScale()
         JBUIScale.setSystemScaleFactor(1f)
         TestTerminalService.install(project, testRootDisposable)
+        // The Queue block is on by default and is no part of the lists that most tests describe: a test of the queue turns it on itself.
+        service<AiAgentDashboardSettings>().showQueue = queueAtStart
         model = newTestModel(testRootDisposable)
         model.setFocusMode(focusModeAtStart)
         if (onboardingClosedAtStart) model.dismissOnboarding()
@@ -75,6 +85,7 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
 
     override fun tearDown() {
         try {
+            service<AiAgentDashboardSettings>().showQueue = true
             JBUIScale.setSystemScaleFactor(systemScale)
         } finally {
             super.tearDown()
@@ -110,6 +121,10 @@ internal abstract class ColumnsTestCase : BasePlatformTestCase() {
                 parent,
                 clock = clock,
                 flashes = flashes,
+                navigateFromQueue = { projectId, terminalId ->
+                    navigated.add(projectId to terminalId)
+                    queueNavigated.add(projectId to terminalId)
+                },
             )
         // A headless test has no pointer, and asking Swing for it throws. The view asks when its viewport changes.
         columns.pointerLocation = { null }

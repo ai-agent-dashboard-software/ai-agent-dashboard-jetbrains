@@ -36,14 +36,14 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         Disposer.register(testRootDisposable) {
-            settings.frameFocusedTerminal = true
+            settings.highlight = true
             settings.panelInAllWindows = true
-            settings.flashes = true
+            settings.showQueue = true
             settings.restoreTerminalLayout = true
         }
-        settings.frameFocusedTerminal = true
+        settings.highlight = true
         settings.panelInAllWindows = true
-        settings.flashes = true
+        settings.showQueue = true
         settings.restoreTerminalLayout = true
     }
 
@@ -55,11 +55,8 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         return configurable to component
     }
 
-    private fun frameBox(component: JComponent) =
-        UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
-            it.text ==
-                "Frame the active terminal and terminals that need you"
-        }
+    private fun highlightBox(component: JComponent) =
+        UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text == "Highlight terminals that need you" }
 
     private fun labels(component: JComponent) = UIUtil.findComponentsOfType(component, JLabel::class.java).map { it.text.orEmpty() }
 
@@ -78,56 +75,37 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         ).single { it.name == AiAgentDashboardConfigurable.statusName(agent.id) }
         .text
 
-    fun testTheFrameCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
+    fun testTheHighlightCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
         val (configurable, component) = page()
-        val box = frameBox(component)
+        val box = highlightBox(component)
         assertTrue(box.isSelected)
         assertFalse(configurable.isModified)
 
         box.isSelected = false
         assertTrue(configurable.isModified)
-        assertTrue(settings.frameFocusedTerminal)
+        assertTrue(settings.highlight)
 
         configurable.apply()
-        assertFalse(settings.frameFocusedTerminal)
+        assertFalse(settings.highlight)
         assertFalse(configurable.isModified)
 
         box.isSelected = true
         configurable.apply()
-        assertTrue(settings.frameFocusedTerminal)
+        assertTrue(settings.highlight)
     }
 
-    fun testTheFlashCheckboxStandsBelowTheFrameCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
-        val (configurable, component) = page()
+    fun testThePageHasOneCheckboxForTheFramesAndTheFlashesAndItStandsFirstAndNoCheckboxForTheQueue() {
+        val (_, component) = page()
         val boxes = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).map { it.text }
+
         assertEquals(
             listOf(
-                "Frame the active terminal and terminals that need you",
-                "Flash rows and frames to draw attention",
+                "Highlight terminals that need you",
                 "Restore the terminal layout after a restart",
                 "Open and close the panel in all project windows",
             ),
             boxes,
         )
-        val box =
-            UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
-                it.text ==
-                    "Flash rows and frames to draw attention"
-            }
-        assertTrue(box.isSelected)
-
-        box.isSelected = false
-        assertTrue(configurable.isModified)
-        assertTrue(settings.flashes)
-
-        configurable.apply()
-        assertFalse(settings.flashes)
-        assertTrue("the frames themselves stay", settings.frameFocusedTerminal)
-        assertFalse(configurable.isModified)
-
-        box.isSelected = true
-        configurable.apply()
-        assertTrue(settings.flashes)
     }
 
     fun testTheRestoreCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
@@ -145,7 +123,7 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
 
         configurable.apply()
         assertFalse(settings.restoreTerminalLayout)
-        assertTrue("the other options are untouched", settings.frameFocusedTerminal && settings.flashes)
+        assertTrue("the other options are untouched", settings.highlight && settings.showQueue)
         assertFalse(configurable.isModified)
 
         box.isSelected = true
@@ -155,57 +133,64 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
 
     fun testAChangeFromTheQuickMenuWhileThePageIsOpenIsNotWrittenBackByApplyAndShowsInTheBox() {
         val (configurable, component) = page()
-        val flash = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Flash rows") }
+        val highlight = highlightBox(component)
         val panel = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Open and close") }
 
-        // The menu turns the flashes off while the page, which showed them on, is open; the user changes another box on the page.
-        settings.flashes = false
+        // The menu turns the highlight off while the page, which showed it on, is open; the user changes another box on the page.
+        settings.highlight = false
         panel.isSelected = false
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertFalse("the box follows the menu", flash.isSelected)
+        assertFalse("the box follows the menu", highlight.isSelected)
         assertTrue(configurable.isModified)
 
         configurable.apply()
 
-        assertFalse("the value of the menu stays", settings.flashes)
+        assertFalse("the value of the menu stays", settings.highlight)
         assertFalse(settings.panelInAllWindows)
-        assertTrue(settings.frameFocusedTerminal)
+        assertTrue(settings.showQueue)
         assertFalse(configurable.isModified)
     }
 
     fun testAChangeFromTheMenuDoesNotTakeAwayAChoiceOfTheUserOnTheSameBox() {
         val (configurable, component) = page()
-        val flash = UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Flash rows") }
+        val highlight = highlightBox(component)
 
-        flash.isSelected = false
-        settings.frameFocusedTerminal = false
+        highlight.isSelected = false
+        settings.restoreTerminalLayout = false
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        assertFalse("the user's choice stays", flash.isSelected)
-        assertFalse(UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single { it.text.startsWith("Frame") }.isSelected)
+        assertFalse("the user's choice stays", highlight.isSelected)
+        assertFalse(
+            UIUtil
+                .findComponentsOfType(
+                    component,
+                    JBCheckBox::class.java,
+                ).single { it.text.startsWith("Restore the terminal layout") }
+                .isSelected,
+        )
         configurable.apply()
-        assertFalse(settings.flashes)
-        assertFalse(settings.frameFocusedTerminal)
+        assertFalse(settings.highlight)
+        assertFalse(settings.restoreTerminalLayout)
     }
 
     fun testAnOldValueOfAnUntouchedBoxIsNeverWrittenOverTheMenu() {
         val (configurable, _) = page()
-        settings.flashes = false
+        settings.highlight = false
 
         configurable.apply()
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        assertFalse(settings.flashes)
+        assertFalse(settings.highlight)
     }
 
     fun testThePageListensToTheSettingOnlyWhileItIsOpen() {
         val (configurable, _) = page()
         configurable.disposeUIResources()
 
-        settings.flashes = false
+        settings.highlight = false
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        assertFalse(settings.flashes)
+        assertFalse(settings.highlight)
     }
 
     fun testThePanelInAllWindowsCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {
@@ -227,7 +212,7 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
 
     fun testResetTakesTheCheckboxBackToTheSetting() {
         val (configurable, component) = page()
-        val box = frameBox(component)
+        val box = highlightBox(component)
         box.isSelected = false
 
         configurable.reset()

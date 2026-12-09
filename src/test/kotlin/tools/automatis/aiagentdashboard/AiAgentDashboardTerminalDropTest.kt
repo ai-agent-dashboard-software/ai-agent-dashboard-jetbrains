@@ -155,15 +155,12 @@ internal class AiAgentDashboardTerminalDropTest : ColumnsTestCase() {
     }
 
     fun testInTheColumnsATerminalIsNotDroppedOutsideTheTerminalRowsOfItsOwnBlock() {
-        model.setHiddenGroupExpanded(true)
         val columns = laidOutColumnsOn(everyKind)
         val blocks = columns.blocks
 
         assertNull("the project row of its own block", terminalPosition(columns, blocks[0].header, inUpperHalf = false))
         assertNull("another project row", terminalPosition(columns, blocks[1].header, inUpperHalf = false))
         assertNull("a terminal of another block", terminalPosition(columns, blocks[1].rows[1], inUpperHalf = true))
-        assertNull("the Hidden group", terminalPosition(columns, blocks[2].header, inUpperHalf = false))
-        assertNull("a hidden project", terminalPosition(columns, blocks[2].rows[1], inUpperHalf = false))
         assertNull("empty space", columns.terminalDropPositionAt(Point(columns.width - 1, columns.height - 1), dragged))
     }
 

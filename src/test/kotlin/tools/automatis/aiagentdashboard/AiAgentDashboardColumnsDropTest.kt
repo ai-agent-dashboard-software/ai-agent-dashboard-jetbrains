@@ -377,32 +377,6 @@ internal class AiAgentDashboardColumnsDropTest : ColumnsTestCase() {
         assertInside(visible, position.line)
     }
 
-    fun testTheHiddenBlockIsNeverATargetAndAPointOverItOrBelowItIsThePlaceAfterTheLastProject() {
-        val columns = laidOut(everyKind, 3)
-        val hiddenBlock = columns.blocks.last()
-        val last = blockOf(columns, p5)
-        assertEquals(HiddenGroup, hiddenBlock.key)
-        assertTrue("the Hidden block is under p3", hiddenBlock.y >= blockOf(columns, p3).y + blockOf(columns, p3).height)
-
-        for (point in listOf(
-            leftHalfOf(hiddenBlock),
-            rightHalfOf(hiddenBlock),
-            Point(hiddenBlock.x + 5, hiddenBlock.y + hiddenBlock.height + JBUI.scale(40)),
-        )) {
-            val position = positionAt(columns, point)
-            assertNull("at $point", position.beforeId)
-            assertLineAtRightEdgeOf(last, position)
-        }
-    }
-
-    fun testTheHiddenBlockIsAlsoNotATargetWhenItStandsAloneInAColumn() {
-        val columns = laidOut(listOf(p1, p2, hidden), 3)
-        val hiddenBlock = columns.blocks.last()
-
-        assertNull(positionAt(columns, leftHalfOf(hiddenBlock)).beforeId)
-        assertNull(positionAt(columns, rightHalfOf(hiddenBlock)).beforeId)
-    }
-
     fun testAPointInTheEmptyPartOfTheViewIsThePlaceAfterTheLastProject() {
         // Two blocks in a wide view: the columns are not wider than the maximum, and the rest stays empty at the right.
         val columns = laidOut(listOf(p1, p2), 2, width = JBUI.scale(1400))
@@ -448,10 +422,8 @@ internal class AiAgentDashboardColumnsDropTest : ColumnsTestCase() {
     ): Point = centerOf(columns, blockOf(columns, project).header)
 
     fun testADragStartsOnTheProjectRowOfAProjectThatIsNotHiddenOnATerminalRowAndNowhereElse() {
-        model.setHiddenGroupExpanded(true)
         val columns = laidOut(listOf(p1, p2, hidden), 3)
         val start = columns.dragAndDrop::startOf
-        val hiddenBlock = columns.blocks.last()
 
         assertEquals(p1.id, (start(headerCenter(columns, p1))!!.attachedObject as DraggedProject).id)
         assertEquals(p2.id, (start(headerCenter(columns, p2))!!.attachedObject as DraggedProject).id)
@@ -462,8 +434,7 @@ internal class AiAgentDashboardColumnsDropTest : ColumnsTestCase() {
             TerminalTarget(p1.id, (terminal.item as TerminalEntry).id),
             TerminalTarget(carried.projectId, carried.terminalId),
         )
-        assertNull("the Hidden group is not dragged", start(centerOf(columns, hiddenBlock.header)))
-        assertNull("a hidden project is not dragged", start(centerOf(columns, hiddenBlock.rows[1])))
+        assertEquals("a hidden project has no block to drag", listOf(p1.id, p2.id), columns.blocks.map { it.key })
         assertNull("the empty part of the view starts no drag", start(Point(columns.width - 1, columns.height - 1)))
     }
 
@@ -680,25 +651,6 @@ internal class AiAgentDashboardColumnsDropTest : ColumnsTestCase() {
         }
     }
 
-    fun testInOneColumnTheHiddenBlockIsNeverATargetAndAPointOnItOrBelowItIsAfterTheLastProject() {
-        model.setHiddenGroupExpanded(true)
-        val columns = inOneColumn(listOf(p1, p2, projectOf("p6", 1, hidden = true), hidden))
-        val hiddenBlock = columns.blocks.last()
-        assertEquals(HiddenGroup, hiddenBlock.key)
-        assertEquals(2, hiddenBlock.rows.size - 1)
-        val last = blockOf(columns, p2)
-
-        for (point in listOf(
-            Point(hiddenBlock.x + 5, hiddenBlock.y),
-            Point(hiddenBlock.x + 5, hiddenBlock.y + hiddenBlock.height / 2),
-            Point(hiddenBlock.x + 5, hiddenBlock.y + hiddenBlock.height + JBUI.scale(40)),
-        )) {
-            val position = positionAt(columns, point)
-            assertNull("at $point", position.beforeId)
-            assertLineAfter(last, position)
-        }
-    }
-
     fun testInOneColumnWithOneProjectTheLinesAreBeforeItAndAfterIt() {
         val columns = inOneColumn(listOf(p1))
         val block = blockOf(columns, p1)
@@ -771,20 +723,6 @@ internal class AiAgentDashboardColumnsDropTest : ColumnsTestCase() {
         assertEquals(thickness, atBottom.line.height)
         assertEquals(visible.y + visible.height, atBottom.line.y + atBottom.line.height)
         assertInside(visible, atBottom.line)
-    }
-
-    fun testInOneColumnThePlaceAfterTheLastProjectIsACueAlongTheTopEdgeWhileTheViewShowsTheHiddenBlock() {
-        val columns = scrolledColumns(JBUI.scale(20), columnCount = 1) { it.blocks.last().y + 1 }
-        val last = blockOf(columns, p5)
-        val visible = columns.visibleRect
-        assertTrue("the last project is above the visible part", last.y + last.height + gapHalf <= visible.y)
-
-        val position = positionAt(columns, Point(5, visible.y + 5))
-
-        assertNull(position.beforeId)
-        assertEquals(thickness, position.line.height)
-        assertEquals(visible.y, position.line.y)
-        assertInside(visible, position.line)
     }
 
     // A viewport of two pixels inside a block: the boundary above and the boundary below are both out of view, and the pointer is

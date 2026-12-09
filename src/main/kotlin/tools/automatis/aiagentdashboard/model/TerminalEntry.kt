@@ -103,6 +103,15 @@ internal fun summaryOf(
  * @property waitingSince the wall time in milliseconds at which the agent began to wait for the user, which is to enter Your Turn or Finished
  * (see [AgentState.YOUR_TURN]), or null when it does not wait or the plugin did not see the wait begin. See
  * [tools.automatis.aiagentdashboard.terminal.TerminalTracker]
+ * @property unread whether the user has not looked at the wait of the agent: it is true from the start of a wait (Your Turn, Failed or Finished) until the
+ * terminal has the keyboard focus, and false for a terminal that has the focus when its wait starts and for a terminal that does not wait. The row shows the name of an
+ * unread terminal in bold. Finished and Failed end when the user looks, and Your Turn stays and is only read. See
+ * [tools.automatis.aiagentdashboard.terminal.TerminalTracker]
+ * @property statusUnavailable whether the session status of Claude Code, which tells that the agent asks, cannot be read any more although it
+ * could be read before: the session file gave no usable status for several reads in a row (see
+ * [tools.automatis.aiagentdashboard.agent.SessionMemory.statusUnavailable]). The state that the row shows is then the last one that was
+ * confirmed, or the question that the end of a turn falls back to, and the row says so. False for every other agent, for a session that never
+ * gave a status, and while the agent works
  */
 data class TerminalEntry(
     val id: String,
@@ -117,8 +126,10 @@ data class TerminalEntry(
     val conversationStarted: Boolean = false,
     val resuming: Pair<String, String>? = null,
     val waitingSince: Long? = null,
+    val unread: Boolean = false,
     val workedHere: Boolean = false,
     val noSessionOfItsOwn: Boolean = false,
+    val statusUnavailable: Boolean = false,
 ) {
     /** Whether the terminal is a tab of the Terminal tool window, which is whether it has a place among the tabs. */
     val inToolWindow: Boolean get() = tabPosition >= 0

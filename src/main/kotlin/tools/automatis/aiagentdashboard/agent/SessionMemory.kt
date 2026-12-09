@@ -19,6 +19,12 @@ package tools.automatis.aiagentdashboard.agent
  *   because the harness works again and an earlier read says nothing about the end of that work, the second because the end is decided
  *   and an earlier read cannot undo it.
  *
+ * Whether the status is UNAVAILABLE is told apart from the status itself: a session that gave a usable result once and whose last
+ * [UNAVAILABLE_AFTER_FAILED_READS] attempts since the newest usable result all failed, see [statusUnavailable]. The count is of the
+ * attempts later than the newest usable result, by marker, and the floor of [forget] and [fallBackToAsking] does not touch it: a harness
+ * that works again, or an end that fell back to a question, says nothing of whether the file can be read. Only a usable result clears it.
+ * The status that is kept does not change by it: the row keeps what it shows, and only says that nothing confirms it.
+ *
  * The [sessionId] is kept apart from all of this: it is the id in the newest usable result, ordered by marker alone, and neither the
  * floor nor [forget] touch it, because the id says nothing of a turn. A usable result replaces it, also with no id, so the last value
  * that a read gave wins, and a failed attempt changes nothing.
@@ -60,6 +66,18 @@ internal class SessionMemory {
     // The markers of the latest failed attempts that are later than the newest usable result, oldest first; two are enough.
     private val failed = ArrayDeque<Long>()
 
+    // The markers of the failed attempts that are later than the newest usable result, oldest first, at most the limit of the warning.
+    // Unlike [failed], neither the floor nor a new turn drops them.
+    private val unusable = ArrayDeque<Long>()
+    private var usableSeen = false
+
+    /**
+     * Whether the status of the session is unavailable: a usable result was read once, and the last [UNAVAILABLE_AFTER_FAILED_READS]
+     * attempts after the newest one all failed. A session that never gave a usable result is not unavailable: a file that is not there
+     * yet is not a lost status.
+     */
+    val statusUnavailable: Boolean get() = usableSeen && unusable.size >= UNAVAILABLE_AFTER_FAILED_READS
+
     /** The status that the newest usable result gave, unless it is a `shell` that later attempts have failed to confirm. */
     val status: SessionStatus?
         get() = known?.status?.takeUnless { it == SessionStatus.SHELL && failed.size >= UNCONFIRMED_READS_THAT_EXPIRE_SHELL }
@@ -74,6 +92,7 @@ internal class SessionMemory {
                 workedBeforeAnId = false
             }
         }
+        countForUnavailable(outcome)
         val newest = known?.marker ?: 0L
         if (outcome.marker <= maxOf(floor, newest)) return
         val status = outcome.status
@@ -85,6 +104,19 @@ internal class SessionMemory {
             failed.add(at, outcome.marker)
             while (failed.size > UNCONFIRMED_READS_THAT_EXPIRE_SHELL) failed.removeFirst()
         }
+    }
+
+    // A usable result clears the failed attempts that are older than it; a failed attempt counts only if it is newer than the newest usable result.
+    private fun countForUnavailable(outcome: ReadResult) {
+        if (outcome.status != null) {
+            usableSeen = true
+            unusable.removeAll { it < outcome.marker }
+            return
+        }
+        if (outcome.marker <= sessionIdMarker) return
+        val at = unusable.indexOfFirst { it > outcome.marker }.let { if (it < 0) unusable.size else it }
+        unusable.add(at, outcome.marker)
+        while (unusable.size > UNAVAILABLE_AFTER_FAILED_READS) unusable.removeFirst()
     }
 
     /**
@@ -111,5 +143,11 @@ internal class SessionMemory {
     companion object {
         /** How many failed attempts after the newest usable result it takes to drop the status `shell`. */
         const val UNCONFIRMED_READS_THAT_EXPIRE_SHELL = 2
+
+        /**
+         * How many failed attempts in a row after a usable result make the status unavailable. The tracker reads the file every detection
+         * period (3 seconds) while the agent does not work, so it is about 9 seconds after the last usable read.
+         */
+        const val UNAVAILABLE_AFTER_FAILED_READS = 3
     }
 }

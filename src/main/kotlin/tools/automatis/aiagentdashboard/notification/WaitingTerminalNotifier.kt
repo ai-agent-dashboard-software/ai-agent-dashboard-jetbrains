@@ -38,6 +38,13 @@ private val WAITING_STATES = setOf(AgentState.YOUR_TURN, AgentState.FINISHED, Ag
  *   starts, when a project opens and when the user shows a project do not notify in a burst.
  * A terminal that changes from one of these states to another while it waits gets a new notification in place of the old one.
  *
+ * **The Queue.** While the Queue block is on and the panel of the window that was in front last is open, see [QueueInView], a terminal that starts to wait
+ * gives no balloon of the IDE, whether the IDE is the active application or not: the balloon would cover the panel. While the IDE is active the terminal
+ * also gives no notification of the system, and the sound that the user chose for the group of the balloon is played once for it, see [suppressedSound].
+ * While another application is active the notification of the system is given as without the Queue, with the same click, and the sound of the Queue is played with it. The
+ * row flash, the Dock number and the rest are as without the Queue. The decision is taken when the terminal starts to wait; a balloon that is shown stays
+ * until it goes for one of the reasons below.
+ *
  * **When a notification goes.** It is expired when the terminal leaves the waiting set (the agent works or rests again, the
  * terminal or its project closes, the project is hidden), when the terminal gets the keyboard focus, when the user uses its action,
  * and for every notification when the notifier is disposed. The notifications are kept in one map of this class and nowhere else.
@@ -51,8 +58,8 @@ private val WAITING_STATES = setOf(AgentState.YOUR_TURN, AgentState.FINISHED, Ag
  * group off, or whose output failed, still gets it. It ends when the notification goes for a reason of the terminal: it leaves the waiting set
  * or gets the keyboard focus. A new notification of the terminal starts it again.
  *
- * **The flash of the frame.** The click on a notification and its action also ask the blue frame of the terminal to flash, once, when the
- * frame shows after the switch, see [FrameFlashes]. It is asked in the same task as the switch, so it is dropped with it.
+ * **The flash of the frame.** The switch that a click on a notification or its action makes asks the blue frame of the terminal to flash, once, when the
+ * frame shows after the switch, see [FrameFlashes]; the switch asks for it itself, in the same task, so it is dropped with the switch.
  *
  * **The Dock.** The number is the size of the waiting set, always while a terminal waits, also while the IDE is the active application.
  * The platform clears the badge when the IDE becomes active, so it is set again then. It is cleared when the notifier is disposed.
@@ -72,11 +79,12 @@ private val WAITING_STATES = setOf(AgentState.YOUR_TURN, AgentState.FINISHED, Ag
  *
  * @param projects the projects of the model
  * @param focused the terminal that has the keyboard focus, of the model
- * @param switchTo brings the window of the terminal to the front and focuses the terminal, the code of the Switch to Terminal action
+ * @param switchTo brings the window of the terminal to the front and focuses the terminal, the code of the Switch to Terminal action; the blue frame of the terminal
+ * flashes when it shows, which the switch itself asks for, see [tools.automatis.aiagentdashboard.model.AiAgentDashboardModel.focusTerminal]
  * @param flasher the rows of the panels: they flash for each terminal that notifies, see [RowFlashes]
- * @param frameFlasher the blue frames of the terminals: the frame of the terminal that the user opens by a click on a notification or on its
- * action flashes, see [FrameFlashes]
  * @param whenNoModalDialog runs the switch when no modal dialog is open and drops it when [expired] is true by then; the tests run it in place
+ * @param queueInView whether the Queue block is in front of the user now, which holds the balloons back, see above; never by default
+ * @param suppressedSound plays the sound that the IDE would play for the balloon that the Queue holds back, see [IdeSuppressedSound]; none by default
  */
 internal class WaitingTerminalNotifier(
     private val projects: StateFlow<List<ProjectEntry>>,
@@ -86,10 +94,11 @@ internal class WaitingTerminalNotifier(
     private val activity: IdeActivity,
     private val switchTo: (projectId: String, terminalId: String) -> Unit,
     private val flasher: RowFlasher = RowFlasher.None,
-    private val frameFlasher: FrameFlasher = FrameFlasher.None,
     private val whenNoModalDialog: (expired: () -> Boolean, task: () -> Unit) -> Unit = { expired, task ->
         ApplicationManager.getApplication().invokeLater(Runnable(task), ModalityState.nonModal()) { expired() }
     },
+    private val queueInView: QueueInView = QueueInView.Never,
+    private val suppressedSound: SuppressedSound = SuppressedSound.None,
 ) : Disposable {
     private class Waiting(
         val kind: AgentState,
@@ -208,7 +217,20 @@ internal class WaitingTerminalNotifier(
     ): ShownNotification? {
         // The row flashes whatever the notification does: the user can have turned the balloon of the group off.
         guarded { flasher.call(target, alert.kind) }
+        // The Queue block shows the terminal, so the IDE gives no balloon, which would cover the panel; a failing decision is no reason to leave the user uninformed.
+        val sight = guarded { queueInView.sight() } ?: QueueSight.OUT_OF_SIGHT
+        if (sight == QueueSight.IDE_ACTIVE) {
+            // The user looks at the block: no system notification either, and the sound that the user chose for the group instead.
+            guarded { suppressedSound.play() }
+            return null
+        }
         guarded { alerts.showSystem(alert) { clicked(target) } }
+        // Another application is active: the notification of the system stands in for the balloon, and the sound of the IDE goes with it, because the notification of the
+        // system can be silent, while the balloon of the IDE played the sound.
+        if (sight == QueueSight.IDE_IN_BACKGROUND) {
+            guarded { suppressedSound.play() }
+            return null
+        }
         return guarded { alerts.showBalloon(alert) { switched(target) } }
     }
 
@@ -239,9 +261,6 @@ internal class WaitingTerminalNotifier(
     // so it is a task of no modality: it waits until the dialog closes, and is dropped when the notifier has ended in the meantime.
     private fun switchWhenNoModalDialog(target: TerminalTarget) {
         whenNoModalDialog({ synchronized(this) { disposed } }) {
-            // The frame of the terminal flashes when it shows, which is after this switch: so the request comes first, and only a switch that
-            // the user asked for through a notification makes it. A click on a row of the panel does not come here.
-            guarded { frameFlasher.opened(target) }
             switchTo(target.projectId, target.terminalId)
         }
     }

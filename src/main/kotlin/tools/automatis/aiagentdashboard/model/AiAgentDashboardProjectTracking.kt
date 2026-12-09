@@ -1,5 +1,6 @@
 package tools.automatis.aiagentdashboard.model
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
@@ -29,7 +30,9 @@ class AiAgentDashboardProjectActivity : ProjectActivity {
         // Only an existing service is disposed when the plugin is unloaded.
         service<IconCacheRelease>()
         // The switch to the window of another project makes the blue frame of the focused terminal flash.
-        service<ProjectSwitchWatcher>()
+        val watcher = service<ProjectSwitchWatcher>()
+        // The window of a project that has just opened may have become active before it had its project: look at the active window again, on the event dispatch thread.
+        ApplicationManager.getApplication().invokeLater { watcher.recheck() }
     }
 }
 

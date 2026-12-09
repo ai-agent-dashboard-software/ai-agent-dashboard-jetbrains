@@ -31,16 +31,19 @@ internal enum class RowPart {
     /** The row itself: its icon, its text, and what is left of it. */
     BODY,
 
-    /** The arrow or the handle at which a row of a project or the Hidden group is collapsed and expanded. */
+    /** The arrow or the handle at which a row of a project is collapsed and expanded. */
     ARROW,
 
     /** The "more" button of the row of a project, which opens its menu. */
     MORE,
+
+    /** The eye at the right end of the header row of a hidden project that the user visits: a click on it unhides the project for good. */
+    EYE,
 }
 
 /**
  * What a press or a release is on: a part of a row, and the row, which is identified by the id of a project, by a
- * [TerminalTarget] for a terminal, or is [HiddenGroup]. It is the same for the same row and part wherever the row stands and
+ * [TerminalTarget] for a terminal, or is [QueueGroup] for the header of the Queue. It is the same for the same row and part wherever the row stands and
  * whatever it shows, in particular whether its arrow is open or closed. The terminal row has only a body.
  */
 internal data class PressedRow(
@@ -50,14 +53,14 @@ internal data class PressedRow(
 
 /**
  * What the pointer does on the rows of [component], a click on a terminal row
- * switches to the terminal, a click on a project row switches to the first terminal of the project, and the context menu
+ * switches to the terminal, a click on a project row switches to the first terminal of the project, a click on the header of the Queue switches to the top row of the Queue, and the context menu
  * of a row acts on the row under the pointer.
  *
  * Every click with the left button and no modifier key on a terminal row calls [navigateToTerminal], also each click of
  * a double click, because the press of the second click gives the focus back to the component. A click on the row of a
- * project that is not hidden does the same for the first terminal that the project lists, or for the first terminal it has
- * when the mode lists none, and calls [navigateToProject] for a project without a terminal. A click on the arrow of a
- * project row, on a hidden project, on the Hidden group or on another row, a click with a modifier key, with another
+ * project that is not hidden does the same for the terminal that [RowPresentation.clickTarget] gives (the one that waits for the user the longest, else the first terminal
+ * that the project lists, or the first terminal it has when the mode lists none), and calls [navigateToProject] for a project without a terminal. A click on the arrow of a
+ * project row, on another row, a click with a modifier key, with another
  * button or after a drag does not switch. The context menu of a project row has the data
  * [AiAgentDashboardPanel.TARGET_PROJECT], the one of a terminal row [AiAgentDashboardPanel.TARGET_TERMINAL]; where
  * no row has an action there is no menu.
@@ -76,10 +79,15 @@ internal data class PressedRow(
  * @param terminalAt the terminal of the row at a point of [component], or null when the row is not a terminal row
  * @param focusMode whether the panel is in Focus Mode, which lists only some of the terminals
  * @param focused the terminal that Focus Mode lists for the keyboard focus, or null, see [AiAgentDashboardModel.listedForFocus]
+ * @param queueRowAt whether the point of [component] is on a terminal row of the Queue block
+ * @param navigateFromQueue what a click on such a row does in place of [navigateToTerminal]: it switches to the terminal too
  * @param onArrowClick called for every click that counts as above and is on the arrow of a row, with the row, which is the id of a
- * project or [HiddenGroup]
+ * project or [QueueGroup]
  * @param moreAnchorAt where the menu of a project opens when the "more" button at a point of [component] is clicked, which is under the
  * button, or null when no button is there
+ * @param firstQueueRow the terminal of the top row of the Queue, or null while the Queue lists none: a click on the header of the Queue switches to it as a click on that row
+ *   does, see [navigateFromQueue], and does nothing when it is null
+ * @param onEyeClick called for a click on the eye of the header row of a visited hidden project, with the id of the project
  * @param projectMenuOpened called before the menu of a project opens, by the button and by the right button, so that the project can get
  * ready for it
  * @param terminalMenuOpened called before the menu of a terminal opens, for the same purpose: the menu of a terminal that waits at its prompt
@@ -96,9 +104,13 @@ internal class RowPointerBehaviour(
     private val navigateToTerminal: (projectId: String, terminalId: String) -> Unit,
     private val navigateToProject: (projectId: String) -> Unit,
     private val onArrowClick: ((row: Any) -> Unit)? = null,
+    private val queueRowAt: (x: Int, y: Int) -> Boolean = { _, _ -> false },
+    private val navigateFromQueue: (projectId: String, terminalId: String) -> Unit = navigateToTerminal,
     private val moreAnchorAt: (x: Int, y: Int) -> Point? = { _, _ -> null },
     private val projectMenuOpened: (ProjectEntry) -> Unit = {},
     private val terminalMenuOpened: (TerminalTarget) -> Unit = {},
+    private val onEyeClick: (projectId: String) -> Unit = {},
+    private val firstQueueRow: () -> TerminalTarget? = { null },
 ) {
     /**
      * Opens the popup menu whose data is [dataContext], made when the menu needs it, at ([x], [y]) of [component]. The menu is the one of the context menu of the rows,
@@ -191,22 +203,26 @@ internal class RowPointerBehaviour(
                     if (released == null || released != pressed) return false
                     val row = released.row
                     if (row is TerminalTarget) {
-                        navigateToTerminal(row.projectId, row.terminalId)
+                        // A click on a row of the Queue also tells where the terminal stands among its project, see [navigateFromQueue].
+                        if (queueRowAt(event.x, event.y)) {
+                            navigateFromQueue(row.projectId, row.terminalId)
+                        } else {
+                            navigateToTerminal(row.projectId, row.terminalId)
+                        }
                     } else if (released.part == RowPart.MORE) {
                         // The button opens the menu that the right button opens, under the button.
                         val project = projectAt(event.x, event.y)
                         val anchor = moreAnchorAt(event.x, event.y)
                         if (project != null && anchor != null) showProjectMenu(project, anchor.x, anchor.y)
+                    } else if (released.part == RowPart.EYE) {
+                        // The eye of a visited hidden project: the project is shown for good, which ends the visit.
+                        (row as? String)?.let(onEyeClick)
+                    } else if (row === QueueGroup) {
+                        // The header of the Queue switches to the terminal of its top row, as a click on the row does; an empty Queue does nothing. A drag of the header is no click.
+                        firstQueueRow()?.let { navigateFromQueue(it.projectId, it.terminalId) }
                     } else if (released.part == RowPart.BODY) {
-                        projectAt(event.x, event.y)?.takeUnless { it.hidden }?.let { project ->
-                            // Without Focus Mode every terminal is listed, and the first one is the target: no scan for the listed one.
-                            val first =
-                                if (focusMode()) {
-                                    val focus = focused()
-                                    project.terminals.firstOrNull { RowPresentation.isListed(project.id, it, focus) }
-                                } else {
-                                    null
-                                } ?: project.terminals.firstOrNull()
+                        projectAt(event.x, event.y)?.let { project ->
+                            val first = RowPresentation.clickTarget(project, focusMode(), focused())
                             if (first != null) navigateToTerminal(project.id, first.id) else navigateToProject(project.id)
                         }
                     } else {

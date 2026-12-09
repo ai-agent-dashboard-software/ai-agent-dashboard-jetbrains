@@ -174,10 +174,10 @@ class ProjectMenuContentTest : BasePlatformTestCase() {
         assertEquals(listOf("Hide Project"), menuOf(shown, historyOf(emptyList(), looked = true, storesExist = true)))
     }
 
-    fun testHiddenProjectHasOnlyShowProjectInBothEmptyStates() {
-        assertEquals(listOf("Show Project"), menuOf(hidden, historyOf(emptyList(), looked = true, storesExist = false)))
-        assertEquals(listOf("Show Project"), menuOf(hidden, historyOf(emptyList(), looked = true, storesExist = true)))
-        assertEquals(listOf("Show Project"), menuOf(hidden, historyOf(emptyList(), looked = false, storesExist = false)))
+    // A hidden project has a row only while the user visits it: its menu is the one of the project with Unhide Project in place of Hide Project.
+    fun testHiddenProjectThatIsVisitedHasShowProjectInPlaceOfHideProject() {
+        assertEquals(listOf("Unhide Project"), menuOf(hidden, historyOf(emptyList(), looked = true, storesExist = false)))
+        assertEquals(listOf("Unhide Project"), menuOf(hidden, historyOf(emptyList(), looked = true, storesExist = true)))
     }
 
     // The first look is not done, the agents are known.
@@ -197,18 +197,6 @@ class ProjectMenuContentTest : BasePlatformTestCase() {
             ),
             menuOf(shown, history, installed),
         )
-        assertEquals(
-            listOf(
-                "<Recently Closed>",
-                "Loading…",
-                "<Agents>",
-                "Claude Code > [New Session, -, Loading…]",
-                "Grok > [New Session, -, Loading…]",
-                "<Project>",
-                "Show Project",
-            ),
-            menuOf(hidden, history, installed),
-        )
     }
 
     // The agents are not known either: the menu does not wait for the search.
@@ -223,7 +211,6 @@ class ProjectMenuContentTest : BasePlatformTestCase() {
 
     fun testNoInstalledAgentAndNoSessionHasOnlyTheOtherItems() {
         assertEquals(listOf("Hide Project"), menuOf(shown, historyOf(emptyList(), looked = true, storesExist = true), emptyList()))
-        assertEquals(listOf("Show Project"), menuOf(hidden, historyOf(emptyList(), looked = true, storesExist = true), emptyList()))
     }
 
     fun testInstalledAgentsWithoutSessionsHaveOnlyNewSession() {

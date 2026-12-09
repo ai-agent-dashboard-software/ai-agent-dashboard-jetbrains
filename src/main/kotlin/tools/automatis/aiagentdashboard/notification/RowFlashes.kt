@@ -114,13 +114,18 @@ internal class RowFlashers(
 internal class RowFlashes(
     private val clock: () -> Long = { System.nanoTime() / NANOS_IN_MILLI },
     private val ideActive: () -> Boolean = { ApplicationManager.getApplication().isActive },
-    private val enabled: () -> Boolean = { service<AiAgentDashboardSettings>().flashes },
+    private val enabled: () -> Boolean = { service<AiAgentDashboardSettings>().highlight },
 ) : RowFlasher {
-    /** A flash that plays: the row of [target] is painted with the colour of [state] at [strength] (0 to 1), see [RowFlashStyle.alpha]. */
+    /**
+     * A flash that plays: the row of [target] is painted at [strength] (0 to 1), see [RowFlashStyle.alpha], with the colour of [state], or, when
+     * [locating] is true, with the colour of the frame of the focus, which tells the user where the terminal is, see [locate]; [state] is then
+     * [AgentState.NONE].
+     */
     class Level(
         val target: TerminalTarget,
         val state: AgentState,
         val strength: Float,
+        val locating: Boolean = false,
     )
 
     private class Playing(
@@ -129,6 +134,10 @@ internal class RowFlashes(
     )
 
     private val playing = LinkedHashMap<TerminalTarget, Playing>()
+
+    // The flashes that show the user where a terminal is after a click on its row in the Queue: independent of the flashes of the states, so that the end
+    // of a wait, which the click causes, does not end them.
+    private val locating = LinkedHashMap<TerminalTarget, Playing>()
     private val waitingForReturn = LinkedHashMap<TerminalTarget, AgentState>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
@@ -151,6 +160,33 @@ internal class RowFlashes(
         }
     }
 
+    /**
+     * The user went to [target] by a click on its row in the Queue: the row of the terminal in its project block (the row of its project when it has
+     * none) flashes once, in the colour of the frame of the focus. It plays at once, whether a state flash plays or not and whatever [end] says, and it follows the
+     * setting of the flashes like every flash. A new call for the same terminal starts it again.
+     */
+    @Synchronized
+    fun locate(target: TerminalTarget) {
+        if (!enabled()) return
+        locating[target] = Playing(AgentState.NONE, clock())
+        changed()
+    }
+
+    /**
+     * The plugin goes to [terminalId] of the project [projectId] on the request of the user (a click on a row or on the header of the Queue, a row of a project, a
+     * notification or its action): the window of the project is brought to the front by this, and its activation would play every flash that waits for the return of the
+     * user. They are dropped here, before the window is raised, so the order of the events of the window does not matter: the user asked for one terminal, and only that one
+     * flashes. The flashes that come due after this call are not touched, and a return of the user by himself (the window of the system, a key) plays what waits as before.
+     * Without a [terminalId] (a project that has no terminal) all of them are dropped.
+     */
+    @Synchronized
+    fun navigating(
+        projectId: String,
+        terminalId: String?,
+    ) {
+        waitingForReturn.keys.removeAll { !(it.projectId == projectId && it.terminalId == terminalId) }
+    }
+
     @Synchronized
     override fun end(target: TerminalTarget) {
         val ended = playing.remove(target) != null
@@ -171,8 +207,9 @@ internal class RowFlashes(
     @Synchronized
     fun settingsChanged() {
         if (enabled()) return
-        val had = playing.isNotEmpty()
+        val had = playing.isNotEmpty() || locating.isNotEmpty()
         playing.clear()
+        locating.clear()
         waitingForReturn.clear()
         if (had) changed()
     }
@@ -182,7 +219,7 @@ internal class RowFlashes(
     fun isPlaying(): Boolean {
         if (!enabled()) return false
         forgetFinished(clock())
-        return playing.isNotEmpty()
+        return playing.isNotEmpty() || locating.isNotEmpty()
     }
 
     /** The flashes that play now with their strength, in the order of the calls. A flash that ran out is forgotten here. */
@@ -191,12 +228,13 @@ internal class RowFlashes(
         if (!enabled()) return emptyList()
         val now = clock()
         forgetFinished(now)
-        return playing.map { (target, flash) -> Level(target, flash.state, RowFlashStyle.strength(now - flash.startedAt)) }
+        return playing.map { (target, flash) -> Level(target, flash.state, RowFlashStyle.strength(now - flash.startedAt)) } +
+            locating.map { (target, flash) -> Level(target, flash.state, RowFlashStyle.strength(now - flash.startedAt), locating = true) }
     }
 
     private fun forgetFinished(now: Long) {
-        if (playing.isEmpty()) return
         playing.values.removeAll { now - it.startedAt >= RowFlashStyle.TOTAL_MILLIS }
+        locating.values.removeAll { now - it.startedAt >= RowFlashStyle.TOTAL_MILLIS }
     }
 
     /** Calls [listener] after a flash starts or ends, until [parent] is disposed. A flash that runs out is no change: [isPlaying] tells. */

@@ -1,7 +1,9 @@
 package tools.automatis.aiagentdashboard.model
 
+import com.intellij.ide.ActivityTracker
 import com.intellij.ide.impl.ProjectUtil
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tools.automatis.aiagentdashboard.RowPresentation
 import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.history.AgentSession
 import tools.automatis.aiagentdashboard.history.ProjectSessionHistory
@@ -55,7 +58,7 @@ import kotlin.time.Duration
  * every open project appear whichever project window creates the service. Starting is idempotent: the scan and the
  * activity can both list the same project.
  * The service also keeps what the user collapsed or expanded, so that every project window shows the same:
- * the ids of the collapsed projects and whether the Hidden group is expanded. It starts from the state that is stored
+ * the ids of the collapsed projects. It starts from the state that is stored
  * across IDE restarts and writes every change to it. A project that closes keeps its collapsed id, because an IDE
  * restart closes and opens every project, and a project that opens again appears as the user left it.
  * Focus Mode is kept in the same way.
@@ -100,8 +103,8 @@ class AiAgentDashboardModel(
 ) : Disposable {
     private val registry = ProjectRegistry()
 
-    /** The flashes of the rows of the panels, which the notifier starts and every panel paints, see [RowFlashes]. */
-    internal val flashes = RowFlashes()
+    /** The flashes of the rows of the panels, which the notifier starts and every panel paints, see [RowFlashes]. A test replaces it, to make the IDE inactive. */
+    internal var flashes = RowFlashes()
 
     /** The flashes of the blue frames of the terminals that a notification opens, which the notifier asks for and the frames of the projects play, see [FrameFlashes]. */
     internal val frameFlashes = FrameFlashes()
@@ -145,8 +148,11 @@ class AiAgentDashboardModel(
     }
 
     private val collapsedIds = MutableStateFlow(expansionState.collapsedProjects)
-    private val hiddenGroupOpen = MutableStateFlow(expansionState.hiddenGroupExpanded)
     private val focusModeOn = MutableStateFlow(expansionState.focusMode)
+    private val shownHiddenState = MutableStateFlow<String?>(null)
+    private val queueSideState = MutableStateFlow(if (expansionState.queueOnRight) QueueSide.RIGHT else QueueSide.LEFT)
+    private val queueWidthState = MutableStateFlow(expansionState.queueWidth)
+    private val queueShownState = MutableStateFlow(service<AiAgentDashboardSettings>().showQueue)
     private val onboardingClosed = MutableStateFlow(expansionState.onboardingDismissed)
     private val focusedTerminalState = MutableStateFlow<TerminalTarget?>(null)
     private val listedForFocusState = MutableStateFlow<TerminalTarget?>(null)
@@ -192,9 +198,6 @@ class AiAgentDashboardModel(
     /** The ids of the projects that the user collapsed. A project is expanded unless its id is in the set. */
     val collapsedProjects: StateFlow<Set<String>> get() = collapsedIds
 
-    /** Whether the user expanded the Hidden group. The group is collapsed until the user expands it. */
-    val hiddenGroupExpanded: StateFlow<Boolean> get() = hiddenGroupOpen
-
     /**
      * Whether the panels hide the terminals where an agent works and the terminals without an agent, see
      * [TerminalEntry.listedByAgentState], except the terminal that the focus keeps listed, see [listedForFocus]. Every project stays as a row, with the icon of work after its name while an agent of the
@@ -202,6 +205,28 @@ class AiAgentDashboardModel(
      * on, in every project window; every terminal is listed only after the user switched it off.
      */
     val focusMode: StateFlow<Boolean> get() = focusModeOn
+
+    /**
+     * The id of the hidden project that the user visits now, or null. A project that the user opens from the list of the hidden projects stays hidden, and the panels
+     * list it as an ordinary project block while the user is in it: until the window of another project becomes active, or the user goes to a terminal or to the window of
+     * another project through the panel, or the project closes, or it is shown for good. It is kept for the session only, and it is the same in every window.
+     */
+    val temporarilyShown: StateFlow<String?> get() = shownHiddenState
+
+    /**
+     * The side of the Queue block of the panels: its column is the first one or the last one, see [QueueSide]. It is stored, so it is the same in
+     * every project window and after an IDE restart; the first column until the user moves it.
+     */
+    val queueSide: StateFlow<QueueSide> get() = queueSideState
+
+    /**
+     * The width of the Queue column that the user chose by dragging its edge, in unscaled pixels, or 0 while the user chose none, which is the
+     * width of a project column. It is stored, so it is the same in every project window and after an IDE restart.
+     */
+    val queueWidth: StateFlow<Int> get() = queueWidthState
+
+    /** Whether the panels show the Queue block, the option "Show Queue" of the settings: on unless the user turned it off. */
+    val queueShown: StateFlow<Boolean> get() = queueShownState
 
     /** Whether the user closed the one-time message of the panels, in any project window, now or in an earlier session. */
     val onboardingDismissed: StateFlow<Boolean> get() = onboardingClosed
@@ -261,6 +286,7 @@ class AiAgentDashboardModel(
         windows.onChanged(::refreshMinimized)
         // Turning the flashes off stops the ones that play, at once; the listener ends with the model, so with the plugin.
         service<AiAgentDashboardSettings>().onChanged(this) {
+            queueShownState.value = service<AiAgentDashboardSettings>().showQueue
             flashes.settingsChanged()
             frameFlashes.settingsChanged()
         }
@@ -431,6 +457,47 @@ class AiAgentDashboardModel(
             registry.setHidden(id, hidden)
             if (hidden && changed) rememberProject(id)
         }
+        // A project that is shown for good, or hidden again, is no visit any more.
+        shownHiddenState.update { if (it == id) null else it }
+        refreshToolbars()
+    }
+
+    /**
+     * The user opens the hidden project [projectId] from the list of the hidden projects: it stays hidden and is listed by the panels while the user is in it, see
+     * [temporarilyShown], and the window of the project comes to the front (a minimized one is restored) and its first terminal gets the focus, which is what a click on its
+     * row does: the first listed terminal in Focus Mode, else the first one; a project without a terminal only gets its window in front. Does nothing for a project that
+     * is not listed and open. A project that is not hidden is only gone to. Call it on the event dispatch thread.
+     */
+    fun visitHiddenProject(projectId: String) {
+        val entry = projects.value.firstOrNull { it.id == projectId } ?: return
+        if (listedOpenProject(projectId) == null) return
+        // Before the window is raised: the window change that the raise causes must find the visit.
+        if (entry.hidden) shownHiddenState.value = projectId
+        val first = RowPresentation.clickTarget(entry, focusModeOn.value, listedForFocusState.value)
+        if (first != null) focusTerminal(projectId, first.id) else focusProject(projectId)
+    }
+
+    /**
+     * The window of the project [projectId] became active, and it is not the window of the project that was active before: the visit of another hidden project ends.
+     * The window of the project that is visited does not end it, and neither does another application, which tells nothing here.
+     */
+    internal fun projectWindowActivated(projectId: String) = leaveHiddenProject(except = projectId)
+
+    // Ends the visit of a hidden project, unless it is the project [except].
+    private fun leaveHiddenProject(except: String?) {
+        val before = shownHiddenState.value
+        shownHiddenState.update { if (it != null && it != except) null else it }
+        if (before != shownHiddenState.value) refreshToolbars()
+    }
+
+    // The button of the hidden projects in the title of the tool window shows what the model has: the toolbars look again at once, not at their next idle look.
+    private fun refreshToolbars() {
+        // The application is absent in a plain unit test and disposed at the end of the IDE: the tracker is its service, so nothing is asked of either.
+        ApplicationManager
+            .getApplication()
+            ?.takeUnless { it.isDisposed }
+            ?.getService(ActivityTracker::class.java)
+            ?.inc()
     }
 
     /**
@@ -452,21 +519,30 @@ class AiAgentDashboardModel(
     }
 
     /**
-     * Remembers that the user expanded or collapsed the Hidden group, in the flow and in the stored state. Does nothing
-     * when the state is the one already kept. Call it on the event dispatch thread, as the panels do.
-     */
-    fun setHiddenGroupExpanded(expanded: Boolean) {
-        expansionState.setHiddenGroupExpanded(expanded)
-        hiddenGroupOpen.value = expansionState.hiddenGroupExpanded
-    }
-
-    /**
      * Remembers that the user closed the one-time message of the panels, in the flow and in the stored state, which the panels of every
      * project window read. It is never undone. Call it on the event dispatch thread, as the message does.
      */
     fun dismissOnboarding() {
         expansionState.dismissOnboarding()
         onboardingClosed.value = expansionState.onboardingDismissed
+    }
+
+    /**
+     * Remembers the side of the Queue block, in the flow and in the stored state. Does nothing when it is the side already kept. Call it on the
+     * event dispatch thread, as the drop of the block does.
+     */
+    fun setQueueSide(side: QueueSide) {
+        expansionState.setQueueOnRight(side == QueueSide.RIGHT)
+        queueSideState.value = if (expansionState.queueOnRight) QueueSide.RIGHT else QueueSide.LEFT
+    }
+
+    /**
+     * Remembers the width of the Queue column in unscaled pixels, in the flow and in the stored state. Call it on the event dispatch thread, as the
+     * drag of the edge does.
+     */
+    fun setQueueWidth(width: Int) {
+        expansionState.setQueueWidth(width)
+        queueWidthState.value = expansionState.queueWidth
     }
 
     /**
@@ -578,17 +654,27 @@ class AiAgentDashboardModel(
      * Brings the window of the project to the front and focuses the terminal. Does nothing when the project is not
      * listed or not open, and when it has no terminal with that id. The terminal is resolved first, in the project's
      * terminal service: the published list can still show a terminal that has closed, and a closed terminal raises
-     * nothing. Call it on the event dispatch thread.
+     * nothing. With [flashFrame] the frame of the terminal flashes when it shows, whether the window changes or not. Call it on the event dispatch thread.
      */
     fun focusTerminal(
         projectId: String,
         terminalId: String,
+        flashFrame: Boolean = false,
     ) {
         val project = listedOpenProject(projectId) ?: return
         val terminal = project.service<AiAgentDashboardTerminalService>().terminal(terminalId) ?: return
-        // Told before the window is raised: when the raise is a switch to the project, the frame of this terminal flashes, not the one that has
-        // the focus in that window first. A switch inside the active window flashes nothing, see [FrameFlashes.clicked].
-        frameFlashes.clicked(TerminalTarget(projectId, terminalId))
+        // A switch through the panel to a terminal of another project ends the visit of a hidden project.
+        leaveHiddenProject(except = projectId)
+        val target = TerminalTarget(projectId, terminalId)
+        // The window is brought to the front by this switch, and its activation would play the flashes that wait for the return of the user: they are dropped first.
+        consumeHeldFlashes(projectId, terminalId)
+        // The switch asks for the blue frame of the terminal, for every way in, before the window is raised, so that a frame that shows at once finds the
+        // request. A way in that [flashFrame] says is the user's own request to go there (a notification, its action, a row of the Queue) is a request
+        // that flashes the frame when it shows, also inside the window that is active; any other way in only tells the click, which flashes the frame of
+        // this terminal and not the one that has the focus in that window first when the raise is a switch to the project, and nothing inside the active
+        // window, see [FrameFlashes.clicked] and [FrameFlashes.opened].
+        if (flashFrame) frameFlashes.opened(target)
+        frameFlashes.clicked(target)
         raiseWindow(project)
         terminal.focus()
     }
@@ -776,7 +862,19 @@ class AiAgentDashboardModel(
      * Does nothing when the project is not listed or not open. Call it on the event dispatch thread.
      */
     fun focusProject(projectId: String) {
+        leaveHiddenProject(except = projectId)
+        // The user asks for the window: what waits to flash in it for his return is for this return only when he came by himself.
+        if (listedOpenProject(projectId) != null) consumeHeldFlashes(projectId, null)
         listedOpenProject(projectId)?.let(raiseWindow)
+    }
+
+    // The flashes of the rows and of the frames that wait for the user to come back are dropped, except those of the terminal that he goes to: see [RowFlashes.navigating].
+    private fun consumeHeldFlashes(
+        projectId: String,
+        terminalId: String?,
+    ) {
+        flashes.navigating(projectId, terminalId)
+        frameFlashes.navigating(projectId, terminalId)
     }
 
     private fun listedOpenProject(projectId: String): Project? {
@@ -945,6 +1043,8 @@ class AiAgentDashboardModel(
             publishRestorable()
         }
         focusedTerminalState.update { if (it?.projectId == id) null else it }
+        shownHiddenState.update { if (it == id) null else it }
+        refreshToolbars()
         listedForFocusState.update { if (it?.projectId == id) null else it }
     }
 

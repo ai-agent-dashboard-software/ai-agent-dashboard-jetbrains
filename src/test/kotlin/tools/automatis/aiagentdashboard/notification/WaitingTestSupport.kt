@@ -122,19 +122,11 @@ internal class RecordingFlasher : RowFlasher {
     }
 }
 
-/** What the notifier asks of the frames, in order, and what was done before it. */
-internal class RecordingFrameFlasher(
-    private val log: MutableList<String>,
-) : FrameFlasher {
-    override fun opened(target: TerminalTarget) {
-        log += "frame ${target.terminalId}"
-    }
-}
-
 /** A notifier with its fake outputs, driven by snapshots. [update] is what the model and the focus would publish. */
 internal class NotifierFixture(
     val flasher: RowFlasher = RowFlasher.None,
-    val frameFlasher: FrameFlasher = FrameFlasher.None,
+    queueInView: QueueInView = QueueInView.Never,
+    suppressedSound: SuppressedSound = SuppressedSound.None,
 ) {
     val alerts = FakeAlerts()
     val badge = FakeBadge()
@@ -151,9 +143,10 @@ internal class NotifierFixture(
             activity,
             { projectId, terminalId -> switched += TerminalTarget(projectId, terminalId) },
             flasher,
-            frameFlasher,
             // The switch runs in place: the fixture needs no platform. WaitingSwitchModalityTest tests the real wait for a dialog.
             { _, task -> task() },
+            queueInView,
+            suppressedSound,
         )
 
     init {

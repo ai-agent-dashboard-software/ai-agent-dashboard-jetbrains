@@ -79,18 +79,15 @@ internal class AiAgentDashboardProjectSummaryRowsTest : ColumnsTestCase() {
         assertEquals(AgentState.NONE, headerOf(columns).summary)
     }
 
-    fun testHiddenProjectsAndTheHiddenGroupAreSilent() {
+    fun testHiddenProjectsAreSilent() {
         val hidden = projectWith(AgentState.YOUR_TURN, name = "secret", hidden = true)
         val project = projectWith(AgentState.WORKING)
         collapse(project)
-        model.setHiddenGroupExpanded(true)
 
         val columns = columnsOn(MutableStateFlow(listOf(project, hidden)))
 
         assertEquals(AgentState.WORKING, headerOf(columns).summary)
-        val hiddenBlock = columns.blocks.last()
-        assertEquals(HiddenGroup, hiddenBlock.header.item)
-        assertEquals(listOf(AgentState.NONE, AgentState.NONE), hiddenBlock.rows.map { it.summary })
+        assertEquals("a hidden project has no block", 1, columns.blocks.size)
     }
 
     fun testAnotherTerminalRowNeverShowsASummary() {

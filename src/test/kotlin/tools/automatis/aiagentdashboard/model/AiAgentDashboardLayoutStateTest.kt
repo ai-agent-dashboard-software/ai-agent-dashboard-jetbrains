@@ -94,10 +94,10 @@ class AiAgentDashboardLayoutStateTest : BasePlatformTestCase() {
     fun testAFileOfAnEarlierVersionHasNoLayoutAndLoads() {
         val state = AiAgentDashboardExpansionState()
 
-        load(state, """<component hiddenGroupExpanded="true"><collapsed path="/a" /></component>""")
+        load(state, """<component queueOnRight="true"><collapsed path="/a" /></component>""")
 
         assertNull(state.terminalLayout("/a"))
-        assertTrue(state.hiddenGroupExpanded)
+        assertTrue(state.queueOnRight)
     }
 
     fun testALayoutThatIsCutOffOrHasExtraElementsOrNoTabsIsNotGivenBack() {

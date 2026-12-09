@@ -39,7 +39,7 @@ data class TerminalTarget(
  *
  * No row is selected by the mouse, by the keyboard or by code. The context menu of a project row acts on that project, which the
  * panel gives to the actions under [TARGET_PROJECT]; the context menu of a terminal row acts on that terminal, under
- * [TARGET_TERMINAL]. The Hidden group and empty space have no context menu. The panel gives the platform a menu point for the
+ * [TARGET_TERMINAL]. The header of the Queue and empty space have no context menu. The panel gives the platform a menu point for the
  * context-menu key that no row contains, so that key opens nothing.
  *
  * The user renames a terminal from the context menu of its row, Rename, which puts a text field over the name of the row and moves

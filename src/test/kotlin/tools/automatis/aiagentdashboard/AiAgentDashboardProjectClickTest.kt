@@ -153,17 +153,6 @@ internal class AiAgentDashboardProjectClickTest : ColumnsTestCase() {
         assertEquals(emptyList<String>(), raised)
     }
 
-    fun testAClickOnTheArrowOfTheHiddenBlockTogglesAndDoesNotSwitch() {
-        val columns = columnsWith(all)
-        val header = columns.blocks[3].header
-        assertEquals(HiddenGroup, header.item)
-
-        columns.clickOnHeaderAt(3, header.arrowArea().first)
-
-        assertTrue(model.hiddenGroupExpanded.value)
-        nothingHappened()
-    }
-
     // A project without a terminal has no arrow, so its whole row, also the right edge where an arrow would be, brings its window forward.
     fun testAClickAtTheRightEdgeOfAProjectRowWithoutTerminalsBringsItsWindowToTheFront() {
         val columns = columnsWith(all)
@@ -176,15 +165,11 @@ internal class AiAgentDashboardProjectClickTest : ColumnsTestCase() {
         assertEquals(emptySet<String>(), model.collapsedProjects.value)
     }
 
-    fun testAClickOnAHiddenProjectOrOnTheHiddenGroupDoesNothing() {
-        model.setHiddenGroupExpanded(true)
+    fun testAHiddenProjectHasNoBlockToClick() {
         val columns = columnsWith(all)
 
-        columns.clickOnBlock(3, row = 0)
-        columns.clickOnBlock(3, row = 1)
-
-        nothingHappened()
-        assertTrue(model.hiddenGroupExpanded.value)
+        assertEquals(3, columns.blocks.size)
+        assertTrue(columns.blocks.none { (it.header.item as ProjectEntry).hidden })
     }
 
     fun testAClickWithAModifierKeyOrAnotherButtonOnAProjectRowDoesNothing() {

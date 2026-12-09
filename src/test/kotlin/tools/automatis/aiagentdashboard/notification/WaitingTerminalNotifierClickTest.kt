@@ -31,7 +31,8 @@ class WaitingTerminalNotifierClickTest : BasePlatformTestCase() {
                 FakeBadge(),
                 FakeActivity(),
                 model::focusTerminal,
-            ) { _, task -> task() }
+                whenNoModalDialog = { _, task -> task() },
+            )
         Disposer.register(testRootDisposable, notifier)
         val entry = TerminalEntry("t1", "claude", TerminalState.RUNNING, agentState = AgentState.WORKING)
         model.setTerminals(project, listOf(entry))

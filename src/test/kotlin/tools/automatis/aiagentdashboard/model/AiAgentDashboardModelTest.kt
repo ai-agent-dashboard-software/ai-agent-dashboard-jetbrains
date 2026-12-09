@@ -18,9 +18,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.harness.Harness
+import tools.automatis.aiagentdashboard.notification.RowFlashes
 import tools.automatis.aiagentdashboard.terminal.AiAgentDashboardTerminalService
 import tools.automatis.aiagentdashboard.terminal.TestTerminalService
+import tools.automatis.aiagentdashboard.window.ProjectSwitchWatcher
+import tools.automatis.aiagentdashboard.window.ProjectSwitches
 import tools.automatis.aiagentdashboard.window.TestProjectWindows
 import javax.swing.JLabel
 
@@ -363,11 +367,10 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         assertEquals(listOf(AgentState.YOUR_TURN), listedEntry(model).terminals.map { it.agentState })
     }
 
-    fun testNoProjectIsCollapsedAndTheHiddenGroupIsCollapsedAtStart() {
+    fun testNoProjectIsCollapsedAtStart() {
         val model = newTestModel(testRootDisposable)
 
         assertEquals(emptySet<String>(), model.collapsedProjects.value)
-        assertFalse(model.hiddenGroupExpanded.value)
     }
 
     fun testSetProjectCollapsedAddsAndRemovesTheIdAndKeepsTheOthers() {
@@ -381,35 +384,19 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         assertEquals(setOf("/b"), model.collapsedProjects.value)
     }
 
-    fun testSetHiddenGroupExpandedKeepsTheFlag() {
-        val model = newTestModel(testRootDisposable)
-
-        model.setHiddenGroupExpanded(true)
-        assertTrue(model.hiddenGroupExpanded.value)
-
-        model.setHiddenGroupExpanded(false)
-        assertFalse(model.hiddenGroupExpanded.value)
-    }
-
     fun testASetterWithTheCurrentValueEmitsNothing() {
         val model = newTestModel(testRootDisposable)
         val collapsed = mutableListOf<Set<String>>()
-        val hiddenGroup = mutableListOf<Boolean>()
         // An unconfined collector sees every value that is set, in the order in which it is set.
         val scope = CoroutineScope(Dispatchers.Unconfined)
         Disposer.register(testRootDisposable) { scope.cancel() }
         scope.launch { model.collapsedProjects.collect { collapsed.add(it) } }
-        scope.launch { model.hiddenGroupExpanded.collect { hiddenGroup.add(it) } }
 
         model.setProjectCollapsed("/a", false)
-        model.setHiddenGroupExpanded(false)
         model.setProjectCollapsed("/a", true)
         model.setProjectCollapsed("/a", true)
-        model.setHiddenGroupExpanded(true)
-        model.setHiddenGroupExpanded(true)
 
         assertEquals(listOf(emptySet(), setOf("/a")), collapsed)
-        assertEquals(listOf(false, true), hiddenGroup)
     }
 
     fun testAProjectThatClosesStaysInTheCollapsedSetAndIsCollapsedWhenItOpensAgain() {
@@ -427,23 +414,23 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
 
     private fun loadExpansionState(
         collapsed: List<String>,
-        hiddenGroupExpanded: Boolean,
+        queueOnRight: Boolean = false,
     ) {
         service<AiAgentDashboardExpansionState>().loadState(
             AiAgentDashboardExpansionState.State(
-                hiddenGroupExpanded = hiddenGroupExpanded,
+                queueOnRight = queueOnRight,
                 collapsed = collapsed.map { AiAgentDashboardExpansionState.CollapsedProject(it) },
             ),
         )
     }
 
     fun testAModelStartsWithTheStoredExpansionState() {
-        loadExpansionState(listOf("/a", "/b"), hiddenGroupExpanded = true)
+        loadExpansionState(listOf("/a", "/b"), queueOnRight = true)
 
         val model = newTestModel(testRootDisposable)
 
         assertEquals(setOf("/a", "/b"), model.collapsedProjects.value)
-        assertTrue(model.hiddenGroupExpanded.value)
+        assertEquals(QueueSide.RIGHT, model.queueSide.value)
     }
 
     fun testTheSettersWriteThroughToTheStoredState() {
@@ -451,25 +438,20 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         val expansionState = service<AiAgentDashboardExpansionState>()
 
         model.setProjectCollapsed("/a", true)
-        model.setHiddenGroupExpanded(true)
         assertEquals(setOf("/a"), expansionState.collapsedProjects)
-        assertTrue(expansionState.hiddenGroupExpanded)
 
         model.setProjectCollapsed("/a", false)
-        model.setHiddenGroupExpanded(false)
         assertEquals(emptySet<String>(), expansionState.collapsedProjects)
-        assertFalse(expansionState.hiddenGroupExpanded)
     }
 
     fun testASetterWithTheCurrentValueDoesNotTouchTheStoredState() {
-        loadExpansionState(listOf("/a"), hiddenGroupExpanded = true)
+        loadExpansionState(listOf("/a"), queueOnRight = true)
         val model = newTestModel(testRootDisposable)
         val expansionState = service<AiAgentDashboardExpansionState>()
         val count = expansionState.stateModificationCount
 
         model.setProjectCollapsed("/a", true)
         model.setProjectCollapsed("/b", false)
-        model.setHiddenGroupExpanded(true)
 
         assertEquals(count, expansionState.stateModificationCount)
     }
@@ -555,6 +537,38 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         assertEquals(setOf(asked), flashes.levels().keys)
     }
 
+    // The switch asks for the frame itself: the user's own request to go there is a request for the blue frame before the window is raised, also inside the
+    // window that is active; any other way in only tells the click, which flashes nothing without a window change.
+    fun testFocusTerminalWithTheFlashOfTheFrameAsksForItBeforeTheWindowIsRaisedAndWithoutItDoesNot() {
+        val (_, second) = listedProjectWithTwoRestoredTabs()
+        val id = AiAgentDashboardModel.idOf(project)
+        val flashes = applicationModel.frameFlashes
+        Disposer.register(testRootDisposable) { flashes.clear(id) }
+        val askedWhenRaised = mutableListOf<Boolean>()
+        replaceRaiseWindow { askedWhenRaised += flashes.isActive(id) }
+
+        applicationModel.focusTerminal(id, second.id)
+        assertEquals("a way in that is not a request asks for nothing", listOf(false), askedWhenRaised)
+        assertFalse(flashes.isActive(id))
+
+        applicationModel.focusTerminal(id, second.id, flashFrame = true)
+        assertEquals("the request is made before the raise", listOf(false, true), askedWhenRaised)
+        assertTrue(flashes.isActive(id))
+    }
+
+    fun testFocusTerminalWithTheFlashOfTheFrameAsksForNothingForATerminalThatTheProjectDoesNotHave() {
+        listedProjectWithTwoRestoredTabs()
+        val id = AiAgentDashboardModel.idOf(project)
+        val flashes = applicationModel.frameFlashes
+        Disposer.register(testRootDisposable) { flashes.clear(id) }
+        replaceRaiseWindow { }
+
+        applicationModel.focusTerminal(id, "gone", flashFrame = true)
+        applicationModel.focusTerminal("/no/such/project", "any", flashFrame = true)
+
+        assertFalse(flashes.isActive(id))
+    }
+
     // The published list can still show a terminal that the tracker has dropped: the close has not reached the list yet.
     fun testFocusTerminalNeitherRaisesTheWindowNorSelectsAnythingForATerminalThatTheTrackerNoLongerHas() {
         val (toolWindow, _) = listedProjectWithTwoRestoredTabs()
@@ -583,6 +597,258 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
 
         assertEquals(listOf(project), raised)
         assertEquals("First", toolWindow.contentManager.selectedContent?.displayName)
+    }
+
+    // ---- the visit of a hidden project: it stays hidden, and the panels list it while the user is in it
+
+    private fun hideTheTestProject(): String {
+        val id = AiAgentDashboardModel.idOf(project)
+        Disposer.register(testRootDisposable) {
+            applicationModel.setHidden(id, false)
+            applicationModel.projectWindowActivated("/nowhere")
+        }
+        applicationModel.setHidden(id, true)
+        return id
+    }
+
+    // A switch that the plugin makes on the request of the user raises the window, and the activation of the window would play every flash that waits for the return of the
+    // user: they are consumed first, whichever way the user asked (a row, the header of the Queue, a notification).
+    fun testASwitchToATerminalConsumesTheFlashesThatWaitForTheReturnOfTheUserExceptTheOneOfThatTerminal() {
+        val (_, second) = listedProjectWithTwoRestoredTabs()
+        val id = AiAgentDashboardModel.idOf(project)
+        val first =
+            applicationModel.projects.value
+                .single { it.id == id }
+                .terminals
+                .single { it.title == "First" }
+        replaceRaiseWindow { }
+        val savedFlashes = applicationModel.flashes
+        Disposer.register(testRootDisposable) { applicationModel.flashes = savedFlashes }
+        // A flash that waits for the return of the user is kept while the IDE is not the active application.
+        var active = false
+        val flashes = RowFlashes({ System.nanoTime() / 1_000_000 }, { active })
+        applicationModel.flashes = flashes
+        flashes.call(TerminalTarget(id, first.id), AgentState.YOUR_TURN)
+        flashes.call(TerminalTarget(id, second.id), AgentState.FINISHED)
+        flashes.call(TerminalTarget("/another/window", "x"), AgentState.FAILED)
+        assertEquals("nothing plays yet: the flashes wait", emptyList<Any>(), flashes.levels())
+
+        applicationModel.focusTerminal(id, second.id, flashFrame = true)
+        active = true
+        flashes.ideActivated()
+
+        assertEquals(
+            "only the terminal of the user",
+            listOf(TerminalTarget(id, second.id)),
+            flashes
+                .levels()
+                .filter {
+                    !it.locating
+                }.map { it.target },
+        )
+    }
+
+    fun testVisitingAHiddenProjectRaisesItsWindowFocusesItsFirstTerminalAndListsItWhileItStaysHidden() {
+        val (toolWindow, _) = listedProjectWithTwoRestoredTabs()
+        val id = hideTheTestProject()
+        val raised = mutableListOf<Project>()
+        replaceRaiseWindow { raised += it }
+        val hiddenIds = service<AiAgentDashboardHiddenProjects>().hiddenIds
+
+        applicationModel.visitHiddenProject(id)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertEquals(listOf(project), raised)
+        assertEquals("First", toolWindow.contentManager.selectedContent?.displayName)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+        assertTrue(
+            "it stays hidden, and in the list of the projects",
+            applicationModel.projects.value
+                .single { it.id == id }
+                .hidden,
+        )
+        assertEquals("nothing is stored", hiddenIds, service<AiAgentDashboardHiddenProjects>().hiddenIds)
+    }
+
+    // The visit goes to the terminal that waits for the user the longest, the rule of the click on a project row, and to the first one while nobody waits.
+    fun testVisitingAHiddenProjectGoesToTheTerminalThatWaitedLongestAndToTheFirstWhenNobodyWaits() {
+        val (toolWindow, second) = listedProjectWithTwoRestoredTabs()
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        val first =
+            applicationModel.projects.value
+                .single { it.id == id }
+                .terminals
+                .single { it.title == "First" }
+        applicationModel.setTerminals(
+            project,
+            listOf(
+                first.copy(agentState = AgentState.YOUR_TURN, waitingSince = 500),
+                second.copy(agentState = AgentState.FINISHED, waitingSince = 100),
+            ),
+        )
+
+        applicationModel.visitHiddenProject(id)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertEquals("the one that waited longest", "Second", toolWindow.contentManager.selectedContent?.displayName)
+
+        applicationModel.projectWindowActivated("/another/project")
+        toolWindow.contentManager.setSelectedContent(toolWindow.contentManager.getContent(1)!!)
+        applicationModel.setTerminals(project, listOf(first.copy(agentState = AgentState.NONE), second.copy(agentState = AgentState.NONE)))
+        applicationModel.visitHiddenProject(id)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertEquals("nobody waits: the first terminal", "First", toolWindow.contentManager.selectedContent?.displayName)
+    }
+
+    fun testVisitingAHiddenProjectWithoutTerminalsOnlyBringsItsWindowToTheFront() {
+        applicationModel.projectOpened(project)
+        applicationModel.setTerminals(project, emptyList())
+        val id = hideTheTestProject()
+        val raised = mutableListOf<Project>()
+        replaceRaiseWindow { raised += it }
+
+        applicationModel.visitHiddenProject(id)
+
+        assertEquals(listOf(project), raised)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+    }
+
+    fun testVisitingAProjectThatIsNotListedDoesNothing() {
+        val raised = mutableListOf<Project>()
+        replaceRaiseWindow { raised += it }
+
+        applicationModel.visitHiddenProject("/no/such/project")
+
+        assertEquals(emptyList<Project>(), raised)
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheVisitEndsWhenTheWindowOfAnotherProjectBecomesActiveButNotForTheWindowOfTheProjectItselfOrAnotherApplication() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        applicationModel.visitHiddenProject(id)
+
+        // The window of the visited project becomes active, which the visit itself causes: the visit stays. Another application is no event at all.
+        applicationModel.projectWindowActivated(id)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+
+        applicationModel.projectWindowActivated("/another/project")
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheVisitEndsThroughTheSwitchesOfTheWindowsAsTheWatcherMakesThem() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        val switches = ProjectSwitches(first = "/another/project", onSwitch = applicationModel::projectWindowActivated)
+        applicationModel.visitHiddenProject(id)
+
+        switches.windowActivated(id)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+        switches.windowActivated(null)
+        assertEquals("a window without a project changes nothing", id, applicationModel.temporarilyShown.value)
+        switches.windowActivated(id)
+        assertEquals("the same window again is no switch", id, applicationModel.temporarilyShown.value)
+        switches.windowActivated("/another/project")
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
+    // A new project is opened while a hidden project is visited. Its window can become active before the platform knows its project, and no other event comes then: the activity of
+    // the project that has opened looks at the active window again, and the window of the new project ends the visit.
+    fun testTheVisitEndsWhenAProjectIsOpenedWhoseWindowBecameActiveBeforeItHadItsProject() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        var active: String? = id
+        val watcher =
+            ProjectSwitchWatcher(
+                { null },
+                { active },
+                applicationModel::projectWindowActivated,
+            ).also { Disposer.register(testRootDisposable, it) }
+        applicationModel.visitHiddenProject(id)
+        watcher.recheck()
+        assertEquals("the window of the visited project is active", id, applicationModel.temporarilyShown.value)
+
+        // The window of the new project is active, and its project is not known yet: nothing is found.
+        active = null
+        watcher.recheck()
+        assertEquals(id, applicationModel.temporarilyShown.value)
+
+        // The project has opened: the active window has its project now.
+        active = "/new/project"
+        watcher.recheck()
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheVisitEndsWhenTheWindowOfANewProjectIsActiveAtTheFirstLookAndAnEventFindsItsProjectLater() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        val switches = ProjectSwitches(first = "/another/project", onSwitch = applicationModel::projectWindowActivated)
+        applicationModel.visitHiddenProject(id)
+        switches.windowActivated(id)
+
+        // The window of the new project: no project at the activation, the project at the look that follows.
+        switches.windowActivated(null)
+        assertEquals(id, applicationModel.temporarilyShown.value)
+        switches.windowActivated("/new/project")
+
+        assertNull(applicationModel.temporarilyShown.value)
+    }
+
+    fun testTheVisitEndsWhenTheUserGoesToAnotherProjectThroughThePanel() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        applicationModel.visitHiddenProject(id)
+
+        applicationModel.focusProject(id)
+        assertEquals("going to the visited project itself keeps the visit", id, applicationModel.temporarilyShown.value)
+        applicationModel.focusProject("/another/project")
+        assertNull(applicationModel.temporarilyShown.value)
+
+        applicationModel.visitHiddenProject(id)
+        applicationModel.focusTerminal("/another/project", "t1")
+        // A terminal of a project that is not open is not found, and the user did not go anywhere.
+        assertEquals(id, applicationModel.temporarilyShown.value)
+    }
+
+    fun testShowingTheProjectForGoodEndsTheVisitAndHidingAnotherProjectDoesNot() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        applicationModel.visitHiddenProject(id)
+
+        applicationModel.setHidden("/another/project", true)
+        Disposer.register(testRootDisposable) { applicationModel.setHidden("/another/project", false) }
+        assertEquals(id, applicationModel.temporarilyShown.value)
+
+        applicationModel.setHidden(id, false)
+        assertNull(applicationModel.temporarilyShown.value)
+        assertFalse(
+            applicationModel.projects.value
+                .single { it.id == id }
+                .hidden,
+        )
+    }
+
+    fun testAHiddenProjectThatClosesIsNoLongerListedAndEndsTheVisit() {
+        applicationModel.projectOpened(project)
+        val id = hideTheTestProject()
+        replaceRaiseWindow { }
+        applicationModel.visitHiddenProject(id)
+        assertTrue(applicationModel.projects.value.any { it.id == id && it.hidden })
+
+        Disposer.register(testRootDisposable) { applicationModel.projectOpened(project) }
+        applicationModel.projectClosed(project)
+
+        assertFalse("only open projects are listed, hidden or not", applicationModel.projects.value.any { it.id == id })
+        assertNull(applicationModel.temporarilyShown.value)
+        assertTrue("the choice to hide it is kept for the day that it opens again", service<AiAgentDashboardHiddenProjects>().isHidden(id))
     }
 
     fun testFocusProjectDoesNothingForAnUnknownProjectAndForAProjectThatClosed() {

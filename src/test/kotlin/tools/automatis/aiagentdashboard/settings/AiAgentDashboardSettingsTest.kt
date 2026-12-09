@@ -11,23 +11,82 @@ import tools.automatis.aiagentdashboard.hooks.HookStatus
 
 class AiAgentDashboardSettingsTest {
     @Test
-    fun `the frame is on by default, and the default is not written to the file`() {
+    fun `the highlight is on by default, and the default is not written to the file`() {
         val settings = AiAgentDashboardSettings()
 
-        assertTrue(settings.frameFocusedTerminal)
+        assertTrue(settings.highlight)
         assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
     }
 
     @Test
     fun `a state without the attribute means on, and an off state is read back`() {
         val settings = AiAgentDashboardSettings()
-        settings.frameFocusedTerminal = false
+        settings.highlight = false
 
         val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
         val read = XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java)
 
-        assertEquals(false, read.frameFocusedTerminal)
-        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).frameFocusedTerminal)
+        assertEquals(false, read.highlight)
+        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).highlight)
+    }
+
+    // The two options that the highlight replaced: a file of an earlier version is read once, and the highlight is on unless both were off.
+    private fun loaded(
+        frame: Boolean?,
+        flashes: Boolean?,
+    ): AiAgentDashboardSettings {
+        val element = org.jdom.Element("State")
+        frame?.let { element.setAttribute("frameFocusedTerminal", it.toString()) }
+        flashes?.let { element.setAttribute("flashes", it.toString()) }
+        val settings = AiAgentDashboardSettings()
+        settings.loadState(XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java))
+        return settings
+    }
+
+    private fun written(settings: AiAgentDashboardSettings) =
+        XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.associate { it.name to it.value }
+
+    @Test
+    fun `a fresh install and a file of an earlier version with both options on have the highlight on, and write nothing`() {
+        for (settings in listOf(loaded(null, null), loaded(true, true))) {
+            assertTrue(settings.highlight)
+            assertEquals(emptyMap<String, String>(), written(settings))
+        }
+    }
+
+    @Test
+    fun `a file of an earlier version with one of the two options off has the highlight on, and the old keys are not written again`() {
+        for (settings in listOf(loaded(false, true), loaded(true, false))) {
+            assertTrue(settings.highlight)
+            assertEquals(emptyMap<String, String>(), written(settings))
+        }
+    }
+
+    @Test
+    fun `a file of an earlier version with both options off has the highlight off, written as the new key only`() {
+        val settings = loaded(false, false)
+
+        assertEquals(false, settings.highlight)
+        assertEquals(mapOf("highlight" to "false"), written(settings))
+        // The file that is written is read back as it is.
+        val again = AiAgentDashboardSettings()
+        again.loadState(
+            XmlSerializer.deserialize(
+                XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!,
+                AiAgentDashboardSettings.State::class.java,
+            ),
+        )
+        assertEquals(false, again.highlight)
+    }
+
+    @Test
+    fun `a file of this version that turned the highlight off stays off`() {
+        val element = org.jdom.Element("State").setAttribute("highlight", "false")
+        val settings = AiAgentDashboardSettings()
+
+        settings.loadState(XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java))
+
+        assertEquals(false, settings.highlight)
     }
 
     @Test
@@ -46,25 +105,6 @@ class AiAgentDashboardSettingsTest {
         val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
         assertEquals(false, XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java).panelInAllWindows)
         assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).panelInAllWindows)
-        Disposer.dispose(parent)
-    }
-
-    @Test
-    fun `the flashes are on by default and written only when off, and a change is told once`() {
-        val settings = AiAgentDashboardSettings()
-        assertTrue(settings.flashes)
-        assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
-        val parent = Disposer.newDisposable()
-        var told = 0
-        settings.onChanged(parent) { told++ }
-
-        settings.flashes = false
-        settings.flashes = false
-
-        assertEquals(1, told)
-        val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
-        assertEquals(false, XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java).flashes)
-        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).flashes)
         Disposer.dispose(parent)
     }
 
@@ -88,17 +128,36 @@ class AiAgentDashboardSettingsTest {
     }
 
     @Test
+    fun `the queue is on by default and written only when off, and a change is told once`() {
+        val settings = AiAgentDashboardSettings()
+        assertTrue(settings.showQueue)
+        assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
+        val parent = Disposer.newDisposable()
+        var told = 0
+        settings.onChanged(parent) { told++ }
+
+        settings.showQueue = false
+        settings.showQueue = false
+
+        assertEquals(1, told)
+        val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
+        assertEquals(false, XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java).showQueue)
+        assertTrue(XmlSerializer.deserialize(org.jdom.Element("State"), AiAgentDashboardSettings.State::class.java).showQueue)
+        Disposer.dispose(parent)
+    }
+
+    @Test
     fun `the page lists every on-off option in its order, and each one says whether the quick menu lists it`() {
         val toggles = AiAgentDashboardSettings().toggles
 
         assertEquals(
-            listOf("settings.frame", "settings.flash", "settings.restoreLayout", "settings.panelInAllWindows"),
+            listOf("settings.highlight", "settings.restoreLayout", "settings.panelInAllWindows"),
             toggles.map { it.textKey },
         )
-        assertEquals(listOf(true, true, true, false), toggles.map { it.inQuickMenu })
+        assertEquals(listOf(true, true, false), toggles.map { it.inQuickMenu })
         assertEquals(
-            "the place in the menu: the restore of the layout, the frames, the flashes",
-            listOf(1, 2, 0, null),
+            "the place in the menu: the restore of the layout, the highlight; the queue has a button of its own and no option on the page",
+            listOf(1, 0, null),
             toggles.map {
                 it.quickMenuPlace
             },
@@ -112,12 +171,12 @@ class AiAgentDashboardSettingsTest {
         var told = 0
         settings.onChanged(parent) { told++ }
 
-        settings.frameFocusedTerminal = false
-        settings.frameFocusedTerminal = false
+        settings.highlight = false
+        settings.highlight = false
         assertEquals(1, told)
 
         Disposer.dispose(parent)
-        settings.frameFocusedTerminal = true
+        settings.highlight = true
         assertEquals(1, told)
     }
 

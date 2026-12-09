@@ -41,43 +41,20 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
         assertEquals(emptySet<String>(), model.collapsedProjects.value)
     }
 
-    fun testTheHiddenGroupIsCollapsedUntilTheUserExpandsItAndThenItIsExpandedInEveryPanel() {
-        val flow = MutableStateFlow(listOf(two, hiddenGamma))
-        val first = panelOn(flow)
-        val second = panelOn(flow)
-        assertEquals(listOf("two", "claude", "Hidden  1"), rowsOf(first))
-        assertEquals(listOf("two", "claude", "Hidden  1"), rowsOf(second))
-        assertFalse(model.hiddenGroupExpanded.value)
-
-        clickArrow(first, 1)
-        assertEquals(listOf("two", "claude", "Hidden  1", "gamma"), rowsOf(first))
-        assertEquals(listOf("two", "claude", "Hidden  1", "gamma"), rowsOf(second))
-        assertTrue(model.hiddenGroupExpanded.value)
-
-        clickArrow(second, 1)
-        assertEquals(listOf("two", "claude", "Hidden  1"), rowsOf(first))
-        assertEquals(listOf("two", "claude", "Hidden  1"), rowsOf(second))
-        assertFalse(model.hiddenGroupExpanded.value)
-    }
-
     fun testOneUserActionIsOneEmissionOfTheModelAndTheOtherPanelsAddNone() {
         val flow = MutableStateFlow(listOf(one, hiddenGamma))
         val first = panelOn(flow)
         panelOn(flow)
         val collapsed = mutableListOf<Set<String>>()
-        val hiddenGroup = mutableListOf<Boolean>()
         // An unconfined collector sees every value that is set, in the order in which it is set.
         val scope = CoroutineScope(Dispatchers.Unconfined)
         Disposer.register(testRootDisposable) { scope.cancel() }
         scope.launch { model.collapsedProjects.collect { collapsed.add(it) } }
-        scope.launch { model.hiddenGroupExpanded.collect { hiddenGroup.add(it) } }
 
         clickArrow(first, 0)
         clickArrow(first, 0)
-        clickArrow(first, 1)
 
         assertEquals(listOf(emptySet(), setOf(one.id), emptySet()), collapsed)
-        assertEquals(listOf(false, true), hiddenGroup)
     }
 
     fun testStateAndProjectsThatChangeTogetherAreAppliedTogether() {
@@ -85,14 +62,12 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
         val panel = panelOn(flow)
 
         model.setProjectCollapsed(one.id, true)
-        model.setHiddenGroupExpanded(true)
         // The projects change in the same event dispatch as the state: the panel reorders and applies both.
         flow.value = listOf(two, one, hiddenGamma)
         settle()
 
         assertEquals(setOf(one.id), model.collapsedProjects.value)
-        assertTrue(model.hiddenGroupExpanded.value)
-        assertEquals(listOf("two", "claude", "one 1", "Hidden  1", "gamma"), rowsOf(panel))
+        assertEquals(listOf("two", "claude", "one 1"), rowsOf(panel))
     }
 
     fun testAProjectThatIsAddedWhileItsIdIsCollapsedAppearsCollapsed() {
@@ -111,11 +86,10 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
         val flow = MutableStateFlow(listOf(one, two, hiddenGamma))
         val first = panelOn(flow)
         clickArrow(first, 0)
-        clickArrow(first, 2)
 
         val later = panelOn(flow)
 
-        assertEquals(listOf("one 1", "two", "claude", "Hidden  1", "gamma"), rowsOf(later))
+        assertEquals(listOf("one 1", "two", "claude"), rowsOf(later))
     }
 
     fun testAProjectThatIsHiddenAndShownAgainStaysCollapsed() {
@@ -125,26 +99,12 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
 
         flow.value = listOf(one.copy(hidden = true), two)
         settle()
-        assertEquals(listOf("two", "claude", "Hidden  1"), rowsOf(panel))
+        assertEquals(listOf("two", "claude"), rowsOf(panel))
         assertEquals(setOf(one.id), model.collapsedProjects.value)
 
         flow.value = listOf(one, two)
         settle()
         assertEquals(listOf("one 1", "two", "claude"), rowsOf(panel))
-    }
-
-    fun testTheHiddenGroupStaysExpandedWhileNoProjectIsHidden() {
-        val flow = MutableStateFlow(listOf(one, hiddenGamma))
-        val panel = panelOn(flow)
-        clickArrow(panel, 1)
-
-        flow.value = listOf(one)
-        settle()
-        flow.value = listOf(one, hiddenGamma)
-        settle()
-
-        assertEquals(listOf("one", "bash", "Hidden  1", "gamma"), rowsOf(panel))
-        assertTrue(model.hiddenGroupExpanded.value)
     }
 
     // An IDE restart closes every project and opens it again, and the user finds the panel as it was.
@@ -171,7 +131,6 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
     fun testTwoPanelsOnAModelThatStartedWithAStoredStateShowIt() {
         service<AiAgentDashboardExpansionState>().loadState(
             AiAgentDashboardExpansionState.State(
-                hiddenGroupExpanded = true,
                 focusMode = false,
                 collapsed = listOf(AiAgentDashboardExpansionState.CollapsedProject(one.id)),
             ),
@@ -182,7 +141,7 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
         val first = panelOn(flow)
         val second = panelOn(flow)
 
-        val expected = listOf("one 1", "two", "claude", "Hidden  1", "gamma")
+        val expected = listOf("one 1", "two", "claude")
         assertEquals(expected, rowsOf(first))
         assertEquals(expected, rowsOf(second))
     }
@@ -192,10 +151,8 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
         val expansionState = service<AiAgentDashboardExpansionState>()
 
         clickArrow(panel, 0)
-        clickArrow(panel, 1)
 
         assertEquals(setOf(one.id), expansionState.collapsedProjects)
-        assertTrue(expansionState.hiddenGroupExpanded)
     }
 
     fun testAProjectThatTheModelHidesAndShowsKeepsItsCollapsedState() {
@@ -208,7 +165,7 @@ internal class AiAgentDashboardSharedExpansionTest : ColumnsTestCase() {
 
         model.setHidden(id, true)
         settle()
-        assertEquals(listOf("Hidden  1"), rowsOf(panel))
+        assertEquals(emptyList<String>(), rowsOf(panel))
         model.setHidden(id, false)
         settle()
 

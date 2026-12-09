@@ -89,12 +89,12 @@ class AiAgentDashboardXmlSafePathsTest : BasePlatformTestCase() {
             written.expansion.setProjectCollapsed("/o1", true)
             written.expansion.setProjectCollapsed(path, true)
             written.expansion.setProjectCollapsed("/o2", true)
-            written.expansion.setHiddenGroupExpanded(true)
+            written.expansion.setQueueOnRight(true)
 
             val loaded = restarted(written)
 
             assertEquals(path, setOf("/o1", path, "/o2"), loaded.expansion.collapsedProjects)
-            assertTrue(path, loaded.expansion.hiddenGroupExpanded)
+            assertTrue(path, loaded.expansion.queueOnRight)
             loaded.expansion.setProjectCollapsed(path, false)
             assertEquals(path, setOf("/o1", "/o2"), loaded.expansion.collapsedProjects)
         }
@@ -197,7 +197,7 @@ class AiAgentDashboardXmlSafePathsTest : BasePlatformTestCase() {
             """
             <application>
               <component name="AiAgentDashboardHiddenProjects"><project path="/h/${"\u0434"}" /></component>
-              <component name="AiAgentDashboardExpansion" hiddenGroupExpanded="true" columnView="true" focusMode="true">
+              <component name="AiAgentDashboardExpansion" queueOnRight="true" columnView="true" focusMode="true">
                 <collapsed path="/c/a b" /><ordered path="/o/two" /><ordered path="/o/one" />
                 <terminals path="/o/one"><terminal name="zsh" /><terminal name="build" /></terminals>
               </component>
@@ -211,7 +211,7 @@ class AiAgentDashboardXmlSafePathsTest : BasePlatformTestCase() {
         assertEquals(setOf("/c/a b"), loaded.expansion.collapsedProjects)
         assertEquals(listOf("/o/two", "/o/one"), loaded.expansion.projectOrder)
         assertEquals(listOf("zsh", "build"), loaded.expansion.terminalOrder("/o/one"))
-        assertTrue(loaded.expansion.hiddenGroupExpanded && loaded.expansion.focusMode)
+        assertTrue(loaded.expansion.queueOnRight && loaded.expansion.focusMode)
     }
 
     private fun escapedAttributeOf(element: Element) = element.getAttributeValue("escapedPath")

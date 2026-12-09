@@ -1,10 +1,12 @@
 package tools.automatis.aiagentdashboard.actions
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.KeepPopupOnPerform
+import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.components.service
@@ -24,9 +26,8 @@ import tools.automatis.aiagentdashboard.settings.ToggleSetting
  * ([ToggleSetting.inQuickMenu]) as check items, in the order of their places ([ToggleSetting.quickMenuPlace]) and with the texts of the page ([AiAgentDashboardSettings.toggles] is the one list
  * of both), a separator, and "All Settings…", which opens the settings of
  * the IDE on the page of the plugin. A click on a check item changes the option at once, as Apply on the page does, and the menu stays open. The
- * options that are not on/off, the on/off options that are not marked for the menu, and the hooks, which need a consent, are only on the page.
- * After them stands one more check item, which is no option of the plugin: the "Play sound" choice of the IDE for the notification group of the
- * agents that ask or finish ([NotificationSoundAction]).
+ * options that are not on/off, the on/off options that are not marked for the menu, and the hooks, which need a consent, are only on the page. The queue
+ * and the sound of the notifications have buttons of their own in the title, see [ShowQueueAction] and [PlaySoundAction].
  *
  * The group is registered in `plugin.xml`, so it goes with the plugin; its items belong to it.
  */
@@ -39,8 +40,7 @@ class QuickSettingsGroup :
                 .toggles
                 .filter { it.inQuickMenu }
                 .sortedBy { it.quickMenuPlace }
-        options.map<ToggleSetting, AnAction> { ToggleSettingAction(it) } +
-            NotificationSoundAction() + Separator.create() + AllSettingsAction()
+        options.map<ToggleSetting, AnAction> { ToggleSettingAction(it) } + Separator.create() + AllSettingsAction()
     }
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
@@ -63,11 +63,15 @@ internal class ToggleSettingAction(
     private val toggle: ToggleSetting,
 ) : ToggleAction(AiAgentDashboardBundle.message(toggle.textKey)),
     DumbAware {
+    private val marked = toggle.quickMenuIcon?.let { CheckedIcon(it, checked = true) }
+    private val unmarked = toggle.quickMenuIcon?.let { CheckedIcon(it, checked = false) }
+
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
         super.update(e)
         e.presentation.keepPopupOnPerform = KeepPopupOnPerform.Always
+        showState(e.presentation, if (toggle.get()) marked else unmarked)
     }
 
     override fun isSelected(e: AnActionEvent): Boolean = toggle.get()
@@ -78,32 +82,8 @@ internal class ToggleSettingAction(
     ) = toggle.set(state)
 }
 
-// A check item of the IDE setting "Play sound" of the group of the agents that ask or finish: it reads the setting of the IDE each time the menu
-// asks, and a click writes it, so that Settings | Appearance & Behavior | Notifications shows the same. The plugin stores nothing of its own for it.
-// An IDE that has no such setting that the plugin can read (see [GroupSound]) hides the item.
-internal class NotificationSoundAction :
-    ToggleAction(AiAgentDashboardBundle.message("quickSettings.sound")),
-    DumbAware {
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-
-    override fun update(e: AnActionEvent) {
-        super.update(e)
-        e.presentation.keepPopupOnPerform = KeepPopupOnPerform.Always
-        e.presentation.isEnabledAndVisible = GroupSound.isOn(NOTIFICATION_GROUP_ID) != null
-    }
-
-    override fun isSelected(e: AnActionEvent): Boolean = GroupSound.isOn(NOTIFICATION_GROUP_ID) ?: false
-
-    override fun setSelected(
-        e: AnActionEvent,
-        state: Boolean,
-    ) {
-        GroupSound.set(NOTIFICATION_GROUP_ID, state)
-    }
-}
-
 // The last item: the settings dialog of the IDE, on the page of the plugin, for the project of the window of the menu.
-internal class AllSettingsAction : DumbAwareAction(AiAgentDashboardBundle.message("quickSettings.all")) {
+internal class AllSettingsAction : DumbAwareAction(AiAgentDashboardBundle.message("quickSettings.all"), null, AllIcons.General.GearPlain) {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun actionPerformed(e: AnActionEvent) = QuickSettingsGroup.openSettings(e.project)

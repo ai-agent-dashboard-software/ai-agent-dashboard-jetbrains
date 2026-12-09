@@ -17,9 +17,6 @@ import tools.automatis.aiagentdashboard.notification.waitsForUser
 import java.time.Instant
 import javax.swing.Icon
 
-/** The item of the row that holds the projects that the user hid: the header of the Hidden block. */
-internal object HiddenGroup
-
 /** What a row of the panel shows. */
 internal object RowPresentation {
     private val LOG = logger<RowPresentation>()
@@ -31,21 +28,11 @@ internal object RowPresentation {
     @Volatile
     private var projectIconFailureLogged = false
 
-    /** Fills [row] with the Hidden group row: the name of the group and the number of the hidden projects in grey. */
-    fun customizeHiddenGroup(
-        row: SimpleColoredComponent,
-        hiddenCount: Int,
-    ) {
-        row.icon = AllIcons.Nodes.Folder
-        row.append(AiAgentDashboardBundle.message("aiAgentDashboard.hidden"), SimpleTextAttributes.REGULAR_ATTRIBUTES)
-        row.append("  $hiddenCount", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-    }
-
     /**
      * Fills [row] with a project row: the icon, the name (bold for the project of the window, italic and followed by the
      * grey text `minimized` for a minimized visible project, which a narrow column shows in its compact form), the location
-     * hint that [sameNames], the projects of the same part of the panel, ask for, and the grey [count] when there is one. The
-     * Hidden group shows no mark.
+     * hint that [sameNames], the projects of the same part of the panel, ask for, and the grey [count] when there is one. With [hiddenVisit], the row of a hidden
+     * project that the user visits, the name is grey.
      */
     fun customizeProject(
         row: SimpleColoredComponent,
@@ -53,15 +40,22 @@ internal object RowPresentation {
         currentProjectId: String,
         sameNames: List<ProjectEntry>,
         count: String?,
+        hiddenVisit: Boolean = false,
     ) {
         row.icon = iconOf(entry)
         val minimized = entry.minimized && !entry.hidden
         val current = entry.id == currentProjectId
         val nameAttributes =
             when {
+                // A hidden project that is visited has the grey text of an inactive row.
+                hiddenVisit -> SimpleTextAttributes.GRAYED_ATTRIBUTES
+
                 current && minimized -> BOLD_ITALIC_ATTRIBUTES
+
                 current -> SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
+
                 minimized -> SimpleTextAttributes.REGULAR_ITALIC_ATTRIBUTES
+
                 else -> SimpleTextAttributes.REGULAR_ATTRIBUTES
             }
         row.append(entry.name, nameAttributes)
@@ -114,6 +108,22 @@ internal object RowPresentation {
             renaming?.matches(projectId, terminal.id) == true
 
     /**
+     * The terminal that a click on the row of [entry] switches to, or null for a project without a terminal: the terminal whose agent has waited for the user the longest, see
+     * [waitsForUser] and [queueRowsOf] (the oldest [TerminalEntry.waitingSince], a start that is unknown counts as the oldest, and the first of the terminals wins a tie); when no agent waits, the
+     * first terminal that the project lists in Focus Mode (see [isListed] with [focused]), or the first terminal that it has when the mode lists none or is off. The one place of the choice:
+     * the click on a project row of the columns and the visit of a hidden project from the popup use it.
+     */
+    fun clickTarget(
+        entry: ProjectEntry,
+        focusMode: Boolean,
+        focused: TerminalTarget?,
+    ): TerminalEntry? =
+        entry.terminals.filter { it.agentState.waitsForUser() }.minByOrNull { it.waitingSince ?: Long.MIN_VALUE }
+            // Without Focus Mode every terminal is listed, and the first one is the target: no scan for the listed one.
+            ?: (if (focusMode) entry.terminals.firstOrNull { isListed(entry.id, it, focused) } else null)
+            ?: entry.terminals.firstOrNull()
+
+    /**
      * The terminals of [entry] that a panel lists, in the order of the user: with [focusMode] on those that [isListed] for the
      * [focused] terminal and the [renaming] one, otherwise all of them.
      */
@@ -134,28 +144,65 @@ internal object RowPresentation {
     ): String? = if (collapsed && !entry.hidden && entry.terminals.isNotEmpty()) entry.terminals.size.toString() else null
 
     /**
+     * Fills [row] with the header row of the Queue block: the name of the block in bold. The number of the waiting terminals is no text of the row: the row
+     * paints it as a badge after the name, see [tools.automatis.aiagentdashboard.ColumnRow.badgeBounds].
+     */
+    fun customizeQueue(row: SimpleColoredComponent) {
+        row.append(AiAgentDashboardBundle.message("aiAgentDashboard.queue"), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
+    }
+
+    /**
      * Fills [row] with a terminal row: the icon that shows what the agent in the terminal does, and the name of the tab (grey unless
      * the shell runs). [icon] is the row icon of the caller, which follows the state of the agent itself, see
      * [AiAgentDashboardIcons.terminal]. The harness is not text of the row: the caller
      * paints its mark, see [HarnessMarks], and the accessible description of the row is the name of the harness, which the mark does
-     * not give to a screen reader.
+     * not give to a screen reader. A row of the Queue block gets its [project], whose name follows the name of the tab, after the icon of the project, in the plain text of a project row.
      */
     fun customizeTerminal(
         row: SimpleColoredComponent,
         entry: TerminalEntry,
         icon: Icon,
+        project: ProjectEntry? = null,
     ) {
         row.icon = icon
+        val running = entry.state == TerminalState.RUNNING
+        // The name of a terminal whose wait the user has not looked at is bold, in the font of the row, so the fit of the text measures it bold too.
         val attributes =
-            if (entry.state ==
-                TerminalState.RUNNING
-            ) {
-                SimpleTextAttributes.REGULAR_ATTRIBUTES
-            } else {
-                SimpleTextAttributes.GRAYED_ATTRIBUTES
+            when {
+                running && entry.unread -> SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
+                running -> SimpleTextAttributes.REGULAR_ATTRIBUTES
+                entry.unread -> SimpleTextAttributes.GRAYED_BOLD_ATTRIBUTES
+                else -> SimpleTextAttributes.GRAYED_ATTRIBUTES
             }
         row.append(entry.title, attributes)
-        row.accessibleContext.accessibleDescription = entry.harness?.productName
+        // The row of the Queue block says where the terminal is: the name of the project, in the colour and the weight of the row of a project, after the icon of the
+        // project that the row paints between the two names.
+        project?.let { row.append(it.name, SimpleTextAttributes.REGULAR_ATTRIBUTES) }
+        val unavailable = statusUnavailableText(entry)
+        if (unavailable != null) {
+            // The grey word of a warning: the name of the terminal keeps its room first; the full form is shown when it fits beside the
+            // whole name, else the compact one, else none (the tooltip has the full text).
+            row.append(
+                " $unavailable",
+                SimpleTextAttributes.GRAYED_ATTRIBUTES,
+                CompactText(
+                    " ${AiAgentDashboardBundle.message("aiAgentDashboard.terminal.statusUnavailable.compact")}",
+                    yieldsToName = true,
+                ),
+            )
+        }
+        row.accessibleContext.accessibleDescription = unavailable ?: entry.harness?.productName
+    }
+
+    /**
+     * The warning of a terminal whose agent asks by a status that cannot be read any more, `Claude Code status unavailable`, or null when
+     * the terminal has none, see [TerminalEntry.statusUnavailable]. The row keeps the state that it shows, so the warning is the only
+     * difference between a status that is confirmed and one that is kept.
+     */
+    fun statusUnavailableText(entry: TerminalEntry): String? {
+        val harness = entry.harness ?: return null
+        if (!entry.statusUnavailable || entry.state != TerminalState.RUNNING) return null
+        return AiAgentDashboardBundle.message("aiAgentDashboard.terminal.statusUnavailable", harness.productName)
     }
 
     /**
@@ -175,14 +222,16 @@ internal object RowPresentation {
 
     /**
      * Whether the row of a terminal that stays must be measured and filled again when [old] becomes [new]: it shows the name of
-     * the tab, the grey of a terminal without a shell, the mark of the harness and the tooltip. The icon that shows the state of the
+     * the tab, the grey of a terminal without a shell, the bold of a terminal whose wait is unread, the mark of the harness and the tooltip. The icon that shows the state of the
      * agent has the same size in every state, so a change of the state alone is not a change of the row, and the caller paints
      * the icon again.
      */
     fun terminalRowChanged(
         old: TerminalEntry,
         new: TerminalEntry,
-    ): Boolean = old.title != new.title || old.state != new.state || old.harness != new.harness
+    ): Boolean =
+        old.title != new.title || old.state != new.state || old.harness != new.harness ||
+            old.statusUnavailable != new.statusUnavailable || old.unread != new.unread
 
     /**
      * How long the agent of [entry] has waited for the user at [now], or null: the agent does not wait, the plugin did not see the wait
@@ -211,7 +260,8 @@ internal object RowPresentation {
      * `Claude Code · Exited`. A running terminal without a harness has none. With [now] it tells how long the agent waits, in the form
      * `Claude Code · Waiting 12m` (see [waitingTime]), also when the row has no room for the time; without it the text is the one that
      * does not change with the clock. An agent that stopped with an error says `Kimi Code · Stopped with an error 12m ago`, and
-     * `Kimi Code · Stopped with an error` when there is no time.
+     * `Kimi Code · Stopped with an error` when there is no time. A terminal whose status is unavailable, see [statusUnavailableText], says it
+     * in place of the name of the harness: `Claude Code status unavailable · Waiting 12m`.
      */
     fun terminalToolTip(
         entry: TerminalEntry,
@@ -240,7 +290,8 @@ internal object RowPresentation {
                     AiAgentDashboardBundle.message("aiAgentDashboard.terminal.exited")
                 }
             }
-        val harness = entry.harness?.productName ?: return state
+        // The warning names the harness itself, so it takes the place of the name: `Claude Code status unavailable · Waiting 12m`.
+        val harness = statusUnavailableText(entry) ?: entry.harness?.productName ?: return state
         if (state == null) return harness
         return AiAgentDashboardBundle.message("aiAgentDashboard.terminal.harnessAndState", harness, state)
     }
@@ -263,7 +314,7 @@ internal object RowPresentation {
      * The icon of the project in the main toolbar and in Recent Projects, or the default project icon when the
      * project is not open any more.
      */
-    private fun iconOf(entry: ProjectEntry): Icon {
+    internal fun iconOf(entry: ProjectEntry): Icon {
         val project =
             ProjectManager
                 .getInstance()

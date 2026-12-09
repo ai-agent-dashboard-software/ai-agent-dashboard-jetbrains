@@ -176,7 +176,6 @@ internal class AiAgentDashboardPressedRowTest : ColumnsTestCase() {
         assertEquals(emptyList<String>(), raised)
         assertEquals(emptyList<Pair<String, String>>(), navigated)
         assertEquals(emptySet<String>(), model.collapsedProjects.value)
-        assertFalse(model.hiddenGroupExpanded.value)
     }
 
     fun testTheArrowThatComesBetweenPressAndReleaseTurnsTheClickIntoNothingAlso() {

@@ -636,20 +636,30 @@ internal class AiAgentDashboardStateIconsInterplayTest : ColumnsTestCase() {
         }
     }
 
-    fun testAClickOnAProjectRowGoesToTheFirstTerminalInTheOrderOfTheUserWhateverItsState() {
+    fun testAClickOnAProjectRowGoesToTheFirstTerminalInTheOrderOfTheUserWhenNoAgentWaitsWhateverItsState() {
         val panel = panelOn()
         assertEquals(setOf(AgentState.NONE, AgentState.IDLE), entries().map { it.agentState }.toSet())
         assertClicksOnTheProjectRowGoToTheFirstTerminal(panel)
 
         work(one)
+        assertEquals(setOf(AgentState.NONE, AgentState.IDLE, AgentState.WORKING), entries().map { it.agentState }.toSet())
+        assertClicksOnTheProjectRowGoToTheFirstTerminal(panel)
+    }
+
+    fun testAClickOnAProjectRowGoesToTheTerminalThatWaitsWhateverItsPlaceInTheOrderOfTheUser() {
+        val panel = panelOn()
+        work(one)
         asks(two)
         assertEquals(setOf(AgentState.NONE, AgentState.WORKING, AgentState.YOUR_TURN), entries().map { it.agentState }.toSet())
-        assertClicksOnTheProjectRowGoToTheFirstTerminal(panel)
+        for (id in listOf(oneId, twoId, bashId, oneId)) {
+            model.moveTerminal(projectId, id, order().first())
+            settle()
+            assertEquals(id, order().first())
 
-        finish(one)
-        work(two)
-        finish(two)
-        assertEquals(setOf(AgentState.NONE, AgentState.FINISHED), entries().map { it.agentState }.toSet())
-        assertClicksOnTheProjectRowGoToTheFirstTerminal(panel)
+            navigated.clear()
+            val columns = panel.columns
+            columns.pointer.pressAndRelease(released(columns, centerOf(columns, columns.blocks[0].header)), 1)
+            assertEquals("the terminal that asks", listOf(projectId to twoId), navigated)
+        }
     }
 }

@@ -187,17 +187,6 @@ internal class AiAgentDashboardColumnsLayoutTest : ColumnsTestCase() {
         assertEquals(columns.insets.top, columns.blocks[1].y)
     }
 
-    // The Hidden block is the last block: it goes to the shortest column like the others, here the one of the short project.
-    fun testTheHiddenBlockGoesToTheShortestColumnAsTheLastBlock() {
-        val hidden = ProjectEntry("/work/hidden", "hidden", "/work/hidden", hidden = true)
-        val columns = columnsOn(MutableStateFlow(projectsWithTerminals(3, 1) + hidden))
-        layOut(columns, width = 2 * minColumn)
-
-        assertEquals(listOf("/work/q0", "/work/q1", HiddenGroup), columns.blocks.map { it.key })
-        assertEquals(listOf(0, 1, 1), columns.blocks.indices.map { columnOf(columns, it) })
-        assertStandsUnder(columns, upper = 1, lower = 2)
-    }
-
     fun testAResizeThatChangesTheNumberOfColumnsPlacesTheBlocksAgainByTheSameRule() {
         val columns = columnsOn(MutableStateFlow(projectsWithTerminals(4, 1, 1, 1, 1)))
         val blocks = columns.blocks
@@ -392,7 +381,7 @@ internal class AiAgentDashboardColumnsLayoutTest : ColumnsTestCase() {
         assertEquals(places, columns.blocks.map { it.bounds })
     }
 
-    fun testASeparatorRunsBetweenEveryTwoColumnsOverTheWholeHeightOfTheColumns() {
+    fun testASeparatorRunsBetweenEveryTwoColumnsOverTheWholeHeightOfTheView() {
         val columns = columnsOfProjects(7)
         layOut(columns, width = 3 * minColumn + 5)
         val columnWidth = currentColumnWidth(columns)
@@ -401,11 +390,29 @@ internal class AiAgentDashboardColumnsLayoutTest : ColumnsTestCase() {
 
         assertEquals("between three columns", 2, separators.size)
         assertEquals(listOf(columnWidth, 2 * columnWidth), separators.map { it.x - columns.insets.left })
-        val columnsBottom = columns.blocks.maxOf { it.y + it.height }
+        val inset = JBUI.scale(6)
         for (line in separators) {
-            assertEquals(columns.insets.top, line.y)
-            assertEquals("the height of the tallest column", columnsBottom - columns.insets.top, line.height)
+            assertEquals("the inset of the card of the queue at the top", inset, line.y)
+            assertEquals(
+                "to the inset at the bottom of the viewport, which is taller than the short content",
+                columns.height - 2 * inset,
+                line.height,
+            )
             assertEquals(JBUI.scale(1), line.width)
+        }
+    }
+
+    // The content is taller than the viewport and scrolls: the lines are as high as the content.
+    fun testSeparatorsOfTallScrollingContentRunOverTheHeightOfTheContent() {
+        val columns = columnsOfProjects(7)
+        layOut(columns, width = 3 * minColumn + 5)
+        val contentBottom = columns.blocks.maxOf { it.y + it.height }
+        val inset = JBUI.scale(6)
+        columns.size = java.awt.Dimension(columns.width, contentBottom / 2)
+
+        for (line in columns.separators()) {
+            assertEquals(inset, line.y)
+            assertEquals("down to the content, as the card of the queue goes", contentBottom + inset - 2 * inset, line.height)
         }
     }
 
@@ -422,7 +429,8 @@ internal class AiAgentDashboardColumnsLayoutTest : ColumnsTestCase() {
         assertEquals(listOf(columnWidth, 2 * columnWidth), separators.map { it.x - columns.insets.left })
         val lowest = columns.blocks.maxOf { it.y + it.height }
         assertEquals(columns.blocks[0].y + columns.blocks[0].height, lowest)
-        for (line in separators) assertEquals(lowest - columns.insets.top, line.height)
+        val inset = JBUI.scale(6)
+        for (line in separators) assertEquals(Math.max(columns.height, lowest + inset) - 2 * inset, line.height)
     }
 
     // The lines are read from the places of the blocks, not worked out again from their preferred sizes at every paint.
@@ -436,8 +444,12 @@ internal class AiAgentDashboardColumnsLayoutTest : ColumnsTestCase() {
 
         assertEquals(listOf(500 - padding, 900 - padding), separators.map { it.x })
         for (line in separators) {
-            assertEquals(columns.insets.top, line.y)
-            assertEquals("down to the lowest block", 360 - columns.insets.top, line.height)
+            assertEquals(JBUI.scale(6), line.y)
+            assertEquals(
+                "the view is taller than the lowest block, so to the bottom of the view",
+                columns.height - 2 * JBUI.scale(6),
+                line.height,
+            )
         }
     }
 

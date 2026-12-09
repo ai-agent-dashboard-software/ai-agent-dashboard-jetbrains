@@ -14,6 +14,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.toolWindow.getStripeTitleSupplier
 import com.intellij.ui.content.Content
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
+import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import tools.automatis.aiagentdashboard.terminal.TestTerminalService
 import java.awt.Dimension
 import java.awt.event.MouseEvent
@@ -22,6 +23,20 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 
 class AiAgentDashboardToolWindowFactoryTest : BasePlatformTestCase() {
+    override fun setUp() {
+        super.setUp()
+        // The tests count the blocks of the projects: the Queue block is on by default and has its own tests.
+        service<AiAgentDashboardSettings>().showQueue = false
+    }
+
+    override fun tearDown() {
+        try {
+            service<AiAgentDashboardSettings>().showQueue = true
+        } finally {
+            super.tearDown()
+        }
+    }
+
     fun testToolWindowIsRegisteredInPluginDescriptor() {
         val bean = registeredBean()
 
@@ -75,14 +90,17 @@ class AiAgentDashboardToolWindowFactoryTest : BasePlatformTestCase() {
     }
 
     // The switch sits in the title of the tool window, next to the gear, so that the panel keeps all its height.
-    fun testFactoryPutsFocusModeAndThenTheQuickSettingsIntoTheTitleOfTheToolWindowAndNothingElse() {
+    fun testFactoryPutsTheHiddenProjectsTheQueueFocusModeAndTheMuteAndThenTheQuickSettingsIntoTheTitleOfTheToolWindowAndNothingElse() {
         val toolWindow = RecordingToolWindow(registerToolWindow("AI Agent Dashboard title test"))
 
         AiAgentDashboardToolWindowFactory().createToolWindowContent(project, toolWindow)
 
         assertEquals(
             listOf(
+                ActionManager.getInstance().getAction("AiAgentDashboard.HiddenProjects"),
+                ActionManager.getInstance().getAction("AiAgentDashboard.ShowQueue"),
                 ActionManager.getInstance().getAction("AiAgentDashboard.FocusMode"),
+                ActionManager.getInstance().getAction("AiAgentDashboard.PlaySound"),
                 ActionManager.getInstance().getAction("AiAgentDashboard.QuickSettings"),
             ),
             toolWindow.recordedTitleActions,

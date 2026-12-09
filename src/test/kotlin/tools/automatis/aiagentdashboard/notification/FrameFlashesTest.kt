@@ -317,6 +317,55 @@ class FrameFlashesTest {
     }
 
     @Test
+    fun `a navigation to a terminal drops the calls that wait in its window, and only the terminal of the user flashes`() {
+        val c = TerminalTarget("p", "c")
+        active = false
+        flashes.call(a, AgentState.YOUR_TURN)
+        flashes.call(b, AgentState.FAILED)
+        flashes.call(c, AgentState.YOUR_TURN)
+        flashes.call(other, AgentState.FAILED)
+
+        flashes.navigating("p", "c")
+        active = true
+        flashes.ideActivated()
+        flashes.update(
+            "p",
+            emptyList(),
+            shownAs(a, AgentState.YOUR_TURN) + shownAs(b, AgentState.FAILED) + shownAs(c, AgentState.YOUR_TURN),
+        )
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals("only the terminal that the user asked for", setOf(c), flashes.callLevels().keys)
+        flashes.update("q", emptyList(), shownAs(other, AgentState.FAILED))
+        now += RowFlashStyle.RISE_MILLIS
+        assertEquals("the call of another window waits for its window", setOf(c, other), flashes.callLevels().keys)
+    }
+
+    @Test
+    fun `a plain return of the user plays every call that waits in the window, as before`() {
+        active = false
+        flashes.call(a, AgentState.YOUR_TURN)
+        flashes.call(b, AgentState.FAILED)
+
+        active = true
+        flashes.ideActivated()
+        flashes.update("p", emptyList(), shownAs(a, AgentState.YOUR_TURN) + shownAs(b, AgentState.FAILED))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(setOf(a, b), flashes.callLevels().keys)
+    }
+
+    @Test
+    fun `a call that is due after the navigation is not dropped by it`() {
+        flashes.navigating("p", "a")
+        flashes.call(b, AgentState.FAILED)
+        flashes.update("p", emptyList(), shownAs(b, AgentState.FAILED))
+        now += RowFlashStyle.RISE_MILLIS
+
+        assertEquals(setOf(b), flashes.callLevels().keys)
+    }
+
+    @Test
     fun `a call waits for the return of the user when the IDE is in the background, as the row does`() {
         active = false
         flashes.call(a, AgentState.FAILED)

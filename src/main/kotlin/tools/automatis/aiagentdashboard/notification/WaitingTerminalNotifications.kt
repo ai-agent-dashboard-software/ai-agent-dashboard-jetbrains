@@ -29,9 +29,12 @@ class WaitingTerminalNotifications(
                 alerts = IdeWaitAlerts(),
                 badge = TaskbarDockBadge(),
                 activity = ApplicationIdeActivity(),
-                switchTo = model::focusTerminal,
+                // Every switch that the notifier makes is one that the user asked for by a notification: the frame of the terminal flashes.
+                switchTo = { projectId, terminalId -> model.focusTerminal(projectId, terminalId, flashFrame = true) },
                 flasher = model.callFlashers,
-                frameFlasher = model.frameFlashes,
+                queueInView = QueueSeen.ofIde(),
+                suppressedSound =
+                    IdeSuppressedSound(NOTIFICATION_GROUP_ID) { QueueSoundPlayer.ide.play() },
             )
         // The notifier is a child of this service, so that the disposal of the service also removes the listener that the notifier
         // connected to the message bus: the connection is disposed with its parent, and the notifier is that parent.

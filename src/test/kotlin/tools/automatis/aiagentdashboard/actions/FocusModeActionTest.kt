@@ -1,5 +1,6 @@
 package tools.automatis.aiagentdashboard.actions
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -11,7 +12,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAware
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import tools.automatis.aiagentdashboard.AiAgentDashboardIcons
+import tools.automatis.aiagentdashboard.model.AiAgentDashboardExpansionState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 
 class FocusModeActionTest : BasePlatformTestCase() {
@@ -34,11 +35,11 @@ class FocusModeActionTest : BasePlatformTestCase() {
         return event.presentation
     }
 
-    // The action is registered with a text, so Find Action lists it.
+    // The action is registered with a text, so Find Action lists it. It keeps its id; its text is the one of the inverted button.
     fun testActionIsRegisteredWithTheTitleCaseTextAndADescription() {
         assertInstanceOf(action, FocusModeAction::class.java)
-        assertEquals("Focus Mode", action.templatePresentation.text)
-        assertEquals("Show only agents that wait for you, or all terminals", action.templatePresentation.description)
+        assertEquals("Show All Terminals", action.templatePresentation.text)
+        assertEquals("Show all terminals, or only the agents that wait for you (Focus Mode)", action.templatePresentation.description)
     }
 
     // The tooltip of the button of the title says what the list shows now, in the wording of the onboarding message; the name stays the same.
@@ -48,17 +49,24 @@ class FocusModeActionTest : BasePlatformTestCase() {
         model.setFocusMode(true)
         val whileOn = updated()
         assertEquals(on, whileOn.description)
-        assertEquals("Focus Mode", whileOn.text)
+        assertEquals("Show All Terminals", whileOn.text)
 
         model.setFocusMode(false)
         val whileOff = updated()
         assertEquals(off, whileOff.description)
-        assertEquals("Focus Mode", whileOff.text)
+        assertEquals("Show All Terminals", whileOff.text)
     }
 
-    // The focus frame of the plugin: the platform has its own focus icons, but the IDE uses them for something else.
-    fun testTheIconIsTheFocusFrameOfThePlugin() {
-        assertSame(AiAgentDashboardIcons.FocusMode, action.templatePresentation.icon)
+    // The action is positive, "Show All Terminals", so its icon is the plain console icon of the platform: no slash, which over the focus frame read as an arrow.
+    fun testTheIconIsThePlainConsoleIconOfThePlatform() {
+        assertSame(AllIcons.Nodes.Console, action.templatePresentation.icon)
+    }
+
+    // The mode is on for a fresh install: no stored value means on, and the button is not pressed.
+    fun testAFreshInstallHasTheModeOnAndTheButtonNotPressed() {
+        assertTrue(AiAgentDashboardExpansionState.State().focusMode)
+        assertTrue(model.focusMode.value)
+        assertFalse(Toggleable.isSelected(updated()))
     }
 
     fun testActionUpdatesInTheBackgroundAndWorksWhileIndexing() {
@@ -66,27 +74,27 @@ class FocusModeActionTest : BasePlatformTestCase() {
         assertInstanceOf(action, DumbAware::class.java)
     }
 
-    // The mode is on from the start, so the button of the title is pressed in every project window until the user releases it.
-    fun testActionIsSelectedWhileTheModeIsOnAndNotWhileItIsOff() {
+    // The button is the inverse of the mode: it is pressed while the mode is off, which is while all terminals are listed.
+    fun testActionIsSelectedWhileTheModeIsOffAndNotWhileItIsOn() {
         model.setFocusMode(false)
         val presentation = updated()
         assertTrue(presentation.isEnabledAndVisible)
-        assertFalse(Toggleable.isSelected(presentation))
+        assertTrue(Toggleable.isSelected(presentation))
 
         model.setFocusMode(true)
 
-        assertTrue(Toggleable.isSelected(updated()))
+        assertFalse(Toggleable.isSelected(updated()))
     }
 
     fun testPerformingTheActionSwitchesTheModeBackAndForth() {
-        model.setFocusMode(false)
-
-        ActionUtil.performAction(action, TestActionEvent.createTestEvent(action, SimpleDataContext.EMPTY_CONTEXT))
-        assertTrue(model.focusMode.value)
-        assertTrue(Toggleable.isSelected(updated()))
+        model.setFocusMode(true)
 
         ActionUtil.performAction(action, TestActionEvent.createTestEvent(action, SimpleDataContext.EMPTY_CONTEXT))
         assertFalse(model.focusMode.value)
+        assertTrue(Toggleable.isSelected(updated()))
+
+        ActionUtil.performAction(action, TestActionEvent.createTestEvent(action, SimpleDataContext.EMPTY_CONTEXT))
+        assertTrue(model.focusMode.value)
         assertFalse(Toggleable.isSelected(updated()))
     }
 
