@@ -327,8 +327,9 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     fun testTheCheckOfTheSearchWordsRejectsAWordThatIsNotInItsItem() {
         val items =
             listOf(
-                "Terminal tabs of all projects in one panel",
+                "Queue of sessions needing attention, longest wait first",
                 "Focus Mode hides busy agents",
+                "Terminal tabs of all projects in one panel",
                 "A notification when an agent asks",
                 "Restore Previous Sessions after an IDE restart",
                 "One click",
@@ -338,22 +339,24 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
 
         assertEquals(emptyList<String>(), problems(items))
         for ((index, word) in listOf(
-            0 to "terminal tabs",
-            0 to "projects",
+            0 to "Queue",
+            0 to "longest wait first",
             1 to "Focus Mode",
-            2 to "notification",
-            3 to "Restore Previous Sessions",
-            3 to "restart",
+            2 to "terminal tabs",
+            2 to "projects",
+            3 to "notification",
+            4 to "Restore Previous Sessions",
+            4 to "restart",
         )) {
             val broken = items.toMutableList().also { it[index] = it[index].replace(word, "things", ignoreCase = true) }
             assertEquals("without '$word'", listOf("item ${index + 1} lacks '$word'"), problems(broken))
         }
         assertEquals(
             "words in the wrong items",
-            listOf("item 2 lacks 'Focus Mode'", "item 3 lacks 'notification'"),
+            listOf("item 2 lacks 'Focus Mode'", "item 3 lacks 'terminal tabs'", "item 3 lacks 'projects'"),
             problems(listOf(items[0], items[2], items[1]) + items.drop(3)),
         )
-        assertEquals("too few items", listOf("item 4 lacks 'Restore Previous Sessions'", "item 4 lacks 'restart'"), problems(items.take(3)))
+        assertEquals("too few items", listOf("item 5 lacks 'Restore Previous Sessions'", "item 5 lacks 'restart'"), problems(items.take(4)))
     }
 
     fun testTheCheckOfTheItemsRejectsABulletThatNamesAnAgentAndSoClaimsAStateForIt() {
@@ -393,7 +396,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         }
 
         assertEquals("the real description is the baseline", emptyList<String>(), problems(read(real)))
-        val bullet = "One click to the right terminal"
+        val bullet = "One click to the right terminal across projects"
         // (a) a bullet that claims a state without the full name of an agent
         for (claim in listOf(
             "Shows whether every agent is working",
@@ -827,7 +830,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "Shows how long an agent has waited for you"
+        const val NOTES_ITEM = "Puts the Queue first in the plugin description and README"
         const val NOTES_OPENING = "Changes since the first release."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")
@@ -855,15 +858,17 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
                 "\\b(fewer (interruptions|prompts)|approve faster)\\b",
             ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
-        // The table of B-8: the item that carries each search word (a position from 0). The words of bullet 6 are not in the description.
+        // The listing leads with the Queue. The positions keep each search word with its feature.
         val KEYWORDS =
             listOf(
-                0 to "terminal tabs",
-                0 to "projects",
+                0 to "Queue",
+                0 to "longest wait first",
                 1 to "Focus Mode",
-                2 to "notification",
-                3 to "Restore Previous Sessions",
-                3 to "restart",
+                2 to "terminal tabs",
+                2 to "projects",
+                3 to "notification",
+                4 to "Restore Previous Sessions",
+                4 to "restart",
             )
 
         fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")

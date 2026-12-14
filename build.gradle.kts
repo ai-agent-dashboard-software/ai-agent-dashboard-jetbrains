@@ -9,7 +9,7 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
-version = "1.4.33"
+version = "1.4.34"
 
 repositories {
     mavenCentral()

@@ -5,19 +5,19 @@
     <description><![CDATA[
     <p>Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity.</p>
     <ul>
-    <li>Terminal tabs of all projects in one panel</li>
+    <li>Queue of sessions needing attention, longest wait first</li>
     <li>Focus Mode shows only the agents that wait for you</li>
+    <li>Terminal tabs of all projects in one panel</li>
     <li>A notification when an agent asks or finishes</li>
     <li>Restore Previous Sessions after an IDE restart</li>
-    <li>One click to the right terminal</li>
+    <li>One click to the right terminal across projects</li>
     </ul>
     ]]></description>
     <change-notes><![CDATA[
     <p>Changes since the first release.</p>
     <ul>
-    <li>Brings back the panes of a split Terminal tool window after an IDE restart, and restored agents continue their own conversations</li>
-    <li>Shows how long an agent has waited for you and when it stopped with an error, and flashes and frames the terminals that need you</li>
-    <li>A Queue of the agents that wait for you, with Mute and Hidden projects buttons in the panel title</li>
+    <li>Puts the Queue first in the plugin description and README</li>
+    <li>Adds direct links to install the plugin and watch the Queue demo from the README</li>
     </ul>
     ]]></change-notes>
 

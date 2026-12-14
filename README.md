@@ -4,19 +4,22 @@
 
 Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity.
 
-- Terminal tabs of all projects in one panel
+- Queue of sessions needing attention, longest wait first
 - Focus Mode shows only the agents that wait for you
+- Terminal tabs of all projects in one panel
 - A notification when an agent asks or finishes
 - Restore Previous Sessions after an IDE restart
-- One click to the right terminal
+- One click to the right terminal across projects
 
 ![Focus Mode hides busy agents](tools/listing-images/output/2-focus.png)
 
 ## Install
 
-In the IDE: Settings → Plugins → Marketplace, search for AI Agent Dashboard. Or take the plugin zip from the [Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases) page.
+Get AI Agent Dashboard from [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/36559-ai-agent-dashboard) or search for it under Settings → Plugins → Marketplace. You can also download the plugin zip from [GitHub Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases).
 
 Works in IntelliJ IDEA, WebStorm, PyCharm, PhpStorm and GoLand 2026.1 or newer. See [Requirements](#requirements).
+
+[Watch the Queue demo](https://getacc.dev/tools/ai-agent-dashboard/).
 
 By [Mykola Maksymenko](https://www.linkedin.com/in/nick-maximenko/). Apache-2.0. [Source](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains) · [Releases](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/releases) · [Issues](https://github.com/ai-agent-dashboard-software/ai-agent-dashboard-jetbrains/issues)
 
