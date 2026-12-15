@@ -16,13 +16,21 @@ import kotlin.reflect.KMutableProperty0
  * One on/off option of the settings page: the key of its text in the bundle, its value, and whether the quick menu of the panel lists it too.
  * The page and the menu are built from [AiAgentDashboardSettings.toggles], so an option that is added there shows on the page with its text, and
  * in the menu, with its [quickMenuIcon], when it has a [quickMenuPlace]: the menu lists the marked options by their places, from the lowest, and then its "Play sound" item, which is
- * no option of the plugin. The place has no default (null: not in the menu): a new option needs a decision.
+ * no option of the plugin. The place has no default (null: not in the menu): a new option needs a decision. The item of the menu has the text of the option,
+ * or [quickMenuTextKey], and checks and sets the option, or what [quickGet] and [quickSet] say: the one item of the menu that switches the two options that
+ * highlight something is the item of the first of them.
  */
 class ToggleSetting internal constructor(
     val textKey: String,
     private val property: KMutableProperty0<Boolean>,
     val quickMenuPlace: Int?,
     val quickMenuIcon: Icon? = null,
+    /** The key of the text of the item of the quick menu, when it is not the text of the page: the item of one option can switch more than one, see [quickGet]. */
+    val quickMenuTextKey: String = textKey,
+    /** Whether the item of the quick menu is checked. It is the value of the option, unless the item is the switch of more than one option. */
+    val quickGet: () -> Boolean = property::get,
+    /** What a click on the item of the quick menu does. It is the setting of the option, unless the item is the switch of more than one option. */
+    val quickSet: (Boolean) -> Unit = property::set,
 ) {
     /** Whether the quick menu lists the option. */
     val inQuickMenu: Boolean get() = quickMenuPlace != null
@@ -45,6 +53,11 @@ class AiAgentDashboardSettings : SerializablePersistentStateComponent<AiAgentDas
         @get:Attribute
         var highlight: Boolean = true,
         @get:Attribute
+        var currentProjectColour: Boolean = true,
+        // What was on when the item of the quick menu turned both highlights off, as the bits QUICK_HIGHLIGHT and QUICK_COLOUR; 0 for nothing.
+        @get:Attribute
+        var quickRemembered: Int = 0,
+        @get:Attribute
         var panelInAllWindows: Boolean = true,
         @get:Attribute
         var restoreTerminalLayout: Boolean = true,
@@ -60,13 +73,28 @@ class AiAgentDashboardSettings : SerializablePersistentStateComponent<AiAgentDas
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
+    private companion object {
+        const val QUICK_HIGHLIGHT = 1
+        const val QUICK_COLOUR = 2
+    }
+
     /**
      * The on/off options, in the order of the page; each says whether the quick menu lists it. Options that are not on/off (the programs of the agents) and the hooks, which need a consent,
      * are not in the list.
      */
     val toggles: List<ToggleSetting> =
         listOf(
-            ToggleSetting("settings.highlight", ::highlight, quickMenuPlace = 1, quickMenuIcon = AllIcons.General.FitContent),
+            // The item of the quick menu switches both highlights: it is checked while one of them is on, see [quickHighlight].
+            ToggleSetting(
+                "settings.highlight",
+                ::highlight,
+                quickMenuPlace = 1,
+                quickMenuIcon = AllIcons.General.FitContent,
+                quickMenuTextKey = "quickSettings.highlight",
+                quickGet = { quickHighlight },
+                quickSet = { quickHighlight = it },
+            ),
+            ToggleSetting("settings.currentProjectColour", ::currentProjectColour, quickMenuPlace = null),
             ToggleSetting(
                 "settings.restoreLayout",
                 ::restoreTerminalLayout,
@@ -87,7 +115,52 @@ class AiAgentDashboardSettings : SerializablePersistentStateComponent<AiAgentDas
         get() = state.highlight
         set(value) {
             if (state.highlight == value) return
-            updateState { it.copy(highlight = value) }
+            updateState { it.copy(highlight = value, quickRemembered = 0) }
+            listeners.forEach { it() }
+        }
+
+    /**
+     * Whether the panel gives the block of the project of its window a card in the colour of the project's icon, so that the block says which project window
+     * it is. It acts at once in all the windows, in both directions; turned off, the panel is as it is without a colour, with the fills of the rows of the theme.
+     */
+    var currentProjectColour: Boolean
+        get() = state.currentProjectColour
+        set(value) {
+            if (state.currentProjectColour == value) return
+            updateState { it.copy(currentProjectColour = value, quickRemembered = 0) }
+            listeners.forEach { it() }
+        }
+
+    /**
+     * What the item of the quick menu shows and does for both highlights, [highlight] and [currentProjectColour]. It is on while one of them is on. Turned off
+     * it turns both off and remembers which of them were on; turned on it brings back exactly those, and both when nothing is remembered (both were turned off on
+     * the page, or the remembered choice was forgotten). A change of either option on the page forgets the choice. The remembered choice is part of the stored
+     * state, so it survives a restart. One click is one change of the state and one call of the listeners, so no window shows one option changed and the other not.
+     */
+    var quickHighlight: Boolean
+        get() = state.highlight || state.currentProjectColour
+        set(value) {
+            val now = state
+            if (!value && !quickHighlight) return
+            val changed =
+                if (value) {
+                    val remembered = now.quickRemembered
+                    val both = remembered == 0
+                    now.copy(
+                        highlight = both || remembered and QUICK_HIGHLIGHT != 0,
+                        currentProjectColour = both || remembered and QUICK_COLOUR != 0,
+                        quickRemembered = 0,
+                    )
+                } else {
+                    now.copy(
+                        highlight = false,
+                        currentProjectColour = false,
+                        quickRemembered =
+                            (if (now.highlight) QUICK_HIGHLIGHT else 0) or (if (now.currentProjectColour) QUICK_COLOUR else 0),
+                    )
+                }
+            if (changed == now) return
+            updateState { changed }
             listeners.forEach { it() }
         }
 

@@ -5,15 +5,18 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.CustomizedDataContext
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.ClickListener
 import com.intellij.ui.PopupHandler
 import tools.automatis.aiagentdashboard.actions.ProjectMenuTiming
+import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import java.awt.Component
 import java.awt.Point
@@ -315,7 +318,9 @@ internal class RowPointerBehaviour(
 
     /**
      * The data context of the popup of a project row: the data of the component, [AiAgentDashboardPanel.TARGET_PROJECT], and the [state] of
-     * the opening when there is one.
+     * the opening when there is one. The project of the row, when it is open in some window, is also the project of the context
+     * ([CommonDataKeys.PROJECT]), where the menu "Change Project Color" of the IDE reads the project that it changes: the project of the row, which is not
+     * the project of the window for a row of another project. None of the other actions of the menu reads the project of the context.
      */
     fun popupDataContextOf(
         target: ProjectEntry,
@@ -325,9 +330,14 @@ internal class RowPointerBehaviour(
             DataManager.getInstance().getDataContext(component),
             DataSnapshotProvider { sink ->
                 sink[AiAgentDashboardPanel.TARGET_PROJECT] = target
+                openProjectOf(target)?.let { sink[CommonDataKeys.PROJECT] = it }
                 state?.let { sink[AiAgentDashboardPanel.PROJECT_MENU_STATE] = it }
             },
         )
+
+    // The open project of the row, or null when no window has it open.
+    private fun openProjectOf(target: ProjectEntry) =
+        ProjectManager.getInstance().openProjects.firstOrNull { !it.isDisposed && AiAgentDashboardModel.idOf(it) == target.id }
 
     /**
      * The data context of the popup of a terminal row: the data of the component, [AiAgentDashboardPanel.TARGET_TERMINAL], and the [state] of

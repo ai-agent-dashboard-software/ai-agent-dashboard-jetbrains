@@ -116,6 +116,7 @@ class ProjectVisibilityActionsTest : BasePlatformTestCase() {
                 "AiAgentDashboard.SwitchToTerminal",
                 "AiAgentDashboard.RenameTerminal",
                 "AiAgentDashboard.RestoreAgent",
+                "AiAgentDashboard.ChangeProjectColour",
                 "AiAgentDashboard.HideProject",
                 "AiAgentDashboard.ShowProject",
             ),

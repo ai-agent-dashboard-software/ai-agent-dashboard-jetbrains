@@ -330,6 +330,10 @@ class ProjectMenuContentTest : BasePlatformTestCase() {
         val steps = model.restorable.value[id].orEmpty()
         val items = menuOf(ProjectEntry(id, "this", id), historyOf(emptyList(), looked = true, storesExist = true), emptyList(), steps)
 
-        assertEquals(listOf("<Recently Closed>", "one · Claude", "<Project>", "Hide Project"), items)
+        // The project of this test is the open project, so the submenu "Change Project Color" of the IDE stands before Hide Project, under the heading "Project".
+        assertEquals(listOf("<Recently Closed>", "one · Claude", "<Project>"), items.take(3))
+        assertTrue(items[3].startsWith("Change Project Color > [Amber"))
+        assertEquals("Hide Project", items[4])
+        assertEquals(5, items.size)
     }
 }

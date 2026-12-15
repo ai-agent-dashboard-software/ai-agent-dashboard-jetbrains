@@ -42,6 +42,7 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
         try {
             QuickSettingsGroup.openSettings = savedOpen
             settings.highlight = true
+            settings.currentProjectColour = true
             settings.showQueue = true
             settings.panelInAllWindows = true
             settings.restoreTerminalLayout = true
@@ -69,7 +70,7 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
         assertEquals(
             listOf(
                 RESTORE_TEXT,
-                "Highlight terminals that need you",
+                QUICK_HIGHLIGHT_TEXT,
             ),
             items.filterIsInstance<ToggleAction>().map(::textOf),
         )
@@ -85,7 +86,7 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
 
         assertEquals(
             "the marked items by their places",
-            marked.sortedBy { it.quickMenuPlace }.map { AiAgentDashboardBundle.message(it.textKey) },
+            marked.sortedBy { it.quickMenuPlace }.map { AiAgentDashboardBundle.message(it.quickMenuTextKey) },
             checkItems.map(::textOf),
         )
         assertEquals(
@@ -108,6 +109,96 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
         assertTrue(group.getChildren(null).filterIsInstance<ToggleAction>().none { textOf(it) == "Show Queue" })
     }
 
+    private fun quickItem() = group.getChildren(null).filterIsInstance<ToggleSettingAction>().last()
+
+    private fun click(item: ToggleSettingAction) {
+        val event = TestActionEvent.createTestEvent(item)
+        item.setSelected(event, !item.isSelected(event))
+    }
+
+    fun testTheQuickItemSwitchesBothHighlightsAndIsCheckedWhileOneOfThemIsOn() {
+        val item = quickItem()
+        val event = TestActionEvent.createTestEvent(item)
+        assertEquals(QUICK_HIGHLIGHT_TEXT, textOf(item))
+
+        assertTrue("both on", item.isSelected(event))
+        click(item)
+        assertFalse(settings.highlight)
+        assertFalse(settings.currentProjectColour)
+        assertFalse("both off", item.isSelected(event))
+        click(item)
+        assertTrue(settings.highlight && settings.currentProjectColour)
+
+        settings.currentProjectColour = false
+        assertTrue("one on", item.isSelected(event))
+        settings.highlight = false
+        settings.currentProjectColour = true
+        assertTrue("the other one on", item.isSelected(event))
+    }
+
+    fun testTheQuickItemBringsBackTheSingleChoiceThatWasOnAndBothWhenNothingIsRemembered() {
+        val item = quickItem()
+        settings.currentProjectColour = false
+
+        click(item)
+        assertFalse(settings.highlight || settings.currentProjectColour)
+        click(item)
+        assertTrue(settings.highlight)
+        assertFalse("the option that was off stays off", settings.currentProjectColour)
+
+        settings.highlight = false
+        settings.currentProjectColour = true
+        click(item)
+        click(item)
+        assertFalse(settings.highlight)
+        assertTrue(settings.currentProjectColour)
+
+        settings.highlight = false
+        settings.currentProjectColour = false
+        click(item)
+        assertTrue("both were off on the page: both come on", settings.highlight && settings.currentProjectColour)
+    }
+
+    fun testAChangeOnThePageForgetsTheRememberedChoiceAndOneClickNotifiesOnce() {
+        val item = quickItem()
+        settings.currentProjectColour = false
+        click(item)
+        settings.highlight = true
+        settings.highlight = false
+        click(item)
+        assertTrue("forgotten: both on", settings.highlight && settings.currentProjectColour)
+
+        var told = 0
+        val parent =
+            com.intellij.openapi.util.Disposer
+                .newDisposable(testRootDisposable, "told")
+        settings.onChanged(parent) { told++ }
+        click(item)
+        assertEquals("one change for both options", 1, told)
+        click(item)
+        assertEquals(2, told)
+    }
+
+    fun testTheRememberedChoiceSurvivesAReloadOfTheState() {
+        settings.currentProjectColour = false
+        click(quickItem())
+        val saved =
+            com.intellij.util.xmlb.XmlSerializer.serialize(
+                settings.state,
+                com.intellij.util.xmlb
+                    .SkipDefaultsSerializationFilter(),
+            )!!
+
+        settings.loadState(
+            com.intellij.util.xmlb.XmlSerializer
+                .deserialize(saved, AiAgentDashboardSettings.State::class.java),
+        )
+        click(quickItem())
+
+        assertTrue(settings.highlight)
+        assertFalse(settings.currentProjectColour)
+    }
+
     fun testTheRestoreItemStandsFirstAndChangesItsSettingInBothDirections() {
         val items = group.getChildren(null).toList()
         val restore = items[0] as ToggleAction
@@ -127,13 +218,13 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
         val highlight = group.getChildren(null).filterIsInstance<ToggleAction>()[1]
         val event = TestActionEvent.createTestEvent(highlight)
 
-        assertEquals("Highlight terminals that need you", textOf(highlight))
+        assertEquals(QUICK_HIGHLIGHT_TEXT, textOf(highlight))
         assertTrue(highlight.isSelected(event))
         highlight.setSelected(event, false)
-        assertFalse(settings.highlight)
+        assertFalse(settings.highlight || settings.currentProjectColour)
         assertFalse(highlight.isSelected(event))
         highlight.setSelected(event, true)
-        assertTrue(settings.highlight)
+        assertTrue(settings.highlight && settings.currentProjectColour)
         assertTrue(highlight.isSelected(event))
         assertTrue("the other options are untouched", settings.showQueue && settings.panelInAllWindows)
     }
@@ -204,6 +295,7 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
         highlight.update(event)
         val on = event.presentation.icon as CheckedIcon
         settings.highlight = false
+        settings.currentProjectColour = false
         highlight.update(event)
         val off = event.presentation.icon as CheckedIcon
 
@@ -235,5 +327,6 @@ class QuickSettingsGroupTest : BasePlatformTestCase() {
 
     private companion object {
         const val RESTORE_TEXT = "Restore the terminal layout after a restart"
+        const val QUICK_HIGHLIGHT_TEXT = "Highlight the current project and waiting terminals"
     }
 }

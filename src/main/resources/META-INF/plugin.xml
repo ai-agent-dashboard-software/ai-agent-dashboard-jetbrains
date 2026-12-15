@@ -14,10 +14,11 @@
     </ul>
     ]]></description>
     <change-notes><![CDATA[
-    <p>Changes since the first release.</p>
+    <p>New in this version.</p>
     <ul>
-    <li>Puts the Queue first in the plugin description and README</li>
-    <li>Adds direct links to install the plugin and watch the Queue demo from the README</li>
+    <li>The project you are in has its own color in the panel, so you know which agent you are typing to</li>
+    <li>Recolor any open project: right-click it and pick Change Project Color</li>
+    <li>Prefer it plain? Turn the color off in the settings</li>
     </ul>
     ]]></change-notes>
 
@@ -85,11 +86,14 @@
                icon="AllIcons.General.Settings"/>
         <group id="AiAgentDashboard.SessionHistory"
                class="tools.automatis.aiagentdashboard.actions.SessionHistoryGroup"/>
+        <group id="AiAgentDashboard.ChangeProjectColour"
+               class="tools.automatis.aiagentdashboard.actions.ChangeProjectColourGroup"/>
         <group id="AiAgentDashboard.TreePopup">
             <reference ref="AiAgentDashboard.SessionHistory"/>
             <reference ref="AiAgentDashboard.SwitchToTerminal"/>
             <reference ref="AiAgentDashboard.RenameTerminal"/>
             <reference ref="AiAgentDashboard.RestoreAgent"/>
+            <reference ref="AiAgentDashboard.ChangeProjectColour"/>
             <reference ref="AiAgentDashboard.HideProject"/>
             <reference ref="AiAgentDashboard.ShowProject"/>
         </group>

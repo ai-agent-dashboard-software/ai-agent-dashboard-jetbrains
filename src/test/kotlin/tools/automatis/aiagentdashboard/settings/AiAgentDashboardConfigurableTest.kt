@@ -101,11 +101,30 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
         assertEquals(
             listOf(
                 "Highlight terminals that need you",
+                "Highlight the current project with its color",
                 "Restore the terminal layout after a restart",
                 "Open and close the panel in all project windows",
             ),
             boxes,
         )
+    }
+
+    fun testTheColourCheckboxStandsBesideTheHighlightIsOnByDefaultAndChangesTheSettingOnApply() {
+        val (configurable, component) = page()
+        val box =
+            UIUtil.findComponentsOfType(component, JBCheckBox::class.java).single {
+                it.text ==
+                    "Highlight the current project with its color"
+            }
+        assertTrue(box.isSelected)
+
+        box.isSelected = false
+        assertTrue(settings.currentProjectColour)
+        configurable.apply()
+
+        assertFalse(settings.currentProjectColour)
+        assertTrue("the highlight is untouched", settings.highlight)
+        settings.currentProjectColour = true
     }
 
     fun testTheRestoreCheckboxIsOnByDefaultAndTheSettingChangesOnlyOnApply() {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.Point
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
@@ -57,6 +58,8 @@ data class TerminalTarget(
  * @param navigateToProject brings the window of the project with the given id to the front, the model's by default
  * @param nameToEdit the name that renaming a terminal starts from, or null when the terminal cannot be renamed, the model's by default
  * @param renameTerminal gives a terminal a user-defined name, the model's by default
+ * @param projectColour the colour of the icon of the project of the window, which tints the card of its block, see [PanelTint]; null for no
+ * tint, which is the default
  */
 class AiAgentDashboardPanel(
     dashboardModel: AiAgentDashboardModel,
@@ -67,6 +70,7 @@ class AiAgentDashboardPanel(
     navigateToProject: (projectId: String) -> Unit = dashboardModel::focusProject,
     nameToEdit: (TerminalTarget) -> String? = dashboardModel::nameToEdit,
     renameTerminal: (TerminalTarget, String) -> Unit = dashboardModel::renameTerminal,
+    projectColour: () -> Color? = { null },
 ) : JPanel(BorderLayout()),
     UiDataProvider {
     /** The rename that the user makes in this window. The columns show its field, and its target lists a row in Focus Mode. */
@@ -108,6 +112,7 @@ class AiAgentDashboardPanel(
         )
         add(onboarding, BorderLayout.NORTH)
         add(scrollPane, BorderLayout.CENTER)
+        PanelTint(parentDisposable, this, projectColour) { tint -> columns.cardTint = tint }.start()
     }
 
     override fun uiDataSnapshot(sink: DataSink) {

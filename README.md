@@ -52,6 +52,8 @@ running shell is grey. Two limits: a terminal that the IDE restored in the edito
 appears when its editor tab is first shown, and a click on a restored terminal in the editor area that is
 not started yet does nothing.
 
+The block of the project of this window, the one whose name is bold, stands on a rounded card in a light tint of the color of its project icon (the color of the project in the IDE): its header row and its terminal rows as one shape, or the header alone while the project is collapsed. A project that is not listed (hidden, or left out by Focus Mode) has no card, and neither has a project whose icon has no color. The fills of the selected and of the hovered row are made for the card, and the Queue and the other blocks are as without it. The card follows a change of the theme and of the color of the project, and the option "Highlight the current project with its color" turns it off (see Settings and storage).
+
 A click on a terminal row switches to that terminal: the window of its project comes to the front, its
 tab is selected where it is (in the Terminal tool window, in a split pane of it or in the editor area),
 and the keyboard focus moves into the terminal. A click with the left mouse button and without Shift,
@@ -74,7 +76,7 @@ selected by the keyboard.
 
 Hide Project in the context menu of a project row hides that project: its block leaves the columns, and the
 project is listed by the Hidden button in the title of the tool window (see The title of the panel). The context
-menu acts on the row under the pointer, which the panel highlights. The context
+menu acts on the row under the pointer, which the panel highlights. Change Project Color in the same menu is the submenu that the IDE has in the menu of the project in its main toolbar (the colors of the palette with "(Current)", and Custom Color…), with the IDE's own texts: it changes the color of the project of the row, also one that is open in another window, and the icon of the row and the card follow at once. The menu of a terminal row and of the Queue has no such item. The context
 menu of a terminal row has Switch to Terminal and Rename, and Restore Previous Session where the restore of an agent is offered, and, for a terminal that
 runs no agent and waits at its shell prompt, the sessions and agents of its project (see Sessions and agents in the menu of a project); the menu of a project row
 restores through its first part, Recently Closed (see Restore agents after a restart). The header of the Queue and empty space have no context menu.
@@ -168,7 +170,7 @@ The title of the tool window has, from the left, after the buttons of the platfo
 - **Hide Queue** (the list icon, crossed out) hides the Queue, and it is pressed while the Queue is hidden. Its tooltip is "Hide the queue" or "Show the queue".
 - **Show All Terminals** is Focus Mode (see Focus Mode): the console icon, pressed while the mode is off and all terminals are listed.
 - **Mute** (the bell, crossed out) is pressed while the sound of the notifications of the agents is off. It is the choice "Play sound" of the IDE for the notification group AI Agent Dashboard: agents that ask or finish (Settings | Appearance & Behavior | Notifications), which the page of the IDE shows too, so the two agree. Its tooltip is "Mute agent notifications" or "Unmute agent notifications". It is hidden when the IDE has no such choice that the plugin can read.
-- **The gear** opens Quick Settings: the check items "Restore the terminal layout after a restart" and "Highlight terminals that need you", with the same texts as on the settings page, and All Settings…, which opens the page. A click on a check item changes the option at once, and the menu stays open (see Settings and storage).
+- **The gear** opens Quick Settings: the check items "Restore the terminal layout after a restart" and "Highlight the current project and waiting terminals" (its text is not the one of the page, see Settings and storage), and All Settings…, which opens the page. A click on a check item changes the option at once, and the menu stays open (see Settings and storage).
 
 ## Sessions and agents in the menu of a project
 
@@ -193,7 +195,7 @@ At the top of the menu of a project, each part under its own title:
   newest sessions, which also shows the sessions that run now. An agent without a session has only New Session; an agent that was not found has
   its sessions and no New Session.
 
-Then come the other items of the menu, such as Hide Project. A project without an installed agent, without a session and without something to
+Then come the other items of the menu, such as Change Project Color and Hide Project. A project without an installed agent, without a session and without something to
 restore has only them, and no title. A project whose terminals run on another machine (WSL, a remote host, a container) has no Agents part:
 a session started here would not run where the project is.
 
@@ -732,8 +734,8 @@ mark the terminals themselves; the flash marks the row.
 ## Settings and storage
 
 The settings page is Settings | Tools | AI Agent Dashboard. The gear in the title of the panel, the last button, opens Quick Settings, a short menu with the
-on/off options that you may want to change at work (the restore of the terminal layout and "Highlight terminals that need you", in this order) as check items, with the same texts as on the page; a click
-changes the option at once and the menu stays open. The last item, All Settings…, opens the page. "Highlight terminals that need you" is on by default; it turns off all the frames (the state frames and the blue frame of the focus) and all the flashes (of rows and of frames) at once; the marks of the states stay. A file of an earlier version that had the two options of the frames and of the flashes is read once: the highlight is on unless both were off. The Queue and the sound have no option of the plugin: the Queue is turned off by the button Hide Queue, whose choice is stored, and the sound is the button Mute, see The title of the panel. "Restore the terminal layout after a restart" is on by default; when it is off, the plugin does not change the layout of the Terminal tool window at the start of the IDE and does not store it. The option to open and close the panel in all
+on/off options that you may want to change at work as check items: "Restore the terminal layout after a restart" and "Highlight the current project and waiting terminals", in this order. A click
+changes the option at once and the menu stays open. The second item switches the two highlight options of the page, "Highlight terminals that need you" and "Highlight the current project with its color": it is checked while at least one of them is on, a click on it when it is checked turns both off and remembers which were on, and a click when it is not checked brings back what was on, or turns both on when nothing is remembered (for example both were turned off on the page). A change of either option on the page forgets the choice, which is kept across IDE restarts. The last item, All Settings…, opens the page. "Highlight terminals that need you" is on by default; it turns off all the frames (the state frames and the blue frame of the focus) and all the flashes (of rows and of frames) at once; the marks of the states stay. "Highlight the current project with its color" is on by default; it turns off the card of the current project in the panel (see The panel), and nothing else: the icons keep their colors, and Change Project Color stays in the menu of a project row. A file of an earlier version that had the two options of the frames and of the flashes is read once: the highlight is on unless both were off. The Queue and the sound have no option of the plugin: the Queue is turned off by the button Hide Queue, whose choice is stored, and the sound is the button Mute, see The title of the panel. "Restore the terminal layout after a restart" is on by default; when it is off, the plugin does not change the layout of the Terminal tool window at the start of the IDE and does not store it. The option to open and close the panel in all
 project windows, the programs of the agents and the hooks, which need your consent, are only on the page.
 
 Collapsing or expanding a project applies to all project windows and is kept across

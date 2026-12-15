@@ -35,7 +35,10 @@ class AiAgentDashboardToolWindowFactory :
         content.icon = AiAgentDashboardIcons.ToolWindow
         content.putUserData(ToolWindow.SHOW_CONTENT_ICON, true)
         content.putUserData(Content.SIMPLIFIED_TAB_RENDERING_KEY, true)
-        val panel = AiAgentDashboardPanel(service<AiAgentDashboardModel>(), AiAgentDashboardModel.entryOf(project).id, content)
+        val panel =
+            AiAgentDashboardPanel(service<AiAgentDashboardModel>(), AiAgentDashboardModel.entryOf(project).id, content, projectColour = {
+                ProjectIconColour.of(project)
+            })
         content.component = panel
         // Activating the tool window puts the focus in the columns.
         content.setPreferredFocusableComponent(panel.columns)

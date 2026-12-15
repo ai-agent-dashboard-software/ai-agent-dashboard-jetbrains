@@ -528,37 +528,39 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
 
         fun problems(html: String) = notesProblems(read(html))
 
-        assertEquals(emptyList<String>(), problems("<p>Changes since the first release.</p><ul>${items(3)}</ul>"))
-        assertEquals(emptyList<String>(), problems("<p>Changes since the first release.</p><ul>${items(1)}</ul>"))
-        assertEquals(emptyList<String>(), problems("<p>Changes since the first release.</p>\n<ul>${items(3)}</ul>\n"))
-        assertTrue("a heading with the same text", problems("<h3>Changes since the first release.</h3><ul>${items(3)}</ul>").isNotEmpty())
+        assertEquals(emptyList<String>(), problems("<p>New in this version.</p><ul>${items(3)}</ul>"))
+        assertEquals(emptyList<String>(), problems("<p>New in this version.</p><ul>${items(1)}</ul>"))
+        assertEquals(emptyList<String>(), problems("<p>New in this version.</p>\n<ul>${items(3)}</ul>\n"))
+        assertTrue("a heading with the same text", problems("<h3>New in this version.</h3><ul>${items(3)}</ul>").isNotEmpty())
         assertTrue(
             "an extra paragraph before the list",
-            problems("<p>Changes since the first release.</p><p>More.</p><ul>${items(3)}</ul>").isNotEmpty(),
+            problems("<p>New in this version.</p><p>More.</p><ul>${items(3)}</ul>").isNotEmpty(),
         )
         assertTrue(
             "an extra paragraph before the first",
-            problems("<p>More.</p><p>Changes since the first release.</p><ul>${items(3)}</ul>").isNotEmpty(),
+            problems("<p>More.</p><p>New in this version.</p><ul>${items(3)}</ul>").isNotEmpty(),
         )
-        assertTrue("text beside the items", problems("<p>Changes since the first release.</p><ul>Extra text${items(3)}</ul>").isNotEmpty())
+        assertTrue("text beside the items", problems("<p>New in this version.</p><ul>Extra text${items(3)}</ul>").isNotEmpty())
         assertEquals(
             "another text",
-            listOf("the opening is not 'Changes since the first release.'"),
+            listOf("the opening is not 'New in this version.'"),
             problems("<p>Second release.</p><ul>${items(3)}</ul>"),
         )
-        assertEquals("no items", listOf("0 items"), problems("<p>Changes since the first release.</p><ul></ul>"))
-        assertEquals("four items", listOf("4 items"), problems("<p>Changes since the first release.</p><ul>${items(4)}</ul>"))
-        assertTrue("an ordered list", problems("<p>Changes since the first release.</p><ol>${items(3)}</ol>").isNotEmpty())
+        assertEquals("no items", listOf("0 items"), problems("<p>New in this version.</p><ul></ul>"))
+        assertEquals("four items", listOf("4 items"), problems("<p>New in this version.</p><ul>${items(4)}</ul>"))
+        assertTrue("an ordered list", problems("<p>New in this version.</p><ol>${items(3)}</ol>").isNotEmpty())
         assertEquals(
             "a version",
             listOf("a version number"),
-            problems("<p>Changes since the first release.</p><ul>${items(2)}<li>0.13.5 - old.</li></ul>"),
+            problems("<p>New in this version.</p><ul>${items(2)}<li>0.13.5 - old.</li></ul>"),
         )
         val long = "<li>${"x".repeat(210)}</li>".repeat(3)
-        assertEquals("too long", listOf("665 characters"), problems("<p>Changes since the first release.</p><ul>$long</ul>"))
+        val longNotes = "<p>New in this version.</p><ul>$long</ul>"
+        assertEquals("too long", listOf("${read(longNotes).text.length} characters"), problems(longNotes))
+        assertTrue("more than 600", read(longNotes).text.length > 600)
         assertTrue(
             "a comment is not a line",
-            problems("<p>Changes since the first release.</p><ul>${items(3)}<!-- ${"x".repeat(700)} --></ul>").isEmpty(),
+            problems("<p>New in this version.</p><ul>${items(3)}<!-- ${"x".repeat(700)} --></ul>").isEmpty(),
         )
     }
 
@@ -722,7 +724,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         return problems
     }
 
-    /** What is wrong with the change notes: the shape, the opening "Changes since the first release.", 1 to 3 items, 600 characters, no version (CN-2). */
+    /** What is wrong with the change notes: the shape, the opening "New in this version.", 1 to 3 items, 600 characters, no version (CN-2). */
     private fun notesProblems(listing: Listing): List<String> {
         val problems = listing.problems.toMutableList()
         if (listing.opening != NOTES_OPENING) problems += "the opening is not '$NOTES_OPENING'"
@@ -830,8 +832,8 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "Puts the Queue first in the plugin description and README"
-        const val NOTES_OPENING = "Changes since the first release."
+        const val NOTES_ITEM = "Prefer it plain? Turn the color off in the settings"
+        const val NOTES_OPENING = "New in this version."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")
         val NOTES_STATE_AGENTS = STATE_AGENTS + listOf("Antigravity", "Kimi Code")

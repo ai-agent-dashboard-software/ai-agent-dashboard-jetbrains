@@ -151,17 +151,66 @@ class AiAgentDashboardSettingsTest {
         val toggles = AiAgentDashboardSettings().toggles
 
         assertEquals(
-            listOf("settings.highlight", "settings.restoreLayout", "settings.panelInAllWindows"),
+            listOf("settings.highlight", "settings.currentProjectColour", "settings.restoreLayout", "settings.panelInAllWindows"),
             toggles.map { it.textKey },
         )
-        assertEquals(listOf(true, true, false), toggles.map { it.inQuickMenu })
+        assertEquals(listOf(true, false, true, false), toggles.map { it.inQuickMenu })
         assertEquals(
-            "the place in the menu: the restore of the layout, the highlight; the queue has a button of its own and no option on the page",
-            listOf(1, 0, null),
+            "the place in the menu: the restore of the layout, the highlight (which also switches the colour of the project); the queue has a button of its own and no option on the page",
+            listOf(1, null, 0, null),
             toggles.map {
                 it.quickMenuPlace
             },
         )
+    }
+
+    @Test
+    fun `the colour of the current project is on by default, and the default is not written to the file`() {
+        val settings = AiAgentDashboardSettings()
+
+        assertTrue(settings.currentProjectColour)
+        assertTrue(XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!.attributes.isEmpty())
+    }
+
+    @Test
+    fun `the colour of the current project off is written and read back, and a file without the attribute means on`() {
+        val settings = AiAgentDashboardSettings()
+        settings.currentProjectColour = false
+
+        val element = XmlSerializer.serialize(settings.state, SkipDefaultsSerializationFilter())!!
+        assertEquals(mapOf("currentProjectColour" to "false"), written(settings))
+        val fresh = AiAgentDashboardSettings()
+        fresh.loadState(XmlSerializer.deserialize(element, AiAgentDashboardSettings.State::class.java))
+        assertEquals(false, fresh.currentProjectColour)
+        assertTrue(fresh.highlight)
+
+        val old = AiAgentDashboardSettings()
+        old.loadState(
+            XmlSerializer.deserialize(
+                org.jdom.Element("State").setAttribute("highlight", "false"),
+                AiAgentDashboardSettings.State::class.java,
+            ),
+        )
+        assertTrue("a file of an earlier version has no such attribute", old.currentProjectColour)
+        assertEquals(false, old.highlight)
+    }
+
+    @Test
+    fun `the colour of the current project is told to the listeners in both directions and is independent of the highlight`() {
+        val settings = AiAgentDashboardSettings()
+        val parent = Disposer.newDisposable()
+        var told = 0
+        settings.onChanged(parent) { told++ }
+
+        settings.currentProjectColour = false
+        settings.currentProjectColour = false
+        assertEquals(1, told)
+        assertTrue("the highlight is another option", settings.highlight)
+        settings.currentProjectColour = true
+        assertEquals(2, told)
+        settings.highlight = false
+        assertTrue(settings.currentProjectColour)
+        Disposer.dispose(parent)
     }
 
     @Test

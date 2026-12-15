@@ -61,7 +61,7 @@ class QuickSettingsGroup :
 // A check item of one on/off option: it shows the value and changes it, and keeps the menu open.
 internal class ToggleSettingAction(
     private val toggle: ToggleSetting,
-) : ToggleAction(AiAgentDashboardBundle.message(toggle.textKey)),
+) : ToggleAction(AiAgentDashboardBundle.message(toggle.quickMenuTextKey)),
     DumbAware {
     private val marked = toggle.quickMenuIcon?.let { CheckedIcon(it, checked = true) }
     private val unmarked = toggle.quickMenuIcon?.let { CheckedIcon(it, checked = false) }
@@ -71,15 +71,15 @@ internal class ToggleSettingAction(
     override fun update(e: AnActionEvent) {
         super.update(e)
         e.presentation.keepPopupOnPerform = KeepPopupOnPerform.Always
-        showState(e.presentation, if (toggle.get()) marked else unmarked)
+        showState(e.presentation, if (toggle.quickGet()) marked else unmarked)
     }
 
-    override fun isSelected(e: AnActionEvent): Boolean = toggle.get()
+    override fun isSelected(e: AnActionEvent): Boolean = toggle.quickGet()
 
     override fun setSelected(
         e: AnActionEvent,
         state: Boolean,
-    ) = toggle.set(state)
+    ) = toggle.quickSet(state)
 }
 
 // The last item: the settings dialog of the IDE, on the page of the plugin, for the project of the window of the menu.

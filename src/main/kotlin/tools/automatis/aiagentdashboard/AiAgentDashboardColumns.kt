@@ -350,6 +350,47 @@ internal class AiAgentDashboardColumns(
         screenScale = JBUIScale.sysScale(this)
     }
 
+    /**
+     * The tint of the card of the block of the project of this window, or null for no card: the colour of the project on the background of the
+     * theme, see [PanelTint]. A change gives it to the block and paints the view again.
+     */
+    internal var cardTint: Color? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            for (block in blocks) block.card = cardOf(block.key)
+            repaint()
+        }
+
+    private fun cardOf(key: Any): Color? = if (key == currentProjectId) cardTint else null
+
+    // The card that the layout left as it was last, so that a block that moves or changes its size has the old card painted over.
+    private var laidOutCard: Rectangle? = null
+
+    /**
+     * The card of the block of the project of this window in the coordinates of the view, or null while there is none: the project is not listed
+     * (hidden, or left out by Focus Mode) or there is no tint. It is the block, one row of a collapsed project or the header with its rows,
+     * inflated by [CURRENT_CARD_INSET_X] and [CURRENT_CARD_INSET_Y], which is less than the padding of the column and the gap between two blocks,
+     * so it touches no line between the columns, no other block and no card of the Queue.
+     */
+    internal fun currentCard(): Rectangle? {
+        if (cardTint == null) return null
+        val block = blocks.firstOrNull { it.card != null } ?: return null
+        val x = JBUI.scale(CURRENT_CARD_INSET_X)
+        val y = JBUI.scale(CURRENT_CARD_INSET_Y)
+        return Rectangle(block.x - x, block.y - y, block.width + 2 * x, block.height + 2 * y)
+    }
+
+    /** Paints the old place of the card and its new one again after a layout that moved or resized it, so that no part of the old card stays. */
+    internal fun repaintCardAfterLayout() {
+        val now = currentCard()
+        val old = laidOutCard
+        if (now == old) return
+        laidOutCard = now
+        old?.let { repaint(it) }
+        now?.let { repaint(it) }
+    }
+
     init {
         background = JBUI.CurrentTheme.Tree.BACKGROUND
         foreground = JBUI.CurrentTheme.Tree.FOREGROUND
@@ -984,7 +1025,7 @@ internal class AiAgentDashboardColumns(
                 listOfNotNull(queueBlock) + projectBlocks,
                 BlockSpec::key,
                 ProjectBlock::key,
-                { ProjectBlock(it.key) },
+                { ProjectBlock(it.key).also { block -> block.card = cardOf(block.key) } },
             ) { block, blockSpec ->
                 val rowsChanged =
                     syncComponents(
@@ -1172,9 +1213,25 @@ internal class AiAgentDashboardColumns(
         } else {
             super.paintComponent(g)
         }
+        paintCurrentCard(g)
         paintQueueCard(g)
         g.color = JBUI.CurrentTheme.ToolWindow.headerBorderBackground()
         for (line in separators()) g.fillRect(line.x, line.y, line.width, line.height)
+    }
+
+    // The block of the project of this window stands on a card of the tint of its project, in the shape of the card of the Queue block: the rounded
+    // rectangle of [currentCard], painted under the rows, with the edges smoothed.
+    private fun paintCurrentCard(g: Graphics) {
+        val card = currentCard() ?: return
+        val g2 = g.create() as Graphics2D
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val arc = JBUI.scale(CARD_ARC)
+            g2.color = cardTint
+            g2.fillRoundRect(card.x, card.y, card.width, card.height, arc, arc)
+        } finally {
+            g2.dispose()
+        }
     }
 
     // The Queue block stands on a card: a rounded rectangle with the background of the block and a border of the colour of the lines between the columns,
@@ -1330,8 +1387,53 @@ internal class ProjectBlock(
         isFocusable = false
     }
 
+    /**
+     * The colour of the card of the block, which is the block of the project of the window while it is tinted, and null for every other block. The
+     * view paints the card, which is the block and a little more, with rounded corners. The block is opaque in the same colour, so the rows
+     * read their marks against it as against the Queue block; the block lies inside the rounded corners, so it covers none of the card's edge.
+     */
+    var card: Color? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            isOpaque = key === QueueGroup || value != null
+            repaint()
+        }
+
+    // The fills of the rows on the card, see [cardFill]: made again only when the card or the fill of the theme (opaque, red, green and blue in one number) is not
+    // the one that they were made for.
+    private var fillsOfCard = 0
+    private var fillsOfPlatform = 0
+    private var fillsOfForeground = 0
+    private var selectionFill: Color? = null
+    private var hoverFill: Color? = null
+
+    /** The fill of the selected row, or of the row under the pointer, on the [card], for the [platform] fill of the theme that is on the view. */
+    fun cardFill(
+        card: Color,
+        platform: Int,
+        foreground: Int,
+        selected: Boolean,
+    ): Color {
+        val selection = selectionFill
+        if (selection == null || fillsOfCard != card.rgb || fillsOfPlatform != platform || fillsOfForeground != foreground) {
+            val made = PanelTints.selection(card, Color(platform), Color(foreground))
+            selectionFill = made
+            hoverFill = PanelTints.hover(card, made)
+            fillsOfCard = card.rgb
+            fillsOfPlatform = platform
+            fillsOfForeground = foreground
+        }
+        return checkNotNull(if (selected) selectionFill else hoverFill)
+    }
+
     // The colour follows the theme at each paint.
-    override fun getBackground(): Color? = if (key === QueueGroup) QueueLook.background(panelBackground()) else super.getBackground()
+    override fun getBackground(): Color? =
+        when {
+            key === QueueGroup -> QueueLook.background(panelBackground())
+            card != null -> card
+            else -> super.getBackground()
+        }
 
     // The background that the view of the columns paints, which the Queue block is told apart from.
     private fun panelBackground(): Color = parent?.background ?: JBUI.CurrentTheme.Tree.BACKGROUND
@@ -1856,13 +1958,15 @@ internal class ColumnRow(
         val highlight =
             when {
                 marked -> {
-                    JBUI.CurrentTheme.Tree.Selection
-                        .background(false)
+                    cardFill(selected = true)
+                        ?: JBUI.CurrentTheme.Tree.Selection
+                            .background(false)
                 }
 
                 hovered -> {
-                    JBUI.CurrentTheme.Tree.Hover
-                        .background(false)
+                    cardFill(selected = false)
+                        ?: JBUI.CurrentTheme.Tree.Hover
+                            .background(false)
                 }
 
                 else -> {
@@ -1903,6 +2007,24 @@ internal class ColumnRow(
         val area = arrowArea()
         val x = area.first + (arrowPlaceWidth() - arrowIcon.iconWidth) / 2
         arrowIcon.paintIcon(this, g, x, (height - arrowIcon.iconHeight) / 2)
+    }
+
+    // The fill of a row on the card of its block, made from the card and from the fill that the theme gives a selected row, see [PanelTints.selection];
+    // null for a row that is not on a card, which has the fill of the theme. The fill of the theme can be translucent (a white of 8%): it is the fill as
+    // it is on the background of the view, so it is composed over it first, and then only its colour is read. The block keeps the fills while neither the
+    // card nor that colour changes, so a paint computes nothing.
+    internal fun cardFill(selected: Boolean): Color? {
+        val block = parent as? ProjectBlock ?: return null
+        val card = block.card ?: return null
+        val behind = parent?.parent?.let { HarnessMarks.paintedBackground(it) } ?: JBUI.CurrentTheme.Tree.BACKGROUND.rgb
+        val platform =
+            HarnessMarks.composite(
+                JBUI.CurrentTheme.Tree.Selection
+                    .background(false)
+                    .rgb,
+                behind,
+            )
+        return block.cardFill(card, platform, foreground?.rgb ?: JBUI.CurrentTheme.Tree.FOREGROUND.rgb, selected)
     }
 
     // The rounded area of the row in [colour], the shape of the highlight of a tree row. Nothing is painted for a row that has no colour.
@@ -2032,6 +2154,11 @@ private const val COLUMN_PADDING = 12
 private const val CARD_INSET = 6
 private const val CARD_ARC = 10
 
+// Unscaled pixels: how far the card of the block of the project of this window reaches beyond its block. The column has a padding of
+// COLUMN_PADDING on each side and two blocks of a column have BLOCK_GAP between them, so the card stays clear of both.
+private const val CURRENT_CARD_INSET_X = 6
+private const val CURRENT_CARD_INSET_Y = 4
+
 // Unscaled pixels: the narrowest column.
 private const val MIN_COLUMN = 220
 
@@ -2145,6 +2272,7 @@ private class ColumnsLayout : LayoutManager {
 
     override fun layoutContainer(parent: Container) {
         arrange(parent, place = true)
+        (parent as? AiAgentDashboardColumns)?.repaintCardAfterLayout()
         (parent as? AiAgentDashboardColumns)?.followPointerAfterLayout()
     }
 
