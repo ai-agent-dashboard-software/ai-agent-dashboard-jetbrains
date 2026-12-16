@@ -11,6 +11,8 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBPanelWithEmptyText
+import com.intellij.ui.components.JBScrollBar
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.paint.RectanglePainter
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
@@ -51,17 +53,21 @@ import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.HierarchyBoundsAdapter
 import java.awt.event.HierarchyEvent
+import java.awt.event.HierarchyListener
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.JScrollBar
 import javax.swing.JScrollPane
 import javax.swing.JTextField
 import javax.swing.JViewport
 import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
+import javax.swing.event.ChangeListener
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -144,6 +150,11 @@ import kotlin.math.min
  * with one column. No project and no terminal is dropped in the block, and no terminal is dragged out of it.
  * The user changes the width of the Queue column by dragging the edge of its card, see [QueueResizing]; the layout shares the rest of
  * the width among the project columns as without the Queue, see [planQueueColumns]. Nothing changes with one column.
+ *
+ * **Two scrolls.** While the Queue has a column of its own, the projects scroll in the scroll pane and the Queue does not move with them: its card is as high as the visible part of the
+ * view, and its block stands at the top of that part, see [placeQueue]. The rows of a Queue that is taller than the card scroll in it, with a scroll bar of its own, see [queueScrollBar],
+ * and the wheel over its column scrolls only it, see [scrollQueueByWheel]. Each area takes its scroll range from its own content: only the project columns decide the height of the view. With one column the Queue is a
+ * block of the list and scrolls with it.
  *
  * The view collects the flows on the EDT in coroutines that are cancelled when [parentDisposable] is disposed; the job of the times is one
  * of them.
@@ -296,15 +307,39 @@ internal class AiAgentDashboardColumns(
             override fun ancestorResized(event: HierarchyEvent) = followPointer()
         }
 
+    // The viewport that the view is in, which tells that it scrolled or changed its size, so that the Queue column is put in the visible part again at once.
+    private var pinnedTo: JViewport? = null
+    private val viewportListener = ChangeListener { placeQueue() }
+
+    /**
+     * The scroll bar of the Queue column: the platform's, inside the column at the right edge of its card, visible only while the rows of the Queue are
+     * taller than the card. It is the first child of the view, so that it is painted over the blocks, and it is laid out with the Queue block, see [placeQueue]. Its model is the
+     * scroll position of the Queue, see [queueScrollOffset].
+     */
+    internal val queueScrollBar: JBScrollBar = QueueScrollBar()
+
+    // How far the rows of the Queue block are scrolled up, in pixels: always between 0 and what the rows need beyond the card. Zero without a column of its own.
+    private var queueScroll = 0
+
+    // True while the layout writes the model of the bar, so that its own change is not taken for the user's.
+    private var settingBar = false
+
     /** The blocks: the Queue block first when it is listed, then the projects in their order. */
-    internal val blocks: List<ProjectBlock> get() = components.map { it as ProjectBlock }
+    internal val blocks: List<ProjectBlock> get() = components.filterIsInstance<ProjectBlock>()
+
+    // The first child of the view is the scroll bar of the Queue, see [queueScrollBar]: it is painted over the blocks, and the blocks are the children after it.
+    private val firstBlock: Int get() = if (queueScrollBar.parent === this) 1 else 0
+
+    /** The number of the blocks, which are the children of the view after the scroll bar of the Queue. */
+    internal val blockCount: Int get() = componentCount - firstBlock
+
+    /** The block with the number [index] in the order of the blocks. */
+    internal fun blockAt(index: Int): ProjectBlock = getComponent(firstBlock + index) as ProjectBlock
 
     /** The Queue block, or null while it is not listed. It is always the first component, whatever its side, see [ColumnsLayout]. */
     internal val queueBlock: ProjectBlock? get() =
-        if (componentCount >
-            0
-        ) {
-            (getComponent(0) as ProjectBlock).takeIf { it.key === QueueGroup }
+        if (blockCount > 0) {
+            blockAt(0).takeIf { it.key === QueueGroup }
         } else {
             null
         }
@@ -342,12 +377,31 @@ internal class AiAgentDashboardColumns(
         set(value) {
             if (field == value) return
             field = value
-            for (block in components) for (row in (block as ProjectBlock).components) (row as ColumnRow).markScale = value
+            for (block in blocks) for (row in block.components) (row as ColumnRow).markScale = value
         }
 
     override fun addNotify() {
         super.addNotify()
         screenScale = JBUIScale.sysScale(this)
+    }
+
+    // The view finds out which viewport it is in when it is added to one, which needs no window: the viewport tells the view that it scrolled or changed its size.
+    private val parentListener =
+        HierarchyListener { event ->
+            if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L && event.changed === this) pinTo(parent as? JViewport)
+        }
+
+    private fun pinTo(viewport: JViewport?) {
+        if (viewport === pinnedTo) return
+        pinnedTo?.removeChangeListener(viewportListener)
+        pinnedTo = viewport
+        viewport?.let {
+            // The Queue column stands still while the projects scroll, which a viewport that copies the pixels it keeps (the blit mode) cannot show: it would
+            // move the pixels of the Queue with the projects until the next paint. The view paints in full after every scroll.
+            it.scrollMode = JViewport.SIMPLE_SCROLL_MODE
+            it.addChangeListener(viewportListener)
+        }
+        placeQueue()
     }
 
     /**
@@ -397,6 +451,16 @@ internal class AiAgentDashboardColumns(
         border = JBUI.Borders.empty(TOP_PADDING, 0, BOTTOM_PADDING, 0)
         // The tooltip of a row is found by the position of the pointer.
         val toolTips = ToolTipTracking(this)
+        addHierarchyListener(parentListener)
+        queueScrollBar.isVisible = false
+        queueScrollBar.model.addChangeListener {
+            if (!settingBar && queueScrollBar.model.value != queueScroll) {
+                queueScroll = queueScrollBar.model.value.coerceIn(0, queueScrollLimit())
+                placeQueue()
+            }
+        }
+        // The first child: the bar is painted over the Queue block, which stands under it.
+        add(queueScrollBar, 0)
         addMouseListener(hoverListener)
         addMouseMotionListener(hoverListener)
         addComponentListener(viewMovedListener)
@@ -407,6 +471,8 @@ internal class AiAgentDashboardColumns(
             toolTips.release()
             removeMouseListener(hoverListener)
             removeMouseMotionListener(hoverListener)
+            removeHierarchyListener(parentListener)
+            pinTo(null)
             removeComponentListener(viewMovedListener)
             removeHierarchyBoundsListener(ancestorBoundsListener)
         }
@@ -500,7 +566,7 @@ internal class AiAgentDashboardColumns(
 
     /** Looks at the time of the wait of every terminal row and repaints the rows whose text changed. The job of the view calls it. */
     internal fun refreshWaits() {
-        for (block in components) for (row in (block as ProjectBlock).components) (row as ColumnRow).refreshWait()
+        for (block in blocks) for (row in block.components) (row as ColumnRow).refreshWait()
     }
 
     /** The row at the point ([x], [y]) of the view, or null when no row is there. */
@@ -653,8 +719,8 @@ internal class AiAgentDashboardColumns(
         var target: ProjectBlock? = null
         var targetIndex = -1
         var nextTop = -1
-        for (index in 0 until componentCount) {
-            val block = getComponent(index) as ProjectBlock
+        for (index in 0 until blockCount) {
+            val block = blockAt(index)
             if (block.key is String) last = block
             if (point.x < block.x || point.x >= block.x + block.width) continue
             if (block.y <= point.y) {
@@ -687,7 +753,7 @@ internal class AiAgentDashboardColumns(
             return positionAtEdge(last, right = true, beforeProjectId = null)
         }
         if (point.x < target.x + target.width / 2) return positionAtEdge(target, right = false, beforeProjectId = key)
-        val next = if (targetIndex + 1 < componentCount) getComponent(targetIndex + 1) as ProjectBlock else null
+        val next = if (targetIndex + 1 < blockCount) blockAt(targetIndex + 1) else null
         return positionAtEdge(target, right = true, beforeProjectId = next?.key as? String)
     }
 
@@ -697,8 +763,8 @@ internal class AiAgentDashboardColumns(
      */
     internal fun queueHasOwnColumn(): Boolean {
         val queue = queueBlock ?: return false
-        if (componentCount < 2) return false
-        for (index in 1 until componentCount) if (getComponent(index).x == queue.x) return false
+        if (blockCount < 2) return false
+        for (index in 1 until blockCount) if (blockAt(index).x == queue.x) return false
         return true
     }
 
@@ -721,14 +787,158 @@ internal class AiAgentDashboardColumns(
         val inset = JBUI.scale(CARD_INSET)
         if (queueHasOwnColumn()) {
             val padding = JBUI.scale(COLUMN_PADDING)
-            return Rectangle(
-                queue.x - padding + inset,
-                inset,
-                queue.width + 2 * padding - 2 * inset,
-                max(height, queue.y + queue.height + inset) - 2 * inset,
-            )
+            val (top, visibleHeight) = visibleSpan()
+            val columnWidth = queue.width + 2 * padding - 2 * inset
+            return Rectangle(queue.x - padding + inset, top + inset, columnWidth, max(visibleHeight - 2 * inset, 1))
         }
         return Rectangle(inset, max(queue.y - inset, 0), max(width - 2 * inset, 1), queue.height + 2 * inset)
+    }
+
+    /**
+     * Gives the wheel event [event], which is at [point] in the coordinates of the view, to the Queue when [point] is in the column of the Queue while the Queue has a column of its
+     * own; returns whether it did. The event is consumed then, also when the Queue fits or is at its end, so that the wheel over the Queue never moves the projects. The scroll pane of the
+     * projects asks first, see [ProjectsScrollPane]: the view takes no wheel events itself, because AWT passes a wheel event to the parents of a component only when the component takes none.
+     * A horizontal movement, which comes as the wheel with Shift, scrolls nothing: the Queue scrolls only vertically.
+     */
+    internal fun scrollQueueByWheel(
+        event: MouseWheelEvent,
+        point: Point,
+    ): Boolean {
+        if (!queueHasOwnColumn() || !queueColumnContains(point.x)) return false
+        if (queueScrolls() && !event.isShiftDown && !queueScrollBar.handleMouseWheelEvent(event)) {
+            // The bar does not take the event, which it does not while the view is not showing or the smooth scrolling is off: scroll by the amount that the event asks.
+            val step =
+                if (event.scrollType == MouseWheelEvent.WHEEL_UNIT_SCROLL) {
+                    event.unitsToScroll * JBUI.CurrentTheme.Tree.rowHeight()
+                } else {
+                    event.wheelRotation * queueArea()
+                }
+            if (step != 0) scrollQueueTo(queueScroll + step)
+        }
+        event.consume()
+        return true
+    }
+
+    /** How far the rows of the Queue are scrolled up now, in pixels, which is at most [queueScrollRange]. */
+    internal val queueScrollOffset: Int get() = queueScroll
+
+    /** What the rows of the Queue need beyond the height of its card: how far they can be scrolled. Zero while the Queue fits or has no column of its own. */
+    internal val queueScrollRange: Int get() = queueScrollLimit()
+
+    /** Whether the Queue scrolls on its own, which is while its rows are taller than its card. */
+    internal fun queueScrolls(): Boolean = queueHasOwnColumn() && queueScrollLimit() > 0
+
+    /** Scrolls the rows of the Queue to [offset] pixels, cut to the range. Nothing else is scrolled. */
+    internal fun scrollQueueTo(offset: Int) {
+        val clamped = offset.coerceIn(0, queueScrollLimit())
+        if (clamped == queueScroll) return
+        queueScroll = clamped
+        placeQueue()
+    }
+
+    /** Scrolls the Queue as little as it takes to show the part [rect] of its block, which is in the coordinates of the block. A request of a row that is cut. */
+    internal fun revealInQueue(rect: Rectangle) {
+        val queue = queueBlock ?: return
+        when {
+            rect.y < 0 -> scrollQueueTo(queueScroll + rect.y)
+            rect.y + rect.height > queue.height -> scrollQueueTo(queueScroll + rect.y + rect.height - queue.height)
+        }
+    }
+
+    // The top of the visible part of the view and its height: the part that the viewport shows, or the whole view without one.
+    private fun visibleSpan(): Pair<Int, Int> {
+        val viewport = parent as? JViewport ?: return 0 to height
+        return viewport.viewPosition.y to viewport.extentSize.height
+    }
+
+    // The height of the room that the rows of the Queue have: the visible part of the view less the padding at its top and at its bottom.
+    private fun queueArea(): Int = max(visibleSpan().second - insets.top - insets.bottom, 1)
+
+    private fun queueScrollLimit(): Int {
+        val queue = queueBlock?.takeIf { queueHasOwnColumn() } ?: return 0
+        return max(queue.preferredSize.height - queueArea(), 0)
+    }
+
+    // The bar of the Queue lies over the Queue block, the card and the margin of the card, so while it is shown the view does not tile its children: a repaint of a row or of the block, which is
+    // opaque, would otherwise start at the block and paint over the bar, and the bar would be gone until something paints it again.
+    override fun isOptimizedDrawingEnabled(): Boolean = !queueScrollBar.isVisible
+
+    // The room that the bar of the Queue takes from its rows, which is the width of the bar while the bar is opaque, as the bar of the projects is, and nothing while it floats.
+    private fun queueBarRoom(): Int = if (barsTakeRoom()) queueScrollBar.preferredSize.width else 0
+
+    // Whether the scroll bar of the projects is opaque, which the look of the system decides (the macOS that always shows the bars does) and the Queue follows.
+    private fun barsLookOpaque(): Boolean =
+        (SwingUtilities.getAncestorOfClass(JScrollPane::class.java, this) as? JScrollPane)?.let {
+            it.verticalScrollBar?.isOpaque == true ||
+                verticalBarTakesRoom(it)
+        } ==
+            true
+
+    // Whether the scroll bar of the projects takes room, which the Queue follows, so that its bar looks as the one next to it.
+    private fun barsTakeRoom(): Boolean =
+        (SwingUtilities.getAncestorOfClass(JScrollPane::class.java, this) as? JScrollPane)?.let(::verticalBarTakesRoom) == true
+
+    /**
+     * Puts the Queue column in the visible part of the view, which is the part that the viewport shows: the card is as high as that part less its inset at the top
+     * and at the bottom, the Queue block stands in it at the top of the visible part, as high as its rows or as the room it has, and the rows are shifted up by the scroll
+     * position of the Queue, which is cut to what the rows need. The bar of the Queue is shown while they need something. The layout calls it, and so does every
+     * change of the viewport, so the column does not move while the projects scroll, and the projects do not move while the Queue scrolls. Without a column of
+     * its own for the Queue, the Queue block is a block of the list and nothing is done.
+     */
+    internal fun placeQueue() {
+        val queue = queueBlock
+        if (queue == null || !queueHasOwnColumn()) {
+            queueScroll = 0
+            queueScrollBar.isVisible = false
+            queue?.let {
+                it.scrollOffset = 0
+                it.rightRoom = 0
+            }
+            return
+        }
+        val top = visibleSpan().first
+        val area = queueArea()
+        val content = queue.preferredSize.height
+        val limit = max(content - area, 0)
+        queueScroll = queueScroll.coerceIn(0, limit)
+        val scrolls = limit > 0
+        // The bar looks as the one of the projects, which the look of the system sets: a bar that is not opaque paints its thumb only while it is animated, as a floating bar does.
+        queueScrollBar.isOpaque = barsLookOpaque()
+        queue.scrollOffset = queueScroll
+        queue.rightRoom = if (scrolls) queueBarRoom() else 0
+        queue.setBounds(queue.x, top + insets.top, queue.width, min(content, area))
+        queue.doLayout()
+        val card = queueCard()
+        if (!scrolls || card == null) {
+            queueScrollBar.isVisible = false
+        } else {
+            val arc = JBUI.scale(CARD_ARC)
+            val width = queueScrollBar.preferredSize.width
+            queueScrollBar.unitIncrement = JBUI.CurrentTheme.Tree.rowHeight()
+            queueScrollBar.blockIncrement = area
+            settingBar = true
+            try {
+                queueScrollBar.model.setRangeProperties(queueScroll, min(area, content), 0, content, false)
+            } finally {
+                settingBar = false
+            }
+            queueScrollBar.setBounds(card.x + card.width - width - JBUI.scale(1), card.y + arc / 2, width, max(card.height - arc, 1))
+            queueScrollBar.isVisible = true
+        }
+        // The card follows the visible part of the view, and so do the pixels around the rows that moved.
+        repaintCardAfterLayout()
+        followPointerAfterLayout()
+    }
+
+    /**
+     * The x of the right edge of the area of the projects in the coordinates of the view, where their scroll bar stands: the right edge of the view, or the left edge of
+     * the column of the Queue while the Queue has a column of its own on the right, so that the bar is next to the Queue and not behind it. It is the whole width of the view, not the
+     * width less the right inset: on Windows and Linux the platform gives the view an inset of the width of a floating bar, so that the content does not lie under the bar, and the bar
+     * stands in that inset, as it does in a plain scroll pane.
+     */
+    internal fun projectAreaRight(): Int {
+        val queue = queueBlock?.takeIf { queueSide == QueueSide.RIGHT && queueHasOwnColumn() } ?: return width
+        return queue.x - JBUI.scale(COLUMN_PADDING)
     }
 
     /** The resizing of the Queue column by its edge, see [QueueResizing]. */
@@ -769,19 +979,21 @@ internal class AiAgentDashboardColumns(
     internal fun queueDropPositionAt(point: Point): DropPosition? {
         if (!queueHasOwnColumn()) return null
         val padding = JBUI.scale(COLUMN_PADDING)
-        val left = components.minOf { it.x } - padding
-        val right = components.maxOf { it.x + it.width } + padding
-        val bottom = components.maxOf { it.y + it.height }
+        val all = blocks
+        val left = all.minOf { it.x } - padding
+        val right = all.maxOf { it.x + it.width } + padding
         val side = if (point.x < (left + right) / 2) QueueSide.LEFT else QueueSide.RIGHT
         val thickness = JBUI.scale(DROP_LINE_THICKNESS)
         val x = if (side == QueueSide.LEFT) left else right
-        val line = visibleMarker(Rectangle(x - thickness / 2, insets.top, thickness, bottom - insets.top), visibleRect)
+        // The columns reach from the top to the bottom of the visible part: the Queue stands in it, and the projects fill the view.
+        val visible = visibleRect
+        val line = visibleMarker(Rectangle(x - thickness / 2, visible.y, thickness, visible.height), visible)
         return line?.let { DropPosition(null, it, side) }
     }
 
     /** Whether the layout stands all the blocks in one column, which is true also while there is no block. */
     private fun inOneColumn(): Boolean {
-        for (index in 1 until componentCount) if (getComponent(index).x != getComponent(0).x) return false
+        for (index in 1 until blockCount) if (blockAt(index).x != blockAt(0).x) return false
         return true
     }
 
@@ -806,8 +1018,8 @@ internal class AiAgentDashboardColumns(
         var beforeProjectId: String? = null
         var edge: ProjectBlock? = null
         var last: ProjectBlock? = null
-        for (index in 0 until componentCount) {
-            val block = getComponent(index) as ProjectBlock
+        for (index in 0 until blockCount) {
+            val block = blockAt(index)
             val key = block.key as? String ?: continue
             last = block
             val boundary = 2 * block.y - gap
@@ -1026,6 +1238,8 @@ internal class AiAgentDashboardColumns(
                 BlockSpec::key,
                 ProjectBlock::key,
                 { ProjectBlock(it.key).also { block -> block.card = cardOf(block.key) } },
+                firstBlock,
+                { it is ProjectBlock },
             ) { block, blockSpec ->
                 val rowsChanged =
                     syncComponents(
@@ -1150,22 +1364,26 @@ internal class AiAgentDashboardColumns(
         keyOf: (T) -> Any,
         componentKeyOf: (C) -> Any,
         create: (T) -> C,
+        first: Int = 0,
+        managed: (Component) -> Boolean = { true },
         update: (C, T) -> Unit,
     ): Boolean {
         var changed = false
         val newKeys = items.mapTo(HashSet(), keyOf)
         for (index in parent.componentCount - 1 downTo 0) {
-            if (componentKeyOf(parent.getComponent(index) as C) !in newKeys) {
+            val child = parent.getComponent(index)
+            if (managed(child) && componentKeyOf(child as C) !in newKeys) {
                 parent.remove(index)
                 changed = true
             }
         }
-        val existing = parent.components.associateBy { componentKeyOf(it as C) }
+        val existing = parent.components.filter(managed).associateBy { componentKeyOf(it as C) }
         items.forEachIndexed { index, item ->
             val component = (existing[keyOf(item)] as C?) ?: create(item)
             // Adding a child that is in the container already moves it.
-            if (index >= parent.componentCount || parent.getComponent(index) !== component) {
-                parent.add(component, index)
+            val place = first + index
+            if (place >= parent.componentCount || parent.getComponent(place) !== component) {
+                parent.add(component, place)
                 changed = true
             }
             update(component, item)
@@ -1180,14 +1398,15 @@ internal class AiAgentDashboardColumns(
      * bottom, so that they line up with the card, with the Queue or without it.
      */
     internal fun separators(): List<Rectangle> {
-        val blocks = components
+        val blocks = blocks
         val padding = JBUI.scale(COLUMN_PADDING)
         val thickness = JBUI.scale(1)
         val inset = JBUI.scale(CARD_INSET)
-        val bottom = blocks.maxOfOrNull { it.y + it.height } ?: 0
-        val lineHeight = max(height, bottom + inset) - 2 * inset
-        // The card of the Queue column has its own border, which stands where the line next to it would be.
+        // The card of the Queue column has its own border, which stands where the line next to it would be. The Queue column does not scroll with the projects,
+        // so the height of the lines is the one of the project blocks.
         val queue = queueBlock?.takeIf { queueHasOwnColumn() }
+        val bottom = blocks.filter { it !== queue }.maxOfOrNull { it.y + it.height } ?: 0
+        val lineHeight = max(height, bottom + inset) - 2 * inset
         val edges = queue?.let { setOf(it.x - padding, it.x + it.width + padding) } ?: emptySet()
         return blocks
             .map { it.x - padding }
@@ -1437,6 +1656,26 @@ internal class ProjectBlock(
 
     // The background that the view of the columns paints, which the Queue block is told apart from.
     private fun panelBackground(): Color = parent?.background ?: JBUI.CurrentTheme.Tree.BACKGROUND
+
+    /**
+     * How far the rows are shifted up, in pixels: the scroll position of the Queue block, which stands in a card that is not as high as its rows. Zero for every
+     * other block. The view sets it and lays the block out again.
+     */
+    var scrollOffset = 0
+
+    /** The room at the right edge of the block that the rows leave free, for the opaque scroll bar of the Queue. Zero for every other block. */
+    var rightRoom = 0
+
+    // A row of the Queue that asks to be shown, as a field that gets the focus does, is shown by scrolling the Queue and nothing else: it stands in a column that the
+    // projects do not scroll.
+    override fun scrollRectToVisible(rect: Rectangle) {
+        val view = parent as? AiAgentDashboardColumns
+        if (key === QueueGroup && view != null && view.queueHasOwnColumn()) {
+            view.revealInQueue(rect)
+        } else {
+            super.scrollRectToVisible(rect)
+        }
+    }
 
     /** The rows of the block, from the top. */
     val rows: List<ColumnRow> get() = components.map { it as ColumnRow }
@@ -2165,8 +2404,21 @@ private const val MIN_COLUMN = 220
 // Unscaled pixels: the gap between two blocks of a column.
 private const val BLOCK_GAP = 10
 
+/**
+ * Whether the vertical scroll bar of [pane] takes room from its view, as a bar that does not float over the view does. The platform's pane knows it itself, for it
+ * decides it by the look and by the view; for any other pane it is a bar that is opaque.
+ */
+internal fun verticalBarTakesRoom(pane: JScrollPane): Boolean =
+    if (pane is JBScrollPane) pane.verticalScrollBarNeedsSpace() else pane.verticalScrollBar?.isOpaque == true
+
 /** The width that the arrow of a tree takes, at the right edge of a header row. */
 internal fun arrowPlaceWidth(): Int = max(UIUtil.getTreeCollapsedIcon().iconWidth, UIUtil.getTreeExpandedIcon().iconWidth)
+
+/**
+ * The scroll bar of the Queue column. It is the platform's bar, which a scroll pane gives to its view; here it stands in the view itself, over the card of the Queue, and
+ * the view sets its range and its place.
+ */
+private class QueueScrollBar : JBScrollBar(JScrollBar.VERTICAL)
 
 /** Puts the rows of a block one under the other, with a little room after the header when rows follow. */
 private class BlockLayout : LayoutManager {
@@ -2191,10 +2443,12 @@ private class BlockLayout : LayoutManager {
     override fun minimumLayoutSize(parent: Container): Dimension = preferredLayoutSize(parent)
 
     override fun layoutContainer(parent: Container) {
-        var y = 0
+        val block = parent as? ProjectBlock
+        var y = -(block?.scrollOffset ?: 0)
+        val width = max(parent.width - (block?.rightRoom ?: 0), 0)
         parent.components.forEachIndexed { index, row ->
             val height = row.preferredSize.height
-            row.setBounds(0, y, parent.width, height)
+            row.setBounds(0, y, width, height)
             y += height + if (index == 0) JBUI.scale(ROOM_UNDER_HEADER) else 0
         }
     }
@@ -2272,8 +2526,12 @@ private class ColumnsLayout : LayoutManager {
 
     override fun layoutContainer(parent: Container) {
         arrange(parent, place = true)
-        (parent as? AiAgentDashboardColumns)?.repaintCardAfterLayout()
-        (parent as? AiAgentDashboardColumns)?.followPointerAfterLayout()
+        val view = parent as? AiAgentDashboardColumns
+        // The Queue column is put in the visible part, which does not move with the projects; the bar of the projects goes to the edge of the project area.
+        view?.placeQueue()
+        (SwingUtilities.getAncestorOfClass(ProjectsScrollPane::class.java, parent) as? ProjectsScrollPane)?.placeScrollBar()
+        view?.repaintCardAfterLayout()
+        view?.followPointerAfterLayout()
     }
 
     /**
@@ -2284,50 +2542,57 @@ private class ColumnsLayout : LayoutManager {
         parent: Container,
         place: Boolean,
     ): Dimension {
-        val heights = IntArray(parent.componentCount) { parent.getComponent(it).preferredSize.height }
-        return arrangeIn(parent, heights, availableWidth(parent, heights), place)
+        val heights = IntArray(blockCount(parent)) { blockAt(parent, it).preferredSize.height }
+        val (width, strip) = availableWidth(parent, heights)
+        return arrangeIn(parent, heights, width, strip, place)
     }
 
     /**
-     * The width that decides the number of the columns. In a scroll pane it is the width of the pane when the columns, which
-     * have the block [heights], fit in that width in the height of the pane, and otherwise the width without the room of the
+     * The width that decides the number of the columns, and the strip of it that the scroll bar of the projects takes. In a scroll pane the width is the one of the pane
+     * when the columns, which have the block [heights], fit in that width in the height of the pane, and otherwise the width without the room of the
      * vertical scrollbar, if the scrollbar takes room. So it depends on the size of the pane and not on whether the
      * scrollbar is shown: a scrollbar that takes room makes the view narrower, which could change the number of the columns
      * and so the height, and with the height the need for the scrollbar. A scrollbar that floats over the view leaves out
-     * nothing. Without a scroll pane it is the width of the view, or the one of its viewport.
+     * nothing. In a [ProjectsScrollPane] the viewport is as wide as the pane, because its bar stands at the edge of the project area, which is not always the
+     * edge of the pane, and the view leaves the strip free itself: the strip is the second number, and it is zero in every other case. Without a scroll pane the
+     * width is the one of the view, or the one of its viewport.
      */
     private fun availableWidth(
         parent: Container,
         heights: IntArray,
-    ): Int {
+    ): Pair<Int, Int> {
         val pane = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, parent) as? JScrollPane
         if (pane != null) {
             val full = pane.width - pane.insets.left - pane.insets.right
             val bar = pane.verticalScrollBar
-            val room = if (bar != null && bar.isOpaque) bar.preferredSize.width else 0
+            val room = if (bar != null && verticalBarTakesRoom(pane)) bar.preferredSize.width else 0
             val paneHeight = pane.height - pane.insets.top - pane.insets.bottom
-            val needsScrolling = room > 0 && arrangeIn(parent, heights, full, place = false).height > paneHeight
-            return if (needsScrolling) full - room else full
+            val needsScrolling = room > 0 && arrangeIn(parent, heights, full, 0, place = false).height > paneHeight
+            if (pane is ProjectsScrollPane) return full to (if (needsScrolling) room else 0)
+            return (if (needsScrolling) full - room else full) to 0
         }
-        return (parent.parent as? JViewport)?.width ?: parent.width
+        return ((parent.parent as? JViewport)?.width ?: parent.width) to 0
     }
 
     /**
-     * Arranges the blocks of [parent], which have the preferred [heights], in [width] pixels. A [width] of zero is a view
+     * Arranges the blocks of [parent], which have the preferred [heights], in [width] pixels, of which [strip] pixels at the edge of the project area are left free for the
+     * scroll bar of the projects. A [width] of zero is a view
      * that has no width yet: every block has a column of its own. The blocks get their bounds only if [place] is true.
      */
     private fun arrangeIn(
         parent: Container,
         heights: IntArray,
         width: Int,
+        strip: Int,
         place: Boolean,
     ): Dimension {
         val insets = parent.insets
         if (heights.isEmpty()) return Dimension(insets.left + insets.right, insets.top + insets.bottom)
         val minColumn = JBUI.scale(MIN_COLUMN)
-        val available = width - insets.left - insets.right
+        // The width of the area of the blocks, which the strip is not in.
+        val available = width - insets.left - insets.right - strip
         // The Queue block is the first component, whatever its side.
-        val hasQueue = (parent.getComponent(0) as ProjectBlock).key === QueueGroup
+        val hasQueue = (blockAt(parent, 0) as ProjectBlock).key === QueueGroup
         val fitting = if (width > 0) max(available / minColumn, 1) else heights.size
         // The Queue block takes a column of its own when two or more columns fit and there is another block; else it is the first block of the list.
         val queueColumn = hasQueue && fitting >= 2 && heights.size >= 2
@@ -2357,7 +2622,6 @@ private class ColumnsLayout : LayoutManager {
         val blocksLeft = insets.left + if (queueColumn && !queueOnRight) queueWidth else 0
         // The bottom of the last block of each column, without the padding of the view, or -gap before its first block.
         val bottoms = IntArray(blockColumns) { -gap }
-        var queueBottom = 0
         heights.forEachIndexed { index, height ->
             if (queueColumn && index == 0) {
                 if (place) {
@@ -2365,24 +2629,23 @@ private class ColumnsLayout : LayoutManager {
                     val queueLeft =
                         when {
                             !queueOnRight -> insets.left
-                            plan != null -> insets.left + available - queueWidth
+                            plan != null -> insets.left + available + strip - queueWidth
                             else -> insets.left + blockColumns * columnWidth
                         }
-                    parent.getComponent(index).setBounds(
+                    blockAt(parent, index).setBounds(
                         queueLeft + padding,
                         insets.top,
                         max(queueWidth - 2 * padding, 1),
                         height,
                     )
                 }
-                queueBottom = height
                 return@forEachIndexed
             }
             // The shortest column; minBy returns the first, so the leftmost one when columns are equally high.
             val column = bottoms.indices.minBy { bottoms[it] }
             val y = bottoms[column] + gap
             if (place) {
-                parent.getComponent(index).setBounds(
+                blockAt(parent, index).setBounds(
                     blocksLeft + column * columnWidth + min(column, extra) + padding,
                     insets.top + y,
                     max(columnWidth + (if (column < extra) 1 else 0) - 2 * padding, 1),
@@ -2391,9 +2654,19 @@ private class ColumnsLayout : LayoutManager {
             }
             bottoms[column] = y + height
         }
-        val bottom = max(queueBottom, bottoms.maxOrNull() ?: 0)
-        return Dimension(insets.left + queueWidth + blockColumns * columnWidth + extra + insets.right, insets.top + bottom + insets.bottom)
+        // The Queue column does not scroll with the projects: its rows scroll in it, see [AiAgentDashboardColumns.placeQueue], so only the projects decide the height.
+        val bottom = bottoms.maxOrNull() ?: 0
+        val widest = insets.left + queueWidth + blockColumns * columnWidth + extra + strip + insets.right
+        return Dimension(widest, insets.top + bottom + insets.bottom)
     }
+
+    // The blocks are the children of the view after its scroll bar of the Queue, and all the children of any other container.
+    private fun blockCount(parent: Container): Int = (parent as? AiAgentDashboardColumns)?.blockCount ?: parent.componentCount
+
+    private fun blockAt(
+        parent: Container,
+        index: Int,
+    ): Component = (parent as? AiAgentDashboardColumns)?.blockAt(index) ?: parent.getComponent(index)
 
     private companion object {
         // Unscaled pixels.

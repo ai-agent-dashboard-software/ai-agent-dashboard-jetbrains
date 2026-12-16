@@ -10,7 +10,6 @@ import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
-import java.time.Duration
 import java.time.Instant
 
 /** The sessions of Claude Code, read from fixtures of `history.jsonl`, the transcripts and the session files. */
@@ -272,7 +271,7 @@ class ClaudeSessionReaderTest {
     }
 
     @Test
-    fun aLargeHistoryIsReadUnderOneSecond() {
+    fun aLargeHistoryIsReadWithoutExcessiveWork() {
         // 50 000 prompts: most of the folders are other ones, and one in five belongs to the folder.
         val other = home.resolve("work").resolve("another-project")
         val text = StringBuilder()
@@ -289,24 +288,18 @@ class ClaudeSessionReaderTest {
         }
         Files.writeString(claude.resolve("history.jsonl"), text)
         (0 until 40).forEach { transcript(it) }
-        val started = System.nanoTime()
-        val sessions = reader.sessions(project, 20)
-        val took = Duration.ofNanos(System.nanoTime() - started)
+        val sessions = withoutExcessiveWork { reader.sessions(project, 20) }
         assertEquals(20, sessions.size)
-        assertTrue("took $took", took < Duration.ofSeconds(1))
         assertFalse(sessions.any { it.sessionId == id(100) })
     }
 
     @Test
-    fun aHistoryThatIsAllOfTheFolderIsReadUnderOneSecond() {
+    fun aHistoryThatIsAllOfTheFolderIsReadWithoutExcessiveWork() {
         val text = StringBuilder()
         for (i in 0 until 50_000) text.append(historyLine(i % 40, 2_000L + i, "prompt $i"))
         Files.writeString(claude.resolve("history.jsonl"), text)
         (0 until 40).forEach { transcript(it) }
-        val started = System.nanoTime()
-        val sessions = reader.sessions(project, 20)
-        val took = Duration.ofNanos(System.nanoTime() - started)
+        val sessions = withoutExcessiveWork { reader.sessions(project, 20) }
         assertEquals(20, sessions.size)
-        assertTrue("took $took", took < Duration.ofSeconds(1))
     }
 }

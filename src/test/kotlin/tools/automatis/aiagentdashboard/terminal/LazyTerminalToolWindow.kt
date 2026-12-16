@@ -92,6 +92,11 @@ class LazyTerminalToolWindow private constructor(
                     contentManager
                 }
 
+                // The platform: `getComponent` is `contentManager.value.component`, which creates the content manager, its decorator and the header with its toolbar.
+                "getComponent" -> {
+                    contentManager.component
+                }
+
                 "getContentManagerIfCreated" -> {
                     if (contentManagerCreated) custom ?: mock.contentManager else null
                 }

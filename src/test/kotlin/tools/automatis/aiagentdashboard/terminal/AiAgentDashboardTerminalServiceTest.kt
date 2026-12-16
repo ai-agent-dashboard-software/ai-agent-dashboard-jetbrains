@@ -6,11 +6,15 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl
 import com.intellij.ui.content.ContentFactory
+import com.intellij.ui.content.ContentManager
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import javax.swing.JLabel
 
 class AiAgentDashboardTerminalServiceTest : BasePlatformTestCase() {
@@ -62,6 +66,36 @@ class AiAgentDashboardTerminalServiceTest : BasePlatformTestCase() {
         terminal.show()
 
         assertEquals(listOf("Restored"), terminalsInModel().map { it.title })
+    }
+
+    // The frame around the focused terminal looks at the content of the tool window. `ToolWindow.getComponent` creates the content manager, the decorator and the header of a tool
+    // window that is not initialised, with the plugin on the stack: the header keeps a Throwable of that stack for good, which keeps the class loader of the plugin in memory, and the
+    // plugin cannot be unloaded. The frame reads `contentManagerIfCreated`.
+    fun testTheFocusFrameDoesNotInitialiseTheTerminalToolWindowAndStillLooksAtItWhenItAppears() {
+        val inner = ToolWindowHeadlessManagerImpl.MockToolWindow(project)
+        Disposer.register(testRootDisposable) { Disposer.dispose(inner.disposable) }
+        var componentReads = 0
+        val counting =
+            Proxy.newProxyInstance(ContentManager::class.java.classLoader, arrayOf(ContentManager::class.java)) { _, method, args ->
+                if (method.name == "getComponent") componentReads++
+                try {
+                    method.invoke(inner.contentManager, *(args ?: emptyArray()))
+                } catch (e: InvocationTargetException) {
+                    throw e.targetException
+                }
+            } as ContentManager
+        val terminal = LazyTerminalToolWindow.install(project, testRootDisposable, counting)
+
+        terminalService.start()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertFalse("the focus frame initialised the Terminal tool window", terminal.contentManagerCreated)
+        assertEquals(0, componentReads)
+
+        terminal.show()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertTrue("the frame looks at the component once the tool window has it", componentReads > 0)
     }
 
     fun testStartPublishesTheTerminalsOfTheProjectAndFollowsLaterOnes() {

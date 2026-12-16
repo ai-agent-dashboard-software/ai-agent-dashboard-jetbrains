@@ -7,7 +7,6 @@ import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.NewUI
-import com.intellij.ui.ScrollPaneFactory
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.flow.StateFlow
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
@@ -35,8 +34,9 @@ data class TerminalTarget(
  * Content of the AI Agent Dashboard tool window: the open projects in the columns of a [AiAgentDashboardColumns]
  * component, the same in every project window. The columns are the only layout: a narrow panel has one column and a wide panel
  * has several, see the component for the rules of the rows, the order, the collapsed state, Focus Mode, the drag and drop and the
- * highlight of the pointer. The panel holds the component in a scroll pane that scrolls only vertically, tells it when the width of
- * the pane changes, and gives the platform the data that the actions of the tool window read.
+ * highlight of the pointer. The panel holds the component in a scroll pane that scrolls only vertically, see [ProjectsScrollPane], tells it
+ * when the width of the pane changes, and gives the platform the data that the actions of the tool window read. While the Queue has a column
+ * of its own the projects scroll in the pane and the Queue scrolls on its own in its column, see [AiAgentDashboardColumns.placeQueue].
  *
  * No row is selected by the mouse, by the keyboard or by code. The context menu of a project row acts on that project, which the
  * panel gives to the actions under [TARGET_PROJECT]; the context menu of a terminal row acts on that terminal, under
@@ -101,7 +101,7 @@ class AiAgentDashboardPanel(
         // The new UI draws no line under the title of a tool window that has no tabs and no toolbar, which this one has not,
         // and the classic UI draws one itself. The view below the title is the columns.
         if (NewUI.isEnabled()) border = JBUI.Borders.customLineTop(JBUI.CurrentTheme.ToolWindow.headerBorderBackground())
-        val scrollPane = ScrollPaneFactory.createScrollPane(columns, true)
+        val scrollPane = ProjectsScrollPane(columns)
         // The number of the columns follows the width of the scroll pane, and a change of that width does not always
         // change the width of the view, so the view is asked to lay itself out again. Laying out does not resize the
         // scroll pane, so this cannot repeat.

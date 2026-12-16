@@ -9,7 +9,6 @@ import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import java.time.Duration
 import java.time.Instant
 
 /** The sessions of Kimi Code, read from fixtures of its session directories. */
@@ -179,12 +178,9 @@ class KimiSessionReaderTest {
     }
 
     @Test
-    fun aLargeStoreIsReadAtOnce() {
+    fun aLargeStoreIsReadWithoutExcessiveWork() {
         (1..2000).forEach { session(it, title = "t$it", lastPrompt = "p".repeat(300)) }
-        val started = System.nanoTime()
-        val sessions = reader.sessions(project, 20)
-        val took = Duration.ofNanos(System.nanoTime() - started)
+        val sessions = withoutExcessiveWork { reader.sessions(project, 20) }
         assertEquals(20, sessions.size)
-        assertTrue("took $took", took < Duration.ofSeconds(2))
     }
 }
