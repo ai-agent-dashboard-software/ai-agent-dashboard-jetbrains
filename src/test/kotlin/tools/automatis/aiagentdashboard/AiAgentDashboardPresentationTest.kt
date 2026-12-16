@@ -251,16 +251,30 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
         assertTrue(problems(good.replace("![hero](a.gif)", "![hero](/a.gif)")).isNotEmpty())
         assertTrue(problems(good.replace("![hero](a.gif)", "![hero](a b.gif)")).isNotEmpty())
         assertTrue(problems(good.replace("![hero](a.gif)", "![See [x](a.gif)](b.gif)")).isNotEmpty())
+
+        // The hero image may be the text of a link to an https address, and nothing else may be.
+        val linked = good.replace("![hero](a.gif)", "[![hero](a.gif)](https://example.invalid/demo/#add-demo)")
+        assertEquals(emptyList<String>(), problems(linked))
+        assertEquals(listOf("a.gif", "b.png"), frontPageImages(readmeBlocks(linked)))
+        assertTrue(problems(good.replace("![hero](a.gif)", "[![hero](a.gif)](http://example.invalid/demo)")).isNotEmpty())
+        assertTrue(problems(good.replace("![hero](a.gif)", "[![hero](a.gif)](javascript:alert)")).isNotEmpty())
+        assertTrue(problems(good.replace("![hero](a.gif)", "[![hero](a.gif)](https://example.invalid/a b)")).isNotEmpty())
+        assertTrue(problems(good.replace("![hero](a.gif)", "[![hero](../a.gif)](https://example.invalid/demo)")).isNotEmpty())
+        assertTrue(problems(good.replace("![hero](a.gif)", "[text ![hero](a.gif)](https://example.invalid/demo)")).isNotEmpty())
     }
 
     private fun visibleText(fragment: String): String = fragment.replace(Regex("<[^>]+>"), "").trim().replace(Regex("\\s+"), " ")
 
-    // The one form of an image that the README may use: allowed characters only, so that the path of the image is unambiguous (a backslash,
+    // The forms of an image that the README may use: a plain image, or a plain image that is the text of a link to an https address
+    // (the hero image links to the demo on the website). Allowed characters only, so that the path of the image is unambiguous (a backslash,
     // a bracket or an entity in the alt text, or a space or a bracket in the path, is no plain image). The same rule is in test_export.py.
-    private fun isPlainImage(block: String): Boolean {
-        val path = IMAGE.matchEntire(block)?.groupValues?.get(1) ?: return false
-        return !path.startsWith("/") && path.split("/").none { it == ".." }
+    private fun imagePathOf(block: String): String? {
+        val image = LINKED_IMAGE.matchEntire(block)?.groupValues?.get(1) ?: block
+        val path = IMAGE.matchEntire(image)?.groupValues?.get(1) ?: return null
+        return path.takeIf { !it.startsWith("/") && it.split("/").none { part -> part == ".." } }
     }
+
+    private fun isPlainImage(block: String): Boolean = imagePathOf(block) != null
 
     // The one place where the README is split: the line endings are made one, leading lines of only spaces or tabs are dropped, and any run
     // of blank lines separates blocks. The start of a block keeps its indentation (four spaces make a code block on GitHub), the end is trimmed.
@@ -278,8 +292,7 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
     private fun frontPageImages(blocks: List<String>): List<String> =
         listOf(1, 4)
             .mapNotNull { blocks.getOrNull(it) }
-            .filter(::isPlainImage)
-            .map { IMAGE.matchEntire(it)!!.groupValues[1] }
+            .mapNotNull(::imagePathOf)
 
     // The blocks of the front page, in order: the title, the hero image, the opening, the list, the second image.
     private fun frontPageProblems(
@@ -324,6 +337,7 @@ class AiAgentDashboardPresentationTest : BasePlatformTestCase() {
 
     private companion object {
         val IMAGE = Regex("!\\[[A-Za-z0-9 ,.:'-]+]\\(([A-Za-z0-9._/-]+)\\)")
+        val LINKED_IMAGE = Regex("\\[(!\\[[A-Za-z0-9 ,.:'-]+]\\([A-Za-z0-9._/-]+\\))]\\(https://[A-Za-z0-9._/#-]+\\)")
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val LIGHT_COLOR = "#6C707E"
         const val DARK_COLOR = "#CED0D6"

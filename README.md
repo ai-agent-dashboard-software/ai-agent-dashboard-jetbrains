@@ -1,6 +1,6 @@
 # AI Agent Dashboard
 
-![See which agent needs you](tools/listing-images/output/1-see.gif)
+[![See which agent needs you](tools/listing-images/output/1-see.png)](https://getacc.dev/tools/ai-agent-dashboard/#add-demo)
 
 Stop hunting terminal tabs for the AI coding agents that need you. Watches the agents you run in the IDE terminal: Claude Code, Codex, Gemini CLI, Grok, Kimi Code and Antigravity.
 
