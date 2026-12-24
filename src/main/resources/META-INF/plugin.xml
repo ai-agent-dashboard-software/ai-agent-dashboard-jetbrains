@@ -16,9 +16,7 @@
     <change-notes><![CDATA[
     <p>New in this version.</p>
     <ul>
-    <li>The project you are in has its own color in the panel, so you know which agent you are typing to</li>
-    <li>Recolor any open project: right-click it and pick Change Project Color</li>
-    <li>Prefer it plain? Turn the color off in the settings</li>
+    <li>The blue frame in split terminals now hides while you are in another application</li>
     </ul>
     ]]></change-notes>
 

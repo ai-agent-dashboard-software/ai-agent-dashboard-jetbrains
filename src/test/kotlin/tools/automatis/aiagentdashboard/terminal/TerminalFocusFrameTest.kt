@@ -48,6 +48,8 @@ class TerminalFocusFrameTest {
     private val tasks = mutableListOf<Runnable>()
     private val focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
     private val listenersBefore = mutableListOf<PropertyChangeListener>()
+    private val windowListenersBefore = mutableListOf<PropertyChangeListener>()
+    private var windowFocused = true
 
     private val states = mutableMapOf<TerminalHandle, AgentState>()
     private var toolWindow: Component? = null
@@ -63,11 +65,13 @@ class TerminalFocusFrameTest {
             { enabled },
             { states[it] ?: AgentState.NONE },
             { toolWindow },
+            windowFocused = { windowFocused },
         )
 
     @Before
     fun rememberTheListenersOfTheFocusManager() {
         listenersBefore += focusManager.getPropertyChangeListeners("permanentFocusOwner")
+        windowListenersBefore += focusManager.getPropertyChangeListeners("focusedWindow")
     }
 
     @After
@@ -87,6 +91,15 @@ class TerminalFocusFrameTest {
     private fun focusMoves(to: Component?) {
         focus = to
         focusListener().propertyChange(PropertyChangeEvent(focusManager, "permanentFocusOwner", null, to))
+    }
+
+    private fun windowListener(): PropertyChangeListener =
+        focusManager.getPropertyChangeListeners("focusedWindow").single { it !in windowListenersBefore }
+
+    // The system focus leaves the windows of the IDE or comes to one of them. AWT keeps the permanent focus owner, so [focus] does not change.
+    private fun windowFocusChanges(focused: Boolean) {
+        windowFocused = focused
+        windowListener().propertyChange(PropertyChangeEvent(focusManager, "focusedWindow", null, null))
     }
 
     @Test
@@ -289,6 +302,7 @@ class TerminalFocusFrameTest {
         assertNull(surface.current)
         assertEquals(0, source.openRegistrations)
         assertEquals(listenersBefore, focusManager.getPropertyChangeListeners("permanentFocusOwner").toList())
+        assertEquals(windowListenersBefore, focusManager.getPropertyChangeListeners("focusedWindow").toList())
         val shownBefore = surface.shown.size
         focus = left.view
         listener.propertyChange(PropertyChangeEvent(focusManager, "permanentFocusOwner", null, left.view))
@@ -386,6 +400,120 @@ class TerminalFocusFrameTest {
         focusMoves(null)
 
         assertEquals(mapOf(right.pane to FrameKind.FAILED), kinds())
+    }
+
+    @Test
+    fun `the blue frame goes when the window loses the system focus and returns with it, and the focus stays in the terminal`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        focusMoves(left.view)
+        assertSame(left.pane, surface.current)
+
+        windowFocusChanges(false)
+        runTasks()
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+        assertSame(left.view, focus)
+
+        windowFocusChanges(true)
+        runTasks()
+        assertEquals(mapOf(left.pane to FrameKind.FOCUS), kinds())
+    }
+
+    @Test
+    fun `while the window has no focus another waiting pane keeps its frame, and the pane that keeps the focus gets none of its state`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.FAILED
+        states[right.terminal] = AgentState.YOUR_TURN
+        frame.start()
+        focusMoves(left.view)
+        assertEquals(mapOf(left.pane to FrameKind.FOCUS, right.pane to FrameKind.YOUR_TURN), kinds())
+
+        windowFocusChanges(false)
+        runTasks()
+        assertEquals(mapOf(right.pane to FrameKind.YOUR_TURN), kinds())
+
+        windowFocusChanges(true)
+        runTasks()
+        assertEquals(mapOf(left.pane to FrameKind.FOCUS, right.pane to FrameKind.YOUR_TURN), kinds())
+    }
+
+    @Test
+    fun `an agent that asks in the pane that keeps the focus gives it no frame while the window has no focus`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        focusMoves(left.view)
+        windowFocusChanges(false)
+        runTasks()
+
+        states[left.terminal] = AgentState.YOUR_TURN
+        frame.refreshLater()
+        runTasks()
+
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+    }
+
+    @Test
+    fun `a switch between two windows of the IDE, which passes through no window, is looked at once and does not flicker`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        focusMoves(left.view)
+        val shownBefore = surface.shown.size
+
+        windowFocusChanges(false)
+        windowFocusChanges(true)
+        assertEquals("nothing is drawn inside the event", shownBefore, surface.shown.size)
+        assertEquals(1, tasks.size)
+        runTasks()
+
+        assertEquals(shownBefore + 1, surface.shown.size)
+        assertSame(left.pane, surface.current)
+    }
+
+    @Test
+    fun `the disposal ends the following of the focused window`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        focusMoves(left.view)
+        val listener = windowListener()
+
+        Disposer.dispose(parent)
+
+        assertEquals(windowListenersBefore, focusManager.getPropertyChangeListeners("focusedWindow").toList())
+        listener.propertyChange(PropertyChangeEvent(focusManager, "focusedWindow", null, null))
+        assertEquals(0, tasks.size)
+    }
+
+    @Test
+    fun `without a seam the focused window of the focus manager decides`() {
+        assertNull("the tests have no window", focusManager.focusedWindow)
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[right.terminal] = AgentState.YOUR_TURN
+        focus = left.view
+
+        TerminalFocusFrame(
+            source,
+            surface,
+            parent,
+            { focus },
+            { true },
+            { tasks += it },
+            { true },
+            { states[it] ?: AgentState.NONE },
+        ).start()
+
+        assertEquals(mapOf(right.pane to FrameKind.YOUR_TURN), kinds())
     }
 
     @Test

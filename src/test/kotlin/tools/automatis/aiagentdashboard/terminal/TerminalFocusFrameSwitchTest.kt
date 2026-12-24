@@ -74,6 +74,7 @@ class TerminalFocusFrameSwitchTest {
                     { handle -> if (handle === left.terminal) TerminalTarget(id, "left") else TerminalTarget(id, "right") },
                     { true },
                     looks::repeat,
+                    windowFocused = { true },
                 )
         }
 

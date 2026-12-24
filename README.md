@@ -109,7 +109,8 @@ agent stopped with an error has a red frame, the colours of their marks in the p
 state frame shows also when only one terminal is shown, while you work in the editor, and while the IDE is not the active application. When
 the tool window is split, the terminal that has the keyboard focus has a blue frame (the colour of the selected tab underline) in place of
 its state frame, and the state frame comes back when the focus leaves it and the agent still waits; a single terminal that has the focus has
-no frame. The frames are thin strips over the window: nothing is laid out, and they follow a move, a resize, a tab change and hiding the tool
+no frame. The blue frame hides while no window of the IDE has the focus. The frames are thin strips over the window: nothing is laid
+out, and they follow a move, a resize, a tab change and hiding the tool
 window. A hidden project has no state frames. The checkbox "Highlight terminals that need you" in Settings | Tools | AI Agent Dashboard turns all frames and flashes off. When you go to a
 terminal with a click on a notification of the IDE, on its Switch to Terminal action or on a system notification, and its blue frame shows,
 the frame flashes once with a soft glow that fades inwards (about 1.7 seconds, the character of the flash of a row), when the window is in

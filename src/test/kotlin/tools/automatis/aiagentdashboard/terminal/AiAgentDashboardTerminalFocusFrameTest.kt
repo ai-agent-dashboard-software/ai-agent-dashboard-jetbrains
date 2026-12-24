@@ -13,29 +13,34 @@ class AiAgentDashboardTerminalFocusFrameTest : BasePlatformTestCase() {
     private val focusManager get() = KeyboardFocusManager.getCurrentKeyboardFocusManager()
 
     // The listeners of the focus that the frames of the terminals own.
-    private fun frameListeners() =
-        focusManager.getPropertyChangeListeners("permanentFocusOwner").count { "TerminalFocusFrame" in it.javaClass.name }
+    private fun frameListeners(property: String = "permanentFocusOwner") =
+        focusManager.getPropertyChangeListeners(property).count { "TerminalFocusFrame" in it.javaClass.name }
 
     fun testTheServiceListensToTheFocusFromItsStartAndNoMoreAfterItsDisposal() {
-        val base = frameListeners()
         val life = Disposer.newDisposable(testRootDisposable, "service")
         val service = TestTerminalService.install(project, life)
+        // After the installation, which ends the service that the shared project may have started: that one listened too.
+        val base = frameListeners()
+        val windowBase = frameListeners("focusedWindow")
         // The model starts a service that it finds registered for a project that it lists, so the first start can come from there.
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         service.start()
         service.start()
         assertEquals("one listener of the focus for the service", base + 1, frameListeners())
+        assertEquals("one listener of the focused window for the service", windowBase + 1, frameListeners("focusedWindow"))
 
         Disposer.dispose(life)
 
         assertEquals(base, frameListeners())
+        assertEquals(windowBase, frameListeners("focusedWindow"))
     }
 
     fun testTheFlashesOfTheFramesAreListenedToFromTheStartOfTheServiceAndNoMoreAfterItsDisposal() {
         val flashes = service<AiAgentDashboardModel>().frameFlashes
-        val base = flashes.listenerCount
         val life = Disposer.newDisposable(testRootDisposable, "service")
         val service = TestTerminalService.install(project, life)
+        // After the installation, which ends the service that the shared project may have started: that one listened too.
+        val base = flashes.listenerCount
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         service.start()
         assertEquals("one listener for the service", base + 1, flashes.listenerCount)

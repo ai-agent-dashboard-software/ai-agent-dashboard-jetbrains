@@ -26,7 +26,8 @@ class TerminalPanesFramesTest {
         panes: List<Pane>,
         focus: java.awt.Component?,
         toolWindow: java.awt.Component? = null,
-    ) = TerminalPanes.frames(panes.map { it.shown }, focus, toolWindow)
+        windowFocused: Boolean = true,
+    ) = TerminalPanes.frames(panes.map { it.shown }, focus, toolWindow, windowFocused)
 
     @Test
     fun `a pane whose agent asks has the yellow frame, and a pane whose agent failed the red one`() {
@@ -87,6 +88,22 @@ class TerminalPanesFramesTest {
     }
 
     @Test
+    fun `while no window has the focus the pane that keeps the focus has no frame, not even of its state, and the others keep theirs`() {
+        val left = Pane(AgentState.YOUR_TURN)
+        val right = Pane(AgentState.FAILED)
+        splitter(left.box, right.box)
+
+        assertEquals(
+            listOf(PaneFrame(right.box, FrameKind.FAILED)),
+            framesOf(listOf(left, right), focus = left.view, windowFocused = false),
+        )
+        assertEquals(
+            listOf(PaneFrame(left.box, FrameKind.YOUR_TURN)),
+            framesOf(listOf(left, right), focus = right.view, windowFocused = false),
+        )
+    }
+
+    @Test
     fun `a single terminal that has the focus has no frame at all, because the user is in it`() {
         val only = Pane(AgentState.YOUR_TURN)
         val toolWindow = splitter(only.box)
@@ -130,13 +147,13 @@ class TerminalPanesFramesTest {
 
         assertEquals(
             listOf(PaneFrame(only.view, FrameKind.YOUR_TURN)),
-            TerminalPanes.frames(listOf(only.shown, only.shown), null, null),
+            TerminalPanes.frames(listOf(only.shown, only.shown), null, null, windowFocused = true),
         )
     }
 
     @Test
     fun `no terminal shown, no frame`() {
-        assertEquals(emptyList<PaneFrame>(), TerminalPanes.frames(emptyList(), JPanel(), null))
+        assertEquals(emptyList<PaneFrame>(), TerminalPanes.frames(emptyList(), JPanel(), null, windowFocused = true))
     }
 
     @Test

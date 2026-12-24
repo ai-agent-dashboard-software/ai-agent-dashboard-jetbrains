@@ -73,6 +73,8 @@ class TerminalFocusFrameFlashTest {
     private val tasks = mutableListOf<Runnable>()
     private val focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
     private val listenersBefore = focusManager.getPropertyChangeListeners("permanentFocusOwner").toList()
+    private val windowListenersBefore = focusManager.getPropertyChangeListeners("focusedWindow").toList()
+    private var windowFocused = true
     private val ids = mutableMapOf<TerminalHandle, String>()
     private val states = mutableMapOf<TerminalHandle, AgentState>()
     private val notShown = mutableSetOf<Component>()
@@ -93,6 +95,7 @@ class TerminalFocusFrameFlashTest {
             { handle -> ids[handle]?.let { TerminalTarget("p", it) } },
             { true },
             looks::repeat,
+            windowFocused = { windowFocused },
         )
 
     @After
@@ -116,6 +119,15 @@ class TerminalFocusFrameFlashTest {
         focus = to
         val listener = focusManager.getPropertyChangeListeners("permanentFocusOwner").single { it !in listenersBefore }
         listener.propertyChange(PropertyChangeEvent(focusManager, "permanentFocusOwner", null, to))
+    }
+
+    // The user goes to another application or comes back: the permanent focus owner stays.
+    private fun userIsInTheIde(inIde: Boolean) {
+        ideActive = inIde
+        windowFocused = inIde
+        val listener = focusManager.getPropertyChangeListeners("focusedWindow").single { it !in windowListenersBefore }
+        listener.propertyChange(PropertyChangeEvent(focusManager, "focusedWindow", null, null))
+        runTasks()
     }
 
     private fun twoSplits(): Pair<Split, Split> {
@@ -360,6 +372,73 @@ class TerminalFocusFrameFlashTest {
     }
 
     @Test
+    fun `a click on a notification from another application flashes the terminal once, when its window has the focus`() {
+        val (left, _) = twoSplits()
+        focusMoves(left.view)
+        userIsInTheIde(false)
+        assertNull("no blue frame while the user is elsewhere", surface.glowOf(left.pane))
+
+        flashes.opened(target("left"))
+        runTasks()
+        now += 200
+        looks.picture()
+        assertNull("the request waits for the window", surface.glowOf(left.pane))
+
+        // The application can be active before a window of it has the focus: the flash is not spent on a frame that does not show.
+        ideActive = true
+        now += 100
+        looks.picture()
+        assertEquals(emptyMap<TerminalTarget, Float>(), flashes.levels())
+
+        userIsInTheIde(true)
+        assertEquals(0f, surface.glowOf(left.pane)!!, 0f)
+        now += RowFlashStyle.RISE_MILLIS
+        looks.picture()
+        assertEquals(1f, surface.glowOf(left.pane)!!, 0f)
+
+        now += FrameFlashStyle.TOTAL_MILLIS
+        looks.picture()
+        assertEquals(0f, surface.glowOf(left.pane)!!, 0f)
+        assertNull("the job ended by itself", looks.task)
+        assertEquals("one job, one flash", 1, looks.started)
+    }
+
+    @Test
+    fun `coming back to the same project from another application shows the blue frame without a flash`() {
+        val (left, _) = twoSplits()
+        focusMoves(left.view)
+        userIsInTheIde(false)
+        assertNull(surface.glowOf(left.pane))
+        now += 5_000
+
+        userIsInTheIde(true)
+        now += RowFlashStyle.RISE_MILLIS
+        frame.refresh()
+
+        assertEquals(0f, surface.glowOf(left.pane)!!, 0f)
+        assertEquals(0, looks.started)
+    }
+
+    @Test
+    fun `a flash that the user leaves for another application does not come back with him`() {
+        val (left, _) = twoSplits()
+        flashes.opened(target("left"))
+        runTasks()
+        focusMoves(left.view)
+        now += 300
+        looks.picture()
+        assertTrue(surface.glowOf(left.pane)!! > 0f)
+
+        userIsInTheIde(false)
+        now += FrameFlashStyle.LEAVE_MILLIS
+        looks.picture()
+        assertNull("the job ended: the flash is over", looks.task)
+        userIsInTheIde(true)
+
+        assertEquals(0f, surface.glowOf(left.pane)!!, 0f)
+    }
+
+    @Test
     fun `a pane that is not laid out yet does not start the flash`() {
         val unseen = mutableSetOf<Component>()
         val local =
@@ -378,6 +457,7 @@ class TerminalFocusFrameFlashTest {
                 { handle -> ids[handle]?.let { TerminalTarget("p", it) } },
                 { it !in unseen },
                 looks::repeat,
+                windowFocused = { windowFocused },
             )
         val left = split("left")
         val right = split("right")
