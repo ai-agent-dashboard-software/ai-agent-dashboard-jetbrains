@@ -11,14 +11,14 @@ class HookTextsTest : BasePlatformTestCase() {
 
     fun testTheQuestionForOneAgentNamesIt() {
         assertEquals(
-            "AI Agent Dashboard can show when Kimi Code works, asks and finishes. For this, it adds a hook to it.",
+            "AI Agent Dashboard can show when Kimi Code works, asks, finishes or fails. For this, it adds a hook to it.",
             AiAgentDashboardBundle.message("notification.hooks.offer.one", joinNames(listOf(kimi))),
         )
     }
 
     fun testTheQuestionForTwoAgentsNamesBothAndIsOne() {
         assertEquals(
-            "AI Agent Dashboard can show when Kimi Code and Antigravity work, ask and finish. For this, it adds a hook to each of them.",
+            "AI Agent Dashboard can show when Kimi Code and Antigravity work, ask, finish or fail. For this, it adds a hook to each of them.",
             AiAgentDashboardBundle.message("notification.hooks.offer.many", joinNames(listOf(kimi, agy))),
         )
         assertEquals("Add hook", AiAgentDashboardBundle.message("notification.hooks.offer.add"))

@@ -96,7 +96,7 @@ internal class AiAgentDashboardStatusUnavailableRowsTest : ColumnsTestCase() {
             "Claude Code status unavailable · Waiting 12m",
             RowPresentation.terminalToolTip(asking.copy(waitingSince = 1_000L), 1_000L + 12 * 60_000L),
         )
-        assertEquals("Claude Code", RowPresentation.terminalToolTip(asking.copy(statusUnavailable = false)))
+        assertEquals("Claude Code · Asks", RowPresentation.terminalToolTip(asking.copy(statusUnavailable = false)))
     }
 
     fun testATerminalThatIsNotRunningOrHasNoHarnessShowsNoWarning() {

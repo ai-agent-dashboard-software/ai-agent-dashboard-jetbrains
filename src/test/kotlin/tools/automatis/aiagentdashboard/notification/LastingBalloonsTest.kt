@@ -77,7 +77,7 @@ class LastingBalloonsTest : BasePlatformTestCase() {
     fun testEveryGroupIsNamedWithTheNameOfThePlugin() {
         val names =
             mapOf(
-                "notification.group.agentWaits" to "AI Agent Dashboard: agents that ask or finish",
+                "notification.group.agentWaits" to "AI Agent Dashboard: agents that ask, finish or fail",
                 "notification.group.restoreAgents" to "AI Agent Dashboard: session restore",
                 "notification.group.sessionHistory" to "AI Agent Dashboard: session history",
                 "notification.group.agentHooks" to "AI Agent Dashboard: agent hooks",

@@ -61,7 +61,7 @@ internal data class PressedRow(
  *
  * Every click with the left button and no modifier key on a terminal row calls [navigateToTerminal], also each click of
  * a double click, because the press of the second click gives the focus back to the component. A click on the row of a
- * project that is not hidden does the same for the terminal that [RowPresentation.clickTarget] gives (the one that waits for the user the longest, else the first terminal
+ * project that is not hidden does the same for the terminal that [RowPresentation.clickTarget] gives (the one that asks, else that failed, else that finished, the longest wait first, else the first terminal
  * that the project lists, or the first terminal it has when the mode lists none), and calls [navigateToProject] for a project without a terminal. A click on the arrow of a
  * project row, on another row, a click with a modifier key, with another
  * button or after a drag does not switch. The context menu of a project row has the data

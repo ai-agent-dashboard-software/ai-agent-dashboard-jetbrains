@@ -50,7 +50,7 @@ class ShowQueueAction :
 
 /**
  * The mute button for the notifications of the agents in the title of the tool window, next to Focus Mode: the bell of the platform, crossed out as the eye of the hidden
- * projects is. It is no option of the plugin: it is the "Play sound" choice of the IDE for the notification group of the agents that ask or finish (see [GroupSound]), which the
+ * projects is. It is no option of the plugin: it is the "Play sound" choice of the IDE for the notification group of the agents that ask, finish or fail (see [GroupSound]), which the
  * page of the notifications of the IDE shows too, so the plugin keeps no copy of it. The button is selected, pressed, while the sound is muted, which is while the choice is off;
  * not selected is the sound on, as it is at the start. It is hidden when this IDE has no such choice that the plugin can read. The tooltip says what the button does in the
  * state that it has: "Mute agent notifications" and "Unmute agent notifications".

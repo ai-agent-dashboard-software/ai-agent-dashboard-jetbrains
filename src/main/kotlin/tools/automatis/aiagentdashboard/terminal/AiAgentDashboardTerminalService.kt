@@ -270,6 +270,7 @@ class AiAgentDashboardTerminalService(
                 source,
                 LayeredPaneFrame(this),
                 this,
+                afterWindowLoss = ::afterWindowLoss,
                 stateOf = ::agentStateOf,
                 // Not `ToolWindow.component`: it creates the content manager, the decorator and the header of a tool window that is not initialised yet, with the plugin on the stack, and the
                 // toolbar of that header keeps the stack for good, which keeps the class loader of the plugin in memory (the plugin cannot be unloaded). Before the tool window has content there is no
@@ -322,6 +323,16 @@ class AiAgentDashboardTerminalService(
                     delay(FrameFlashStyle.FRAME_MILLIS)
                     if (!task()) break
                 }
+            }
+        return AutoCloseable { job.cancel() }
+    }
+
+    // Runs the task once on the event dispatch thread when the time of a switch between two windows is over, see [TerminalFocusFrame].
+    private fun afterWindowLoss(task: () -> Unit): AutoCloseable {
+        val job =
+            scope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+                delay(TerminalFocusFrame.WINDOW_SWITCH_MILLIS)
+                task()
             }
         return AutoCloseable { job.cancel() }
     }

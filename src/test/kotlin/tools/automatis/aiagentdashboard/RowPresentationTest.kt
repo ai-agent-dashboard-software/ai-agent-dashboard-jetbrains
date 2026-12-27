@@ -15,7 +15,7 @@ class RowPresentationTest : TestCase() {
 
     private fun project(vararg terminals: TerminalEntry) = ProjectEntry("/p", "p", "/p", terminals = terminals.toList())
 
-    // The terminal that a click on a project row switches to: the one that waits for the user the longest, else the first one that is listed.
+    // The terminal that a click on a project row switches to: the longest wait of the most important waiting state, else the first one that is listed.
     private fun waiting(
         id: String,
         state: AgentState,
@@ -50,21 +50,43 @@ class RowPresentationTest : TestCase() {
         assertSame(turn, RowPresentation.clickTarget(entry, focusMode = true, focused = null))
     }
 
-    fun testAClickOnAProjectWithSeveralWaitingTerminalsGoesToTheOneThatWaitedLongest() {
-        val newer = waiting("newer", AgentState.FINISHED, 300)
-        val oldest = waiting("oldest", AgentState.FAILED, 100)
-        val middle = waiting("middle", AgentState.YOUR_TURN, 200)
+    fun testAClickOnAProjectGoesToTheStateThatItsIconShowsAsksThenFailedThenFinishedWhateverTheTimes() {
+        val finished = waiting("finished", AgentState.FINISHED, 100)
+        val failed = waiting("failed", AgentState.FAILED, 200)
+        val asks = waiting("asks", AgentState.YOUR_TURN, 300)
 
-        assertSame(oldest, RowPresentation.clickTarget(project(shell, newer, oldest, middle), focusMode = true, focused = null))
-        assertSame(oldest, RowPresentation.clickTarget(project(newer, middle, oldest), focusMode = false, focused = null))
+        for (focusMode in listOf(true, false)) {
+            for ((entry, target) in listOf(
+                project(shell, finished, failed, asks) to asks,
+                project(asks, failed, finished) to asks,
+                project(shell, finished, failed) to failed,
+                project(shell, finished) to finished,
+            )) {
+                assertSame(target, RowPresentation.clickTarget(entry, focusMode, focused = null))
+                assertEquals("the icon of the collapsed project", target.agentState, entry.agentSummary)
+            }
+        }
     }
 
-    fun testAWaitingTerminalWithAnUnknownStartCountsAsTheOldestAndATieKeepsTheOrderOfTheTerminals() {
-        val known = waiting("known", AgentState.YOUR_TURN, 5)
+    fun testAClickOnAProjectWithSeveralTerminalsInOneWaitingStateGoesToTheOneThatWaitedLongest() {
+        for (state in listOf(AgentState.YOUR_TURN, AgentState.FAILED, AgentState.FINISHED)) {
+            val newer = waiting("newer", state, 300)
+            val oldest = waiting("oldest", state, 100)
+            val middle = waiting("middle", state, 200)
+
+            assertSame(oldest, RowPresentation.clickTarget(project(shell, newer, oldest, middle), focusMode = true, focused = null))
+            assertSame(oldest, RowPresentation.clickTarget(project(newer, middle, oldest), focusMode = false, focused = null))
+        }
+    }
+
+    fun testAWaitingTerminalWithAnUnknownStartCountsAsTheOldestOfItsStateAndATieKeepsTheOrderOfTheTerminals() {
+        val known = waiting("known", AgentState.FINISHED, 5)
         val unknown = waiting("unknown", AgentState.FINISHED, null)
         val twin = waiting("twin", AgentState.FINISHED, 5)
+        val asks = waiting("asks", AgentState.YOUR_TURN, 500)
 
         assertSame(unknown, RowPresentation.clickTarget(project(known, unknown), focusMode = true, focused = null))
+        assertSame("an unknown start does not beat a question", asks, RowPresentation.clickTarget(project(unknown, asks), true, null))
         assertSame(
             "a tie: the first of the terminals",
             known,

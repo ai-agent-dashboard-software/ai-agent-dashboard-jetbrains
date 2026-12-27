@@ -108,8 +108,9 @@ internal object RowPresentation {
             renaming?.matches(projectId, terminal.id) == true
 
     /**
-     * The terminal that a click on the row of [entry] switches to, or null for a project without a terminal: the terminal whose agent has waited for the user the longest, see
-     * [waitsForUser] and [queueRowsOf] (the oldest [TerminalEntry.waitingSince], a start that is unknown counts as the oldest, and the first of the terminals wins a tie); when no agent waits, the
+     * The terminal that a click on the row of [entry] switches to, or null for a project without a terminal: a terminal in the state that
+     * the row shows while the project is collapsed, see [ProjectEntry.agentSummary], when that state waits for the user ([waitsForUser]): Asks before Failed before Finished. Among several in that
+     * state it is the one that has waited the longest (the oldest [TerminalEntry.waitingSince], a start that is unknown counts as the oldest, and the first of the terminals wins a tie); when no agent waits, the
      * first terminal that the project lists in Focus Mode (see [isListed] with [focused]), or the first terminal that it has when the mode lists none or is off. The one place of the choice:
      * the click on a project row of the columns and the visit of a hidden project from the popup use it.
      */
@@ -118,7 +119,9 @@ internal object RowPresentation {
         focusMode: Boolean,
         focused: TerminalTarget?,
     ): TerminalEntry? =
-        entry.terminals.filter { it.agentState.waitsForUser() }.minByOrNull { it.waitingSince ?: Long.MIN_VALUE }
+        entry.terminals
+            .filter { it.agentState == entry.agentSummary && it.agentState.waitsForUser() }
+            .minByOrNull { it.waitingSince ?: Long.MIN_VALUE }
             // Without Focus Mode every terminal is listed, and the first one is the target: no scan for the listed one.
             ?: (if (focusMode) entry.terminals.firstOrNull { isListed(entry.id, it, focused) } else null)
             ?: entry.terminals.firstOrNull()
@@ -257,28 +260,25 @@ internal object RowPresentation {
 
     /**
      * The tooltip of a terminal row: the full name of its harness, and why the row is grey when it is, in the form
-     * `Claude Code · Exited`. A running terminal without a harness has none. With [now] it tells how long the agent waits, in the form
-     * `Claude Code · Waiting 12m` (see [waitingTime]), also when the row has no room for the time; without it the text is the one that
-     * does not change with the clock. An agent that stopped with an error says `Kimi Code · Stopped with an error 12m ago`, and
-     * `Kimi Code · Stopped with an error` when there is no time. A terminal whose status is unavailable, see [statusUnavailableText], says it
-     * in place of the name of the harness: `Claude Code status unavailable · Waiting 12m`.
+     * `Claude Code · Exited`. A running terminal without a harness has none. An agent that waits for the user has its state, `Claude Code · Asks`,
+     * `Claude Code · Stopped with an error` or `Claude Code · Finished`, and with [now] also how long ago it began, `Claude Code · Asked 12m ago`
+     * (see [waitingTime]), also when the row has no room for the time; without it the text is the one that does not change with the clock.
+     * A terminal whose status is unavailable, see [statusUnavailableText], says it in place of the name of the harness and does not say that the
+     * agent asks, because the plugin cannot know it: `Claude Code status unavailable · Waiting 12m`.
      */
     fun terminalToolTip(
         entry: TerminalEntry,
         now: Long? = null,
     ): String? {
+        val unavailable = statusUnavailableText(entry)
         val state =
             when (entry.state) {
                 TerminalState.RUNNING -> {
                     val time = now?.let { waitingTime(entry, it) }
-                    if (entry.harness != null && entry.agentState == AgentState.FAILED) {
-                        if (time == null) {
-                            AiAgentDashboardBundle.message("aiAgentDashboard.terminal.failed")
-                        } else {
-                            AiAgentDashboardBundle.message("aiAgentDashboard.terminal.failedAgo", time)
-                        }
-                    } else {
-                        time?.let { AiAgentDashboardBundle.message("aiAgentDashboard.terminal.waiting", it) }
+                    when {
+                        entry.harness == null -> null
+                        unavailable != null -> time?.let { AiAgentDashboardBundle.message("aiAgentDashboard.terminal.waiting", it) }
+                        else -> waitText(entry.agentState, time)
                     }
                 }
 
@@ -291,9 +291,25 @@ internal object RowPresentation {
                 }
             }
         // The warning names the harness itself, so it takes the place of the name: `Claude Code status unavailable · Waiting 12m`.
-        val harness = statusUnavailableText(entry) ?: entry.harness?.productName ?: return state
+        val harness = unavailable ?: entry.harness?.productName ?: return state
         if (state == null) return harness
         return AiAgentDashboardBundle.message("aiAgentDashboard.terminal.harnessAndState", harness, state)
+    }
+
+    // What the tooltip says of an agent in [state], with how long ago it began when [time] is not null, or null for a state that does not wait for
+    // the user. The one place that gives a state its texts; a test asks it for every state of [waitsForUser].
+    private fun waitText(
+        state: AgentState,
+        time: String?,
+    ): String? {
+        val (plain, ago) =
+            when (state) {
+                AgentState.YOUR_TURN -> "aiAgentDashboard.terminal.asks" to "aiAgentDashboard.terminal.asksAgo"
+                AgentState.FAILED -> "aiAgentDashboard.terminal.failed" to "aiAgentDashboard.terminal.failedAgo"
+                AgentState.FINISHED -> "aiAgentDashboard.terminal.finished" to "aiAgentDashboard.terminal.finishedAgo"
+                else -> return null
+            }
+        return if (time == null) AiAgentDashboardBundle.message(plain) else AiAgentDashboardBundle.message(ago, time)
     }
 
     /**

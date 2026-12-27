@@ -59,6 +59,7 @@ class TerminalFocusFrameTest {
             source,
             surface,
             parent,
+            ::afterWindowLoss,
             { focus },
             { it !in notShown },
             { tasks += it },
@@ -80,6 +81,18 @@ class TerminalFocusFrameTest {
     }
 
     private fun split(name: String): Split = Split(name).also { window.add(it.pane) }
+
+    // The waits after a loss of the focused window that were not closed; [waitsEnd] is the end of their time.
+    private val waits = mutableListOf<() -> Unit>()
+
+    private fun afterWindowLoss(task: () -> Unit): AutoCloseable {
+        waits += task
+        return AutoCloseable { waits -= task }
+    }
+
+    private fun waitsEnd() {
+        while (waits.isNotEmpty()) waits.removeAt(0)()
+    }
 
     private fun runTasks() {
         while (tasks.isNotEmpty()) tasks.removeAt(0).run()
@@ -339,7 +352,7 @@ class TerminalFocusFrameTest {
     }
 
     @Test
-    fun `a finished or working agent has no frame`() {
+    fun `a finished agent has a frame and a working one has none`() {
         val left = split("left")
         val right = split("right")
         source.existing(left.terminal, right.terminal)
@@ -347,7 +360,7 @@ class TerminalFocusFrameTest {
         states[right.terminal] = AgentState.WORKING
         frame.start()
 
-        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+        assertEquals(mapOf(left.pane to FrameKind.FINISHED), kinds())
     }
 
     @Test
@@ -412,7 +425,7 @@ class TerminalFocusFrameTest {
         assertSame(left.pane, surface.current)
 
         windowFocusChanges(false)
-        runTasks()
+        waitsEnd()
         assertEquals(emptyMap<Component, FrameKind>(), kinds())
         assertSame(left.view, focus)
 
@@ -422,7 +435,7 @@ class TerminalFocusFrameTest {
     }
 
     @Test
-    fun `while the window has no focus another waiting pane keeps its frame, and the pane that keeps the focus gets none of its state`() {
+    fun `while the window has no focus another waiting pane keeps its frame, and the pane with the focus gets the one of its state`() {
         val left = split("left")
         val right = split("right")
         source.existing(left.terminal, right.terminal)
@@ -433,8 +446,8 @@ class TerminalFocusFrameTest {
         assertEquals(mapOf(left.pane to FrameKind.FOCUS, right.pane to FrameKind.YOUR_TURN), kinds())
 
         windowFocusChanges(false)
-        runTasks()
-        assertEquals(mapOf(right.pane to FrameKind.YOUR_TURN), kinds())
+        waitsEnd()
+        assertEquals(mapOf(left.pane to FrameKind.FAILED, right.pane to FrameKind.YOUR_TURN), kinds())
 
         windowFocusChanges(true)
         runTasks()
@@ -442,20 +455,76 @@ class TerminalFocusFrameTest {
     }
 
     @Test
-    fun `an agent that asks in the pane that keeps the focus gives it no frame while the window has no focus`() {
+    fun `an agent that asks in the pane that keeps the focus gives it the yellow frame while the window has no focus`() {
         val left = split("left")
         val right = split("right")
         source.existing(left.terminal, right.terminal)
         frame.start()
         focusMoves(left.view)
         windowFocusChanges(false)
-        runTasks()
+        waitsEnd()
 
         states[left.terminal] = AgentState.YOUR_TURN
         frame.refreshLater()
         runTasks()
 
+        assertEquals(mapOf(left.pane to FrameKind.YOUR_TURN), kinds())
+    }
+
+    @Test
+    fun `one terminal that keeps the focus has the frame of its state only while the window has no focus`() {
+        val only = split("only")
+        toolWindow = JPanel().also { it.add(window) }
+        source.existing(only.terminal)
+        states[only.terminal] = AgentState.FINISHED
+        frame.start()
+        focusMoves(only.view)
         assertEquals(emptyMap<Component, FrameKind>(), kinds())
+
+        windowFocusChanges(false)
+        waitsEnd()
+        assertEquals(mapOf(toolWindow!! to FrameKind.FINISHED), kinds())
+
+        windowFocusChanges(true)
+        runTasks()
+        assertEquals(emptyMap<Component, FrameKind>(), kinds())
+    }
+
+    @Test
+    fun `during the time of a switch between two windows the pane that keeps the focus does not get the frame of its state`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.FINISHED
+        frame.start()
+        focusMoves(left.view)
+
+        windowFocusChanges(false)
+        runTasks()
+        frame.refresh()
+        assertEquals("the time is not over", mapOf(left.pane to FrameKind.FOCUS), kinds())
+
+        waitsEnd()
+        assertEquals(mapOf(left.pane to FrameKind.FINISHED), kinds())
+    }
+
+    @Test
+    fun `with the frames off the pane that keeps the focus has no frame of its state while the window has no focus`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        states[left.terminal] = AgentState.FINISHED
+        states[right.terminal] = AgentState.FINISHED
+        frame.start()
+        focusMoves(left.view)
+        windowFocusChanges(false)
+        waitsEnd()
+        assertEquals(mapOf(left.pane to FrameKind.FINISHED, right.pane to FrameKind.FINISHED), kinds())
+
+        enabled = false
+        frame.refresh()
+
+        assertEquals(emptyList<PaneFrame>(), surface.frames)
     }
 
     @Test
@@ -475,6 +544,50 @@ class TerminalFocusFrameTest {
 
         assertEquals(shownBefore + 1, surface.shown.size)
         assertSame(left.pane, surface.current)
+        assertEquals("the gain ends the wait", 0, waits.size)
+    }
+
+    @Test
+    fun `the blue frame stays when other work runs between the loss and the gain of a switch between two windows of the IDE`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        focusMoves(left.view)
+        val shownBefore = surface.shown.size
+
+        windowFocusChanges(false)
+        runTasks()
+        // For example the picture of a flash, or an agent that changes its state.
+        frame.refresh()
+        frame.refreshLater()
+        runTasks()
+        windowFocusChanges(true)
+        runTasks()
+
+        val blue = surface.shown.drop(shownBefore).map { frames -> frames.singleOrNull { it.kind == FrameKind.FOCUS }?.pane }
+        assertEquals(List(blue.size) { left.pane }, blue)
+        assertEquals("the gain ends the wait", 0, waits.size)
+    }
+
+    @Test
+    fun `the user who leaves the IDE again after a switch has a whole wait of its own`() {
+        val left = split("left")
+        val right = split("right")
+        source.existing(left.terminal, right.terminal)
+        frame.start()
+        focusMoves(left.view)
+        windowFocusChanges(false)
+        windowFocusChanges(true)
+
+        windowFocusChanges(false)
+        windowFocusChanges(false)
+        runTasks()
+        assertSame(left.pane, surface.current)
+        assertEquals("one wait, whatever the number of the events", 1, waits.size)
+
+        waitsEnd()
+        assertNull(surface.current)
     }
 
     @Test
@@ -485,12 +598,17 @@ class TerminalFocusFrameTest {
         frame.start()
         focusMoves(left.view)
         val listener = windowListener()
+        windowFocusChanges(false)
+        assertEquals(1, waits.size)
 
         Disposer.dispose(parent)
+
+        assertEquals("the disposal ends the wait", 0, waits.size)
 
         assertEquals(windowListenersBefore, focusManager.getPropertyChangeListeners("focusedWindow").toList())
         listener.propertyChange(PropertyChangeEvent(focusManager, "focusedWindow", null, null))
         assertEquals(0, tasks.size)
+        assertEquals(0, waits.size)
     }
 
     @Test
@@ -506,6 +624,7 @@ class TerminalFocusFrameTest {
             source,
             surface,
             parent,
+            ::afterWindowLoss,
             { focus },
             { true },
             { tasks += it },

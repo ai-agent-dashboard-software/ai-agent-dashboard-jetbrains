@@ -198,17 +198,17 @@ internal class AiAgentDashboardColumnsTest : ColumnsTestCase() {
         assertEquals("Hidden project \u2014 shown while you are in it", columns.getToolTipText(pointerAt(columns, onText)))
     }
 
-    // A click on the row of a project goes to the terminal that waits for the user the longest, the rule of the visit of a hidden project too.
-    fun testAClickOnTheRowOfAProjectSwitchesToTheTerminalThatWaitedLongestElseToTheFirstOne() {
+    // A click on the row of a project goes to the terminal that asks before one that finished earlier, the rule of the visit of a hidden project too.
+    fun testAClickOnTheRowOfAProjectSwitchesToTheTerminalThatAsksBeforeOneThatFinishedEarlier() {
         val waitingAgent = agent.copy(id = "late", agentState = AgentState.YOUR_TURN, waitingSince = 200)
-        val oldest = agent.copy(id = "early", agentState = AgentState.FINISHED, waitingSince = 100)
-        val withWaits = alpha.copy(terminals = listOf(shell, waitingAgent, oldest))
+        val finished = agent.copy(id = "early", agentState = AgentState.FINISHED, waitingSince = 100)
+        val withWaits = alpha.copy(terminals = listOf(shell, finished, waitingAgent))
         val columns = columnsOn(MutableStateFlow(listOf(withWaits, beta)))
         layOut(columns)
 
         columns.pointer.pressAndRelease(released(columns, centerOf(columns, columns.blocks[0].header)), 1)
 
-        assertEquals("the oldest wait", listOf(alpha.id to "early"), navigated)
+        assertEquals("the question", listOf(alpha.id to "late"), navigated)
     }
 
     fun testWithoutProjectsThereAreNoColumns() {

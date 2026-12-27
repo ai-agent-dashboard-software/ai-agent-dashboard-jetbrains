@@ -4,7 +4,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.util.Disposer
-import tools.automatis.aiagentdashboard.StateColours
 import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
@@ -102,14 +101,13 @@ internal interface FrameFlasher {
  * change, and a request that finds the flash of the other kind playing for the same terminal, started less than [FrameFlashStyle.SAME_ACTION_MILLIS]
  * ago, does not restart it, when the last arrival was in the project of that terminal. Returning to a project after another one is a new arrival.
  *
- * **The flash of a call** (the yellow and the red frame). It follows the flash of the row, by the same calls of the notifier ([RowFlasher]):
- * [call] when the plugin notifies the user about an agent that asks or failed, [end] when the terminal leaves the waiting set or gets the
- * focus, [ideActivated] when the user returns to the IDE. The call waits for the frame of its state to be visible and for the IDE to be the
- * active application, as the row waits for the return of the user, as long as the agent still waits, and plays once from then. A frame that is
+ * **The flash of a call** (the frame of a state that waits for the user: yellow, red or grey). It follows the flash of the row, by the same calls of the notifier ([RowFlasher]):
+ * [call] when the plugin notifies the user about an agent that asks, failed or finished, [end] when the terminal leaves the waiting set or gets the
+ * focus, [ideActivated] when the user returns to the IDE. The call waits for the frame of its state to be visible, for the IDE to be the
+ * active application and for one of its windows to have the focus, as the row waits for the return of the user, as long as the agent still waits, and plays once from then. A frame that is
  * only redrawn, comes back after the focus left, after a change of the tab, of the layout, of the size or of the theme, or shows at the start of
  * the IDE does not flash, as no call is made for it. A new call (the agent asks, then fails) starts the flash again, in the colour of its
- * state. While its frame is away (another tab) a playing flash goes on with its clock and is not drawn. A call that has no frame (Finished)
- * makes no flash here.
+ * state. While its frame is away (another tab) a playing flash goes on with its clock and is not drawn.
  *
  * Both are off while [enabled] says so, and turn off at once: [settingsChanged] drops what plays.
  *
@@ -247,12 +245,10 @@ internal class FrameFlashes(
         if (!enabled()) return
         val replaced = calls.remove(target) != null
         calling.remove(target)
-        // Only the states that have a frame flash it: Finished has none.
-        if (state != AgentState.YOUR_TURN && state != AgentState.FAILED) {
+        if (!state.waitsForUser()) {
             if (replaced) changed()
             return
         }
-        if (StateColours.of(state) == null) return
         calling[target] = state
         changed()
     }
@@ -285,7 +281,7 @@ internal class FrameFlashes(
 
     /**
      * Looks at the terminals of the project [projectId], of which [visible] have a blue frame that shows now and [shown] have the frame of a
-     * state that shows now, with that state: starts the flash of a request whose frame is visible while the IDE is active, ends the flash of a
+     * state that shows now, with that state (none while no window of the IDE has the focus): starts the flash of a request whose frame is visible while the IDE is active, ends the flash of a
      * terminal whose frame was not visible for [FrameFlashStyle.LEAVE_MILLIS], starts the flash of a call whose frame of that state is visible
      * while the IDE is active, and forgets the requests that waited too long and the flashes that ran out. The terminals of other projects are
      * not touched.

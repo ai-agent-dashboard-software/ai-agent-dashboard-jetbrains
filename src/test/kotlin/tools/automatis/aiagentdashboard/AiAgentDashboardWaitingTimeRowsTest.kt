@@ -6,6 +6,7 @@ import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.model.ProjectEntry
 import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.TerminalState
+import tools.automatis.aiagentdashboard.notification.waitsForUser
 import javax.swing.JComponent
 
 /**
@@ -71,47 +72,73 @@ internal class AiAgentDashboardWaitingTimeRowsTest : ColumnsTestCase() {
         assertNull("a terminal without a harness", RowPresentation.waitingTime(waiting().copy(harness = null), later))
     }
 
-    fun testTheTooltipSaysWhatTheNumberIsAndStaysAsItWasWithoutAWait() {
-        val entry = waiting()
+    // What the tooltip says of each state that waits: without a time, and before and after the time.
+    private val stateTexts =
+        mapOf(
+            AgentState.YOUR_TURN to ("Asks" to "Asked 12m ago"),
+            AgentState.FAILED to ("Stopped with an error" to "Stopped with an error 12m ago"),
+            AgentState.FINISHED to ("Finished" to "Finished 12m ago"),
+        )
 
-        assertEquals("Claude Code · Waiting 12m", RowPresentation.terminalToolTip(entry, START + 12 * MINUTE))
-        assertEquals("Claude Code · Waiting 5s", RowPresentation.terminalToolTip(entry, START + 5_400))
-        assertEquals("Claude Code · Waiting 50s", RowPresentation.terminalToolTip(entry, START + 50_000))
-        assertEquals("a wait of less than a second", "Claude Code", RowPresentation.terminalToolTip(entry, START + 999))
-        assertEquals("without the clock", "Claude Code", RowPresentation.terminalToolTip(entry))
-        assertEquals("Claude Code", RowPresentation.terminalToolTip(waiting(state = AgentState.IDLE), START + 12 * MINUTE))
-        assertEquals("Claude Code", RowPresentation.terminalToolTip(waiting(since = null), START + 12 * MINUTE))
+    fun testTheTooltipOfEveryStateThatWaitsSaysTheStateAndHowLongAgo() {
+        assertEquals("every state that waits", AgentState.entries.filter { it.waitsForUser() }.toSet(), stateTexts.keys)
+        for ((state, texts) in stateTexts) {
+            val (plain, ago) = texts
+            val entry = waiting(state = state).copy(harness = kimi)
+
+            assertEquals("Kimi Code · $ago", RowPresentation.terminalToolTip(entry, START + 12 * MINUTE))
+            assertEquals("Kimi Code · ${ago.replace("12m", "5s")}", RowPresentation.terminalToolTip(entry, START + 5_400))
+            assertEquals("less than a second", "Kimi Code · $plain", RowPresentation.terminalToolTip(entry, START + 999))
+            assertEquals("without the clock", "Kimi Code · $plain", RowPresentation.terminalToolTip(entry))
+            assertEquals(
+                "an unknown start",
+                "Kimi Code · $plain",
+                RowPresentation.terminalToolTip(entry.copy(waitingSince = null), START + 12 * MINUTE),
+            )
+            assertEquals(
+                "a terminal that exited says so",
+                "Kimi Code · Exited",
+                RowPresentation.terminalToolTip(entry.copy(state = TerminalState.EXITED), START + 12 * MINUTE),
+            )
+        }
     }
 
-    fun testTheTooltipOfAFailedRowSaysItStoppedWithAnErrorAndHowLongAgo() {
-        val entry = waiting(state = AgentState.FAILED).copy(harness = kimi)
+    fun testTheTooltipOfAStateThatDoesNotWaitIsTheNameOfTheHarness() {
+        for (state in AgentState.entries.filterNot { it.waitsForUser() }) {
+            assertEquals("$state", "Claude Code", RowPresentation.terminalToolTip(waiting(state = state), START + 12 * MINUTE))
+        }
+    }
 
-        assertEquals("Kimi Code · Stopped with an error 12m ago", RowPresentation.terminalToolTip(entry, START + 12 * MINUTE))
-        assertEquals("Kimi Code · Stopped with an error 5s ago", RowPresentation.terminalToolTip(entry, START + 5_400))
-        assertEquals("less than a second", "Kimi Code · Stopped with an error", RowPresentation.terminalToolTip(entry, START + 999))
-        assertEquals("without the clock", "Kimi Code · Stopped with an error", RowPresentation.terminalToolTip(entry))
-        assertEquals(
-            "an unknown start",
-            "Kimi Code · Stopped with an error",
-            RowPresentation.terminalToolTip(entry.copy(waitingSince = null), START + 12 * MINUTE),
-        )
-        assertEquals(
-            "a terminal that exited says so",
-            "Kimi Code · Exited",
-            RowPresentation.terminalToolTip(entry.copy(state = TerminalState.EXITED), START + 12 * MINUTE),
-        )
+    fun testTheTooltipOfARowFollowsAChangeOfTheStateAlone() {
+        val flow = MutableStateFlow(listOf(projectOf(waiting(state = AgentState.WORKING, since = null))))
+        val columns = columnsOf(flow)
+        val row = rowOf(columns, 0, 1)
+        assertEquals("Claude Code", row.currentToolTip())
+
+        for ((state, texts) in stateTexts) {
+            flow.value = listOf(projectOf(waiting(state = state)))
+            settle()
+            assertSame("the row stays", row, rowOf(columns, 0, 1))
+            assertEquals("Claude Code · ${texts.first}", row.currentToolTip(START))
+            assertEquals("the stored text too", "Claude Code · ${texts.first}", row.toolTip)
+        }
+
+        flow.value = listOf(projectOf(waiting(state = AgentState.IDLE, since = null)))
+        settle()
+        assertEquals("Claude Code", row.currentToolTip())
+        assertEquals("Claude Code", row.toolTip)
     }
 
     fun testTheTooltipOfARowIsCurrentWhenItIsAskedForAndTheRowIsNotFilledAgain() {
         val columns = columnsOf(MutableStateFlow(listOf(projectOf(waiting()))))
         val row = rowOf(columns, 0, 1)
 
-        assertEquals("Claude Code", row.currentToolTip())
+        assertEquals("Claude Code · Asks", row.currentToolTip())
         now = START + 3 * MINUTE
-        assertEquals("Claude Code · Waiting 3m", row.currentToolTip())
+        assertEquals("Claude Code · Asked 3m ago", row.currentToolTip())
         now = START + 2 * HOUR
-        assertEquals("Claude Code · Waiting 2h", row.currentToolTip())
-        assertEquals("the stored tooltip does not depend on the clock", "Claude Code", row.toolTip)
+        assertEquals("Claude Code · Asked 2h ago", row.currentToolTip())
+        assertEquals("the stored tooltip does not depend on the clock", "Claude Code · Asks", row.toolTip)
     }
 
     fun testTheTimeIsShownAfterTheNameWhenTheRowHasRoomAndItIsNoFragmentOfTheRow() {
@@ -168,7 +195,7 @@ internal class AiAgentDashboardWaitingTimeRowsTest : ColumnsTestCase() {
         assertEquals("the name is cut as it is without a time", withoutTime, narrow.first)
         assertEquals("12m", enough.second)
         assertTrue(enough.first.single().startsWith(name.take(8)))
-        assertEquals("the tooltip still says it", "Claude Code · Waiting 12m", row.currentToolTip(START + 12 * MINUTE))
+        assertEquals("the tooltip still says it", "Claude Code · Asked 12m ago", row.currentToolTip(START + 12 * MINUTE))
     }
 
     fun testAShortNameThatFitsWithTheTimeKeepsTheTimeAndOneThatWouldBeCutDoesNot() {

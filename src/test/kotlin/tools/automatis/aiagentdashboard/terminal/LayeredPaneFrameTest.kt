@@ -181,6 +181,7 @@ class LayeredPaneFrameTest : BasePlatformTestCase() {
             FrameKind.FOCUS to JBUI.CurrentTheme.DefaultTabs.underlineColor(),
             FrameKind.YOUR_TURN to StateColours.of(AgentState.YOUR_TURN),
             FrameKind.FAILED to StateColours.of(AgentState.FAILED),
+            FrameKind.FINISHED to StateColours.of(AgentState.FINISHED),
         )
         ) {
             frame.show(listOf(PaneFrame(window.pane(), kind)))

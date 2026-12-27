@@ -307,16 +307,17 @@ internal class AiAgentDashboardFocusModeTest : ColumnsTestCase() {
         assertSame("the block keeps its rows", d, columns.blocks[3])
     }
 
-    fun testAClickOnAProjectRowOfTheColumnsSwitchesToItsFirstListedTerminalOrToItsFirstTerminalOrBringsTheWindowToTheFront() {
+    // The terminal that asks stands after the one that finished, and the click goes to it.
+    fun testAClickOnAProjectRowOfTheColumnsSwitchesToTheTerminalThatAsksOrToItsFirstTerminalOrBringsTheWindowToTheFront() {
         model.setFocusMode(true)
         val columns = columnsOn(MutableStateFlow(listOf(reordered, onlyWorking, beta))).also { layOut(it) }
 
         for (block in 0..2) {
             columns.pointer.pressAndRelease(released(columns, centerOf(columns, rowOf(columns, block, 0))), 1)
         }
-        columns.pointer.pressAndRelease(released(columns, centerOf(columns, rowOf(columns, 0, 2))), 1)
+        columns.pointer.pressAndRelease(released(columns, centerOf(columns, rowOf(columns, 0, 1))), 1)
 
-        assertEquals(listOf(reordered.id to "a2", onlyWorking.id to "a6", reordered.id to "a1"), navigated)
+        assertEquals(listOf(reordered.id to "a1", onlyWorking.id to "a6", reordered.id to "a2"), navigated)
         assertEquals("a project without a terminal comes to the front as a window", listOf(beta.id), raised)
     }
 }

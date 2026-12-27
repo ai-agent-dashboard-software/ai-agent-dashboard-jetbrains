@@ -464,8 +464,8 @@ class AiAgentDashboardModel(
 
     /**
      * The user opens the hidden project [projectId] from the list of the hidden projects: it stays hidden and is listed by the panels while the user is in it, see
-     * [temporarilyShown] (the window of a hidden project that the user brings to the front by other means starts the same visit, see [projectWindowActivated]), and the window of the project comes to the front (a minimized one is restored) and its first terminal gets the focus, which is what a click on its
-     * row does: the first listed terminal in Focus Mode, else the first one; a project without a terminal only gets its window in front. Does nothing for a project that
+     * [temporarilyShown] (the window of a hidden project that the user brings to the front by other means starts the same visit, see [projectWindowActivated]), and the window of the project comes to the front (a minimized one is restored) and the terminal of [RowPresentation.clickTarget] gets the focus, which is what a click on its
+     * row does; a project without a terminal only gets its window in front. Does nothing for a project that
      * is not listed and open. A project that is not hidden is only gone to. Call it on the event dispatch thread.
      */
     fun visitHiddenProject(projectId: String) {

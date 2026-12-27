@@ -84,6 +84,7 @@ class TerminalFocusFrameFlashTest {
             source,
             surface,
             parent,
+            ::afterWindowLoss,
             { focus },
             { it !in notShown },
             { tasks += it },
@@ -101,6 +102,12 @@ class TerminalFocusFrameFlashTest {
     @After
     fun end() {
         Disposer.dispose(parent)
+    }
+
+    // The time of the wait is over at the next run of the tasks.
+    private fun afterWindowLoss(task: () -> Unit): AutoCloseable {
+        tasks += Runnable(task)
+        return AutoCloseable { }
     }
 
     private fun split(name: String): Split =
@@ -261,6 +268,9 @@ class TerminalFocusFrameFlashTest {
     @Test
     fun `a terminal whose agent failed gets its flash, in blue, when the click focuses it`() = flashesAfterTheClick(AgentState.FAILED)
 
+    @Test
+    fun `a terminal whose agent finished gets its flash, in blue, when the click focuses it`() = flashesAfterTheClick(AgentState.FINISHED)
+
     // The usual case: the agent still waits, so before the click the terminal wears the frame of its state, and the focus turns it blue.
     private fun flashesAfterTheClick(state: AgentState) {
         val (left, right) = twoSplits()
@@ -292,7 +302,12 @@ class TerminalFocusFrameFlashTest {
         assertEquals(0f, surface.glowOf(left.pane)!!, 0f)
     }
 
-    private fun kindOf(state: AgentState) = if (state == AgentState.FAILED) FrameKind.FAILED else FrameKind.YOUR_TURN
+    private fun kindOf(state: AgentState) =
+        when (state) {
+            AgentState.FAILED -> FrameKind.FAILED
+            AgentState.FINISHED -> FrameKind.FINISHED
+            else -> FrameKind.YOUR_TURN
+        }
 
     @Test
     fun `it ends when the terminal closes`() {
@@ -446,6 +461,7 @@ class TerminalFocusFrameFlashTest {
                 source,
                 surface,
                 parent,
+                ::afterWindowLoss,
                 { focus },
                 { true },
                 { tasks += it },
@@ -610,9 +626,14 @@ class TerminalFocusFrameFlashTest {
     }
 
     @Test
-    fun `a call that comes with another state flashes anew in the new colour`() {
+    fun `a call that comes with another state flashes anew in the new colour`() = failsWhileItFlashes(AgentState.YOUR_TURN)
+
+    @Test
+    fun `a finished agent that turns out to have failed flashes anew in red`() = failsWhileItFlashes(AgentState.FINISHED)
+
+    private fun failsWhileItFlashes(first: AgentState) {
         val (left, _) = twoSplits()
-        calls(left, AgentState.YOUR_TURN)
+        calls(left, first)
         now += 1_000
         looks.picture()
         val late = surface.glowOf(left.pane)!!
@@ -660,6 +681,166 @@ class TerminalFocusFrameFlashTest {
         looks.picture()
 
         assertEquals(1f, surface.glowOf(left.pane)!!, 0f)
+    }
+
+    // The application is active again a moment before a window of it has the focus.
+    private fun ideBecomesActive() {
+        ideActive = true
+        flashes.ideActivated()
+        runTasks()
+        now += RowFlashStyle.RISE_MILLIS
+        looks.picture()
+    }
+
+    @Test
+    fun `a call of the pane that keeps the focus does not play before the window is back, and the pane turns blue without a flash`() =
+        returnsToThePaneThatCalled(AgentState.YOUR_TURN)
+
+    @Test
+    fun `a finished agent in the pane that keeps the focus does not flash at the return either`() =
+        returnsToThePaneThatCalled(AgentState.FINISHED)
+
+    private fun returnsToThePaneThatCalled(state: AgentState) {
+        val (left, _) = twoSplits()
+        focusMoves(left.view)
+        userIsInTheIde(false)
+        calls(left, state)
+        assertEquals(kindOf(state), surface.frames.single().kind)
+        assertEquals(0f, surface.frames.single().glow, 0f)
+
+        ideBecomesActive()
+        assertEquals("the window has no focus yet", kindOf(state), surface.frames.single().kind)
+        assertEquals(0f, surface.frames.single().glow, 0f)
+        assertEquals("no flash began", 0, looks.started)
+
+        userIsInTheIde(true)
+        // The notifier sees that the terminal has the focus.
+        flashes.end(target("left"))
+        runTasks()
+        now += RowFlashStyle.RISE_MILLIS
+        frame.refresh()
+        assertEquals(FrameKind.FOCUS, surface.frames.single().kind)
+        assertEquals(0f, surface.frames.single().glow, 0f)
+        assertEquals(0, looks.started)
+    }
+
+    @Test
+    fun `a call of another pane that waited while the user was away flashes once when the window is back`() =
+        returnsToAnotherPaneThatCalled(AgentState.FAILED)
+
+    @Test
+    fun `a finished agent in another pane flashes once when the window is back`() = returnsToAnotherPaneThatCalled(AgentState.FINISHED)
+
+    private fun returnsToAnotherPaneThatCalled(state: AgentState) {
+        val (left, right) = twoSplits()
+        focusMoves(left.view)
+        userIsInTheIde(false)
+        calls(right, state)
+        now += 60_000
+        ideBecomesActive()
+        assertEquals("the flash waits for the window", 0f, surface.glowOf(right.pane)!!, 0f)
+
+        userIsInTheIde(true)
+        now += RowFlashStyle.RISE_MILLIS
+        looks.picture()
+        assertEquals(kindOf(state), surface.frames.single { it.pane === right.pane }.kind)
+        assertEquals(1f, surface.glowOf(right.pane)!!, 0f)
+        assertEquals(0f, surface.glowOf(left.pane)!!, 0f)
+
+        now += FrameFlashStyle.TOTAL_MILLIS
+        looks.picture()
+        frame.refresh()
+        assertEquals(0f, surface.glowOf(right.pane)!!, 0f)
+        assertNull(looks.task)
+        assertEquals("one flash", 1, looks.started)
+    }
+
+    @Test
+    fun `a call that waits plays also when the window has the focus before the application is active`() {
+        val (left, right) = twoSplits()
+        focusMoves(left.view)
+        userIsInTheIde(false)
+        calls(right, AgentState.YOUR_TURN)
+
+        userIsInTheIde(true)
+        ideActive = false
+        // The event of the window came first, and the application is active after it.
+        frame.refresh()
+        ideBecomesActive()
+
+        assertEquals(1f, surface.glowOf(right.pane)!!, 0f)
+    }
+
+    @Test
+    fun `a flash of a call that plays when the user leaves goes on with its clock and does not play again at the return`() {
+        val (left, right) = twoSplits()
+        focusMoves(left.view)
+        calls(right, AgentState.YOUR_TURN)
+        now += 500
+        userIsInTheIde(false)
+        assertEquals(RowFlashStyle.strength(500), surface.glowOf(right.pane)!!, 0.0001f)
+
+        now += FrameFlashStyle.TOTAL_MILLIS
+        looks.picture()
+        assertEquals(0f, surface.glowOf(right.pane)!!, 0f)
+        assertNull("the job ended", looks.task)
+
+        userIsInTheIde(true)
+        now += RowFlashStyle.RISE_MILLIS
+        frame.refresh()
+        assertEquals(0f, surface.glowOf(right.pane)!!, 0f)
+        assertEquals(1, looks.started)
+    }
+
+    @Test
+    fun `the blue flash that plays when the user leaves does not go over to the frame of the state`() {
+        val (left, _) = twoSplits()
+        asking(left, AgentState.FINISHED)
+        flashes.opened(target("left"))
+        runTasks()
+        focusMoves(left.view)
+        now += 300
+        looks.picture()
+        assertTrue(surface.glowOf(left.pane)!! > 0f)
+
+        userIsInTheIde(false)
+
+        assertEquals(PaneFrame(left.pane, FrameKind.FINISHED), surface.frames.single())
+    }
+
+    @Test
+    fun `a call of a finished agent flashes its grey frame once, and then the frame is plain`() {
+        val (left, _) = twoSplits()
+
+        calls(left, AgentState.FINISHED)
+        now += RowFlashStyle.RISE_MILLIS
+        looks.picture()
+        assertEquals(PaneFrame(left.pane, FrameKind.FINISHED, glow = 1f), surface.frames.single())
+
+        now += FrameFlashStyle.TOTAL_MILLIS
+        looks.picture()
+        frame.refresh()
+        assertEquals(PaneFrame(left.pane, FrameKind.FINISHED), surface.frames.single())
+        assertEquals("one flash", 1, looks.started)
+        assertNull("the job ended by itself", looks.task)
+    }
+
+    @Test
+    fun `the flash of a finished agent ends when the user looks, and its frame goes with the state`() {
+        val (left, _) = twoSplits()
+        calls(left, AgentState.FINISHED)
+        now += 300
+        looks.picture()
+        assertTrue(surface.glowOf(left.pane)!! > 0f)
+
+        // The user looked: the agent is idle, so the terminal left the waiting set, and the notifier ends the flash.
+        states[left.terminal] = AgentState.IDLE
+        flashes.end(target("left"))
+        runTasks()
+        looks.picture()
+
+        assertEquals(emptyList<PaneFrame>(), surface.frames)
+        assertNull(looks.task)
     }
 
     @Test

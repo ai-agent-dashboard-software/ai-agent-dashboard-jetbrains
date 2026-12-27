@@ -670,8 +670,8 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         assertEquals("nothing is stored", hiddenIds, service<AiAgentDashboardHiddenProjects>().hiddenIds)
     }
 
-    // The visit goes to the terminal that waits for the user the longest, the rule of the click on a project row, and to the first one while nobody waits.
-    fun testVisitingAHiddenProjectGoesToTheTerminalThatWaitedLongestAndToTheFirstWhenNobodyWaits() {
+    // The visit goes to the terminal that asks before one that finished earlier, the rule of the click on a project row, and to the first one while nobody waits.
+    fun testVisitingAHiddenProjectGoesToTheTerminalThatAsksAndToTheFirstWhenNobodyWaits() {
         val (toolWindow, second) = listedProjectWithTwoRestoredTabs()
         val id = hideTheTestProject()
         replaceRaiseWindow { }
@@ -683,15 +683,15 @@ class AiAgentDashboardModelTest : BasePlatformTestCase() {
         applicationModel.setTerminals(
             project,
             listOf(
-                first.copy(agentState = AgentState.YOUR_TURN, waitingSince = 500),
-                second.copy(agentState = AgentState.FINISHED, waitingSince = 100),
+                first.copy(agentState = AgentState.FINISHED, waitingSince = 100),
+                second.copy(agentState = AgentState.YOUR_TURN, waitingSince = 500),
             ),
         )
 
         applicationModel.visitHiddenProject(id)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        assertEquals("the one that waited longest", "Second", toolWindow.contentManager.selectedContent?.displayName)
+        assertEquals("the one that asks", "Second", toolWindow.contentManager.selectedContent?.displayName)
 
         applicationModel.projectWindowActivated("/another/project")
         toolWindow.contentManager.setSelectedContent(toolWindow.contentManager.getContent(1)!!)

@@ -256,10 +256,14 @@ class AiAgentDashboardConfigurableTest : BasePlatformTestCase() {
     fun testTheAgentsSectionSaysWhatAHookIsFor() {
         val (_, component) = page()
 
-        val texts = UIUtil.findComponentsOfType(component, javax.swing.JEditorPane::class.java).map { it.text.orEmpty() }
+        // The HTML of the pane breaks a long line, so the blanks are made one.
+        val texts =
+            UIUtil
+                .findComponentsOfType(component, javax.swing.JEditorPane::class.java)
+                .map { it.text.orEmpty().replace(Regex("\\s+"), " ") }
         assertTrue(
             texts.toString(),
-            texts.any { it.contains("A hook lets AI Agent Dashboard show when an agent works, asks and finishes.") },
+            texts.any { it.contains("A hook lets AI Agent Dashboard show when an agent works, asks, finishes or fails.") },
         )
     }
 

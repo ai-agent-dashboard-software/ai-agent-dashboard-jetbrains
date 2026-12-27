@@ -8,7 +8,7 @@
     <li>Queue of sessions needing attention, longest wait first</li>
     <li>Focus Mode shows only the agents that wait for you</li>
     <li>Terminal tabs of all projects in one panel</li>
-    <li>A notification when an agent asks or finishes</li>
+    <li>A notification when an agent asks, finishes or fails</li>
     <li>Restore Previous Sessions after an IDE restart</li>
     <li>One click to the right terminal across projects</li>
     </ul>
@@ -16,7 +16,9 @@
     <change-notes><![CDATA[
     <p>New in this version.</p>
     <ul>
-    <li>The blue frame in split terminals now hides while you are in another application</li>
+    <li>The blue frame in split terminals no longer blinks when you switch between IDE windows</li>
+    <li>When you switch to another app, visible terminals that need you have a frame, also the one you were in</li>
+    <li>A click on a project opens the agent that asks first, then one that failed or finished</li>
     </ul>
     ]]></change-notes>
 

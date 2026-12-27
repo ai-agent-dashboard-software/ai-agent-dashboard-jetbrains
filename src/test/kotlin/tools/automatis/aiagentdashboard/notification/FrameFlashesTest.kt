@@ -430,17 +430,32 @@ class FrameFlashesTest {
     }
 
     @Test
-    fun `a call without a frame makes no flash, and it ends the flash of an earlier call of the terminal`() {
+    fun `a call of a state that does not wait makes no flash, and it ends the flash of an earlier call of the terminal`() {
         flashes.call(a, AgentState.YOUR_TURN)
         flashes.update("p", emptyList(), shownAs(a, AgentState.YOUR_TURN))
         now += 100
 
-        flashes.call(a, AgentState.FINISHED)
-        flashes.call(b, AgentState.FINISHED)
+        flashes.call(a, AgentState.IDLE)
         flashes.call(b, AgentState.WORKING)
-        flashes.update("p", emptyList(), mapOf(a to AgentState.YOUR_TURN, b to AgentState.FINISHED))
+        flashes.update("p", emptyList(), mapOf(a to AgentState.YOUR_TURN, b to AgentState.WORKING))
 
         assertEquals(emptyMap<TerminalTarget, FrameFlashes.CallLevel>(), flashes.callLevels())
+    }
+
+    @Test
+    fun `a call of a finished agent flashes its frame, and a failure after it starts the flash again`() {
+        flashes.call(a, AgentState.FINISHED)
+        flashes.update("p", emptyList(), shownAs(a, AgentState.FINISHED))
+        now += RowFlashStyle.RISE_MILLIS
+        assertEquals(AgentState.FINISHED, flashes.callLevels().getValue(a).state)
+        assertEquals(1f, callStrength(a)!!, 0f)
+
+        flashes.call(a, AgentState.FAILED)
+        flashes.update("p", emptyList(), shownAs(a, AgentState.FAILED))
+        now += 10
+
+        assertEquals(AgentState.FAILED, flashes.callLevels().getValue(a).state)
+        assertEquals(RowFlashStyle.strength(10), callStrength(a)!!, 0.0001f)
     }
 
     @Test

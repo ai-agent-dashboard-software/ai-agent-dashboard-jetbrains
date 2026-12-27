@@ -63,6 +63,7 @@ class TerminalFocusFrameSwitchTest {
                     source,
                     surface,
                     parent,
+                    { AutoCloseable { } },
                     { focus },
                     { true },
                     { it.run() },

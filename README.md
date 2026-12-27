@@ -7,7 +7,7 @@ Stop hunting terminal tabs for the AI coding agents that need you. Watches the a
 - Queue of sessions needing attention, longest wait first
 - Focus Mode shows only the agents that wait for you
 - Terminal tabs of all projects in one panel
-- A notification when an agent asks or finishes
+- A notification when an agent asks, finishes or fails
 - Restore Previous Sessions after an IDE restart
 - One click to the right terminal across projects
 
@@ -58,7 +58,7 @@ A click on a terminal row switches to that terminal: the window of its project c
 tab is selected where it is (in the Terminal tool window, in a split pane of it or in the editor area),
 and the keyboard focus moves into the terminal. A click with the left mouse button and without Shift,
 Ctrl, Cmd or Alt counts. Each click of a double click switches. A click on a project row does the same for
-the terminal whose agent has waited for you the longest, or, when none waits, the first terminal that the project lists (with Focus Mode on, the first listed one), also when the project
+the terminal whose agent needs you the most: one that asks, else one that failed, else one that finished, and among several of them the one that has waited the longest. This is the state that the icon of a collapsed project shows. When no agent waits, it is the first terminal that the project lists (with Focus Mode on, the first listed one). The click does this also when the project
 is collapsed; a project without a terminal comes to the front as a window. A click with a modifier key, a
 click with another mouse button and a drag do not
 switch. A click on the header of the Queue switches to the top row of the Queue, as a click on that row does. A double click does not collapse or expand a row; the arrow does. The command Switch to Terminal is in the
@@ -104,12 +104,13 @@ project closes, and it is not kept across IDE restarts. A terminal that is not l
 mark, and the panel does not expand, scroll or reorder to show it. The mark wins over the highlight of the row
 under the pointer. The colours of the text and of the icon of the row do not change.
 
-Frames mark the terminals of the Terminal tool window that you can see. A terminal whose agent asks has a yellow frame, and one whose
-agent stopped with an error has a red frame, the colours of their marks in the panel; a terminal whose agent finished or works has none. A
+Frames mark the terminals of the Terminal tool window that you can see. A terminal whose agent asks has a yellow frame, one whose
+agent stopped with an error has a red frame, and one whose agent finished has a grey frame, the colours of their marks in the panel; a terminal whose agent works has none. A
 state frame shows also when only one terminal is shown, while you work in the editor, and while the IDE is not the active application. When
 the tool window is split, the terminal that has the keyboard focus has a blue frame (the colour of the selected tab underline) in place of
 its state frame, and the state frame comes back when the focus leaves it and the agent still waits; a single terminal that has the focus has
-no frame. The blue frame hides while no window of the IDE has the focus. The frames are thin strips over the window: nothing is laid
+no frame. While no window of the IDE has the focus, there is no blue frame, and the terminal that you left, also a single one, has its state frame
+like the others. The frames are thin strips over the window: nothing is laid
 out, and they follow a move, a resize, a tab change and hiding the tool
 window. A hidden project has no state frames. The checkbox "Highlight terminals that need you" in Settings | Tools | AI Agent Dashboard turns all frames and flashes off. When you go to a
 terminal with a click on a notification of the IDE, on its Switch to Terminal action or on a system notification, and its blue frame shows,
@@ -118,9 +119,9 @@ front and the terminal has the focus. The same flash plays when you switch to th
 window, a shortcut, the window or project tabs of macOS, a click on a terminal of another project in the list, a notification), on the blue frame of
 the terminal that has the focus there; coming back to the same project from another application, a switch between terminals of one project, a dialog
 or a floating tool window of the project, and the first window after the start of the IDE do not flash, and neither does a focus that lands in the
-editor. One switch is one flash, also when it came from a notification, and every switch, also a quick one back and forth, flashes the frame of the new terminal from its start while the frame that you left stops flashing. An ordinary change of the focus and a click on a row of the panel do not flash. A yellow or a red
-frame appears with the same soft flash in its own colour, together with the flash of the row, when the plugin notifies you that an agent asks or
-failed: once for each call, and not again when the frame is only drawn again or comes back after you left the terminal, changed the tab or the
+editor. One switch is one flash, also when it came from a notification, and every switch, also a quick one back and forth, flashes the frame of the new terminal from its start while the frame that you left stops flashing. An ordinary change of the focus and a click on a row of the panel do not flash. A frame of a state, yellow, red or grey,
+appears with the same soft flash in its own colour, together with the flash of the row, when the plugin notifies you that an agent asks,
+failed or finished: once for each call, and not again when the frame is only drawn again or comes back after you left the terminal, changed the tab or the
 layout; a frame that cannot be seen yet (another tab, the IDE in the background) flashes when it shows, as the row does, except that a click of the plugin on a terminal drops the waiting frame flashes of the other terminals of its window. The checkbox "Highlight terminals that need you" in Settings | Tools | AI Agent Dashboard (and in the quick settings of the panel) turns all these flashes and all the frames off at once; the marks stay.
 
 ## The Queue
@@ -163,14 +164,14 @@ The title of the tool window has, from the left, after the buttons of the platfo
 
 - **Hidden** is a button with an eye icon and the text "Hidden". It is shown only while a project is hidden. While at least one terminal of a hidden project waits for you, a blue pill with their number is after the text; there is no pill while nobody waits.
   A click opens a list under the button: the caption "Hidden projects · click to open", one row for each hidden project that is open (with its icon, its name, and the pill with the number of its terminals that wait), a separator, and Unhide All. A project whose window is closed is not listed, and its choice to be hidden is kept.
-  - A click on a project **visits** it: the project stays hidden, its window comes to the front (it is restored when it was minimized), and the terminal whose agent waited the longest, or the first terminal, gets the keyboard focus; a project without a terminal only gets its window.
+  - A click on a project **visits** it: the project stays hidden, its window comes to the front (it is restored when it was minimized), and the terminal that a click on a project row goes to gets the keyboard focus; a project without a terminal only gets its window.
   - While you are in the visited project, the panels list it as an ordinary block in its place, with its terminals. Its header row has the name in the grey of an inactive row and an eye at the right end, with the tooltip "Hidden project — shown while you are in it" (the tooltip of the eye is "Unhide project"). Its context menu has Unhide Project in place of Hide Project. The visit ends,
     and the project is hidden again, when the window of another project becomes active (also the window of a project that has just opened), when you go to a terminal or a window of another project through the panel, and when the project closes. Another application or a dialog becoming active ends nothing. The visit is not kept across IDE restarts.
   - A click on the eye of the header row, Unhide Project in the menu of the row, or Unhide All in the list show the project in the columns for good.
   - A hidden project is silent also while it is visited: no notification.
 - **Hide Queue** (the list icon, crossed out) hides the Queue, and it is pressed while the Queue is hidden. Its tooltip is "Hide the queue" or "Show the queue".
 - **Show All Terminals** is Focus Mode (see Focus Mode): the console icon, pressed while the mode is off and all terminals are listed.
-- **Mute** (the bell, crossed out) is pressed while the sound of the notifications of the agents is off. It is the choice "Play sound" of the IDE for the notification group AI Agent Dashboard: agents that ask or finish (Settings | Appearance & Behavior | Notifications), which the page of the IDE shows too, so the two agree. Its tooltip is "Mute agent notifications" or "Unmute agent notifications". It is hidden when the IDE has no such choice that the plugin can read.
+- **Mute** (the bell, crossed out) is pressed while the sound of the notifications of the agents is off. It is the choice "Play sound" of the IDE for the notification group AI Agent Dashboard: agents that ask, finish or fail (Settings | Appearance & Behavior | Notifications), which the page of the IDE shows too, so the two agree. Its tooltip is "Mute agent notifications" or "Unmute agent notifications". It is hidden when the IDE has no such choice that the plugin can read.
 - **The gear** opens Quick Settings: the check items "Restore the terminal layout after a restart" and "Highlight the current project and waiting terminals" (its text is not the one of the page, see Settings and storage), and All Settings…, which opens the page. A click on a check item changes the option at once, and the menu stays open (see Settings and storage).
 
 ## Sessions and agents in the menu of a project
@@ -325,8 +326,8 @@ not reorder, expand or scroll anything. Nothing runs for the animation while no 
 
 A row in Asks, Failed or Finished also shows how long the agent has waited for you, in grey at the right, before the mark of the agent:
 the seconds during the first minute, then `1m`, `12m`, `2h` and so on. A narrow row keeps its name readable and leaves the time
-out; the tooltip of the row always has it (`Kimi Code · Waiting 12m`, and for a row in Failed `Kimi Code · Stopped with an error 12m ago`,
-or `Kimi Code · Stopped with an error` when there is no time). A wait that began before the plugin saw the agent has no time. In Asks the time counts from the start of the wait until the agent works again or leaves Asks, and a click or the keyboard focus does not reset or hide it; in Finished and Failed it goes when you look at the terminal, because the state turns idle then.
+out; the tooltip of the row always has it, after the state (`Kimi Code · Asked 12m ago`, `Kimi Code · Stopped with an error 12m ago` or
+`Kimi Code · Finished 12m ago`, and `Asks`, `Stopped with an error` or `Finished` alone when there is no time). A wait that began before the plugin saw the agent has no time. In Asks the time counts from the start of the wait until the agent works again or leaves Asks, and a click or the keyboard focus does not reset or hide it; in Finished and Failed it goes when you look at the terminal, because the state turns idle then.
 
 The row of a project that is collapsed shows one more icon, the most important state among the terminals of the project, so
 that an agent that waits for the user can be seen without expanding the project. The order is Asks, then Failed, then Finished, then
@@ -338,7 +339,7 @@ name is cut with an ellipsis and the grey number stays, and the icon that appear
 change of the preferred size, only a repaint of that row. Only the row that shows the icon of work is painted again for the next picture of
 it. An expanded project shows no summary, because its terminals are visible; a hidden project is silent. With
 Focus Mode on, the row shows the summary of the terminals that the mode does not list instead, see Focus Mode below. A click on the icon is a click on the
-project row: it switches to the terminal that waits for you the longest, else to the first terminal, as a click on the name does. A change of the state of one terminal recomputes
+project row: it switches to the terminal in the state that the icon shows, the longest wait first, or to the first terminal when no agent waits, as a click on the name does. A change of the state of one terminal recomputes
 the summary of its project only, a summary that did not change causes no repaint, and nothing is reordered, expanded or scrolled.
 
 Claude Code, Codex, Grok and Antigravity show their state in the title that they set for the terminal, and the plugin compares
@@ -421,7 +422,7 @@ that a turn ended with an error, which the title does not say, and the row then 
 
 Kimi Code and Antigravity do not show everything about their state in the title of the terminal. Each can run a command when an event happens, a hook, and
 only its own files can add one. So the dashboard asks first. When it sees one of these agents run in an IDE terminal, and an installed agent has no hook yet,
-**one** notification asks for all of them: "AI Agent Dashboard can show when Kimi Code and Antigravity work, ask and finish. For this, it adds a hook to each of
+**one** notification asks for all of them: "AI Agent Dashboard can show when Kimi Code and Antigravity work, ask, finish or fail. For this, it adds a hook to each of
 them." It names only the agents that are installed and have no hook, and has the actions Add hook (Add hooks for several) and Don't ask again. It comes once for
 each run of the IDE, and closing it is "not now". Nothing is changed without Add hook. An agent that is not installed is never named, never offered and never touched,
 and nothing is asked when no such agent is installed or all have their hook. Windows has no hooks (the scripts are POSIX shell).
@@ -602,7 +603,7 @@ states change, so the rows below them shift, and a block changes its height when
 stand in another column after the rows of another project change. A click acts on what the press was on,
 and a row and its arrow are two things: when the rows change between the press and the release, so that another row, or
 the arrow instead of the body or the body instead of the arrow, is under the pointer, the click does nothing, and a
-release without a press does nothing. A click on a terminal row switches to it. A click on a project row switches to the terminal whose agent has waited for you the longest, else to the first terminal that it lists,
+release without a press does nothing. A click on a terminal row switches to it. A click on a project row switches to the terminal whose agent needs you the most (asks, then failed, then finished, the longest wait first), else to the first terminal that it lists,
 or to its first terminal when it lists none, or brings the window of the project to the front when it has no terminal.
 A project row is dragged as before, and a listed terminal row is dragged among the listed rows of its project: it goes
 directly before the terminal under the line in the order of all the terminals of the project. The choice is the same in
@@ -703,7 +704,7 @@ closed. The system keeps a notification until it is removed, and the plugin cann
 click. On macOS the platform keeps the callback of a system notification (at most 32, until a notification of the IDE is clicked,
 32 more come, or the IDE closes). So that it cannot keep the plugin loaded after an update without a restart, the callback that the
 plugin gives it is a `FutureTask` of the Java runtime that drops the code of the plugin when it has run or when the plugin ends. A
-click on a notification of an older version of the plugin does nothing. The IDE notifications are one group, AI Agent Dashboard: agents that ask or finish,
+click on a notification of an older version of the plugin does nothing. The IDE notifications are one group, AI Agent Dashboard: agents that ask, finish or fail,
 in Settings | Appearance & Behavior | Notifications. The balloon stays on the screen until the user uses its action or closes it with the cross, and
 until the terminal stops waiting or the keyboard focus rests in it; it does not fade out after 10 seconds. The platform still closes a sticky balloon after
 300 seconds of use of the IDE, counted from the first input after the balloon appeared (a balloon is not timed while the IDE is in the background or

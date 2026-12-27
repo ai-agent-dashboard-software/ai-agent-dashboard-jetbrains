@@ -20,6 +20,13 @@ class TerminalPanesFramesTest {
         val shown get() = ShownTerminal(view, state)
     }
 
+    private val stateKinds =
+        mapOf(
+            AgentState.YOUR_TURN to FrameKind.YOUR_TURN,
+            AgentState.FAILED to FrameKind.FAILED,
+            AgentState.FINISHED to FrameKind.FINISHED,
+        )
+
     private fun splitter(vararg children: java.awt.Component) = JPanel().also { splitter -> children.forEach(splitter::add) }
 
     private fun framesOf(
@@ -42,10 +49,27 @@ class TerminalPanesFramesTest {
     }
 
     @Test
-    fun `a pane whose agent finished, works, is idle or has none has no frame`() {
+    fun `a pane whose agent finished has the frame of Finished, in a split and alone`() {
+        val finished = Pane(AgentState.FINISHED)
+        val other = Pane()
+        splitter(finished.box, other.box)
+        val only = Pane(AgentState.FINISHED)
+        val toolWindow = splitter(only.box)
+
+        assertEquals(
+            listOf(PaneFrame(finished.box, FrameKind.FINISHED), PaneFrame(other.box, FrameKind.FOCUS)),
+            framesOf(listOf(finished, other), focus = other.view),
+        )
+        assertEquals(
+            listOf(PaneFrame(toolWindow, FrameKind.FINISHED)),
+            framesOf(listOf(only), focus = JPanel(), toolWindow = toolWindow),
+        )
+    }
+
+    @Test
+    fun `a pane whose agent works, is idle or has none has no frame`() {
         val panes =
             listOf(
-                AgentState.FINISHED,
                 AgentState.WORKING,
                 AgentState.IDLE,
                 AgentState.EXTERNAL_WAIT,
@@ -88,19 +112,53 @@ class TerminalPanesFramesTest {
     }
 
     @Test
-    fun `while no window has the focus the pane that keeps the focus has no frame, not even of its state, and the others keep theirs`() {
-        val left = Pane(AgentState.YOUR_TURN)
-        val right = Pane(AgentState.FAILED)
-        splitter(left.box, right.box)
+    fun `while no window has the focus the pane that keeps the focus has the frame of its state, as the others`() {
+        for ((state, kind) in stateKinds) {
+            val left = Pane(state)
+            val right = Pane(AgentState.FAILED)
+            splitter(left.box, right.box)
 
-        assertEquals(
-            listOf(PaneFrame(right.box, FrameKind.FAILED)),
-            framesOf(listOf(left, right), focus = left.view, windowFocused = false),
-        )
-        assertEquals(
-            listOf(PaneFrame(left.box, FrameKind.YOUR_TURN)),
-            framesOf(listOf(left, right), focus = right.view, windowFocused = false),
-        )
+            assertEquals(
+                "$state",
+                listOf(PaneFrame(left.box, kind), PaneFrame(right.box, FrameKind.FAILED)),
+                framesOf(listOf(left, right), focus = left.view, windowFocused = false),
+            )
+            assertEquals(
+                "$state, with the focus",
+                listOf(PaneFrame(left.box, FrameKind.FOCUS), PaneFrame(right.box, FrameKind.FAILED)),
+                framesOf(listOf(left, right), focus = left.view),
+            )
+        }
+    }
+
+    @Test
+    fun `while no window has the focus a single terminal that keeps the focus has the frame of its state`() {
+        for ((state, kind) in stateKinds) {
+            val only = Pane(state)
+            val toolWindow = splitter(only.box)
+
+            assertEquals(
+                "$state",
+                listOf(PaneFrame(toolWindow, kind)),
+                framesOf(listOf(only), focus = only.view, toolWindow = toolWindow, windowFocused = false),
+            )
+            assertEquals(
+                "$state, with the focus",
+                emptyList<PaneFrame>(),
+                framesOf(listOf(only), focus = only.view, toolWindow = toolWindow),
+            )
+        }
+    }
+
+    @Test
+    fun `while no window has the focus a pane whose agent does not wait has no frame, also the one that keeps the focus`() {
+        for (state in listOf(AgentState.WORKING, AgentState.IDLE, AgentState.EXTERNAL_WAIT, AgentState.NONE)) {
+            val left = Pane(state)
+            val right = Pane(state)
+            splitter(left.box, right.box)
+
+            assertEquals("$state", emptyList<PaneFrame>(), framesOf(listOf(left, right), focus = left.view, windowFocused = false))
+        }
     }
 
     @Test
@@ -174,7 +232,7 @@ class TerminalPanesFramesTest {
     }
 
     @Test
-    fun `the terminals that have a state frame are those that ask or failed, and none of a hidden project`() {
+    fun `the terminals that have a state frame are those that ask, failed or finished, and none of a hidden project`() {
         fun terminal(
             id: String,
             state: AgentState,
@@ -188,7 +246,10 @@ class TerminalPanesFramesTest {
             )
         val project = ProjectEntry("p", "p", "p", terminals)
 
-        assertEquals(listOf("a" to FrameKind.YOUR_TURN, "c" to FrameKind.FAILED), TerminalPanes.stateFramesOf(project))
+        assertEquals(
+            listOf("a" to FrameKind.YOUR_TURN, "b" to FrameKind.FINISHED, "c" to FrameKind.FAILED),
+            TerminalPanes.stateFramesOf(project),
+        )
         assertEquals(emptyList<Pair<String, FrameKind>>(), TerminalPanes.stateFramesOf(project.copy(hidden = true)))
     }
 }

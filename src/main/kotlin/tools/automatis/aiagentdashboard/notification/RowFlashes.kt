@@ -4,7 +4,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.util.Disposer
-import tools.automatis.aiagentdashboard.StateColours
 import tools.automatis.aiagentdashboard.TerminalTarget
 import tools.automatis.aiagentdashboard.model.AgentState
 import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
@@ -146,8 +145,7 @@ internal class RowFlashes(
         target: TerminalTarget,
         state: AgentState,
     ) {
-        // A state that has no colour is no call that the user waits for.
-        if (StateColours.of(state) == null || !enabled()) return
+        if (!state.waitsForUser() || !enabled()) return
         if (ideActive()) {
             waitingForReturn.remove(target)
             playing[target] = Playing(state, clock())

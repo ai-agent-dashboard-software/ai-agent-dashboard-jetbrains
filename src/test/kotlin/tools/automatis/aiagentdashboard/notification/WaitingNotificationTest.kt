@@ -34,7 +34,7 @@ class WaitingNotificationTest : BasePlatformTestCase() {
         assertEquals("STICKY_BALLOON", group.displayType.name)
         assertTrue(group.isLogByDefault)
         assertFalse(group.isHideFromSettings)
-        assertEquals("AI Agent Dashboard: agents that ask or finish", AiAgentDashboardBundle.message("notification.group.agentWaits"))
+        assertEquals("AI Agent Dashboard: agents that ask, finish or fail", AiAgentDashboardBundle.message("notification.group.agentWaits"))
     }
 
     fun testTheNotificationHasTheGroupTheTitleTheContentAndOneActionThatSwitches() {

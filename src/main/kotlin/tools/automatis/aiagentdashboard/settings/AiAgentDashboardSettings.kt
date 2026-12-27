@@ -107,7 +107,7 @@ class AiAgentDashboardSettings : SerializablePersistentStateComponent<AiAgentDas
 
     /**
      * Whether the plugin highlights the terminals that need the user: the frames of the terminal that has the keyboard focus while the tool window is split and of
-     * those whose agent asks or failed, and every flash (of the rows, of the frames, and of the row after a click on the Queue). It replaces the two options of
+     * those whose agent asks, failed or finished, and every flash (of the rows, of the frames, and of the row after a click on the Queue). It replaces the two options of
      * the frames and of the flashes: an earlier file that had them is read once, see [loadState]. It acts at once, also for a flash that plays; turned off, none of them
      * shows, and a flash that was dropped does not come back when it is turned on again.
      */

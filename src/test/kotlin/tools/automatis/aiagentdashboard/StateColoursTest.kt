@@ -3,6 +3,7 @@ package tools.automatis.aiagentdashboard
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.JBColor
 import tools.automatis.aiagentdashboard.model.AgentState
+import tools.automatis.aiagentdashboard.terminal.FrameKind
 import java.awt.Color
 
 /** The colours of the states are those of the marks in the panel: the test reads them from the icon files. */
@@ -44,6 +45,16 @@ class StateColoursTest : BasePlatformTestCase() {
         for ((state, name) in files) {
             whileDark(false) { assertEquals("$state light", fillOf(name, ""), StateColours.of(state)!!.rgb and 0xFFFFFF) }
             whileDark(true) { assertEquals("$state dark", fillOf(name, "_dark"), StateColours.of(state)!!.rgb and 0xFFFFFF) }
+        }
+    }
+
+    fun testTheFrameOfAStateHasTheColourOfItsMarkInBothThemes() {
+        val kinds = FrameKind.entries.filter { it != FrameKind.FOCUS }
+        assertEquals("every state that waits has a frame", files.keys, kinds.map { it.state }.toSet())
+        for (kind in kinds) {
+            val name = files.getValue(kind.state!!)
+            whileDark(false) { assertEquals("$kind light", fillOf(name, ""), kind.colour().rgb and 0xFFFFFF) }
+            whileDark(true) { assertEquals("$kind dark", fillOf(name, "_dark"), kind.colour().rgb and 0xFFFFFF) }
         }
     }
 

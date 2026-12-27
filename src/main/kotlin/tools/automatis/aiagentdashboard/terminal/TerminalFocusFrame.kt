@@ -20,28 +20,21 @@ import java.awt.KeyboardFocusManager
 import java.beans.PropertyChangeListener
 import javax.swing.SwingUtilities
 
-/** What a frame says: the pane holds the keyboard focus of the focused window (blue), its agent asks (yellow) or its agent stopped with an error (red). */
-internal enum class FrameKind {
-    FOCUS,
-    YOUR_TURN,
-    FAILED,
+/**
+ * What a frame says: the pane holds the keyboard focus of the focused window (blue), or its agent waits for the user in [state], the state that
+ * the frame has the colour of: it asks (yellow), stopped with an error (red) or finished (grey).
+ */
+internal enum class FrameKind(
+    val state: AgentState?,
+) {
+    FOCUS(null),
+    YOUR_TURN(AgentState.YOUR_TURN),
+    FAILED(AgentState.FAILED),
+    FINISHED(AgentState.FINISHED),
     ;
 
-    /** The state of the agent that this frame is the frame of, or null for the frame of the focus. */
-    fun state(): AgentState? =
-        when (this) {
-            FOCUS -> null
-            YOUR_TURN -> AgentState.YOUR_TURN
-            FAILED -> AgentState.FAILED
-        }
-
     /** The colour of the frame, which follows the theme at the moment of the paint: the underline of the focused tab, or the colour of the mark of the state. */
-    fun colour(): Color =
-        when (this) {
-            FOCUS -> JBUI.CurrentTheme.DefaultTabs.underlineColor()
-            YOUR_TURN -> checkNotNull(StateColours.of(AgentState.YOUR_TURN))
-            FAILED -> checkNotNull(StateColours.of(AgentState.FAILED))
-        }
+    fun colour(): Color = if (state == null) JBUI.CurrentTheme.DefaultTabs.underlineColor() else checkNotNull(StateColours.of(state))
 }
 
 /**
@@ -61,7 +54,7 @@ internal class ShownTerminal(
 )
 
 /**
- * Which part of the Terminal tool window holds the keyboard focus when the tool window is split, and which shown terminals ask the user,
+ * Which part of the Terminal tool window holds the keyboard focus when the tool window is split, and which shown terminals wait for the user,
  * as a function of the components alone.
  *
  * A split pane is a content manager of its own, with its own tab row, and only the selected tab of a pane has its view in the window. So the
@@ -117,11 +110,11 @@ internal object TerminalPanes {
      * The frames of the panes of the [shown] terminals, with the keyboard focus in [focusOwner], [toolWindow] the content of the
      * Terminal tool window, or null when it is not known, and [windowFocused] whether a window of the IDE has the system focus:
      * - the pane that has the focus is blue while two or more panes are shown, see [framed], and has no frame when it is the only one:
-     *   the user is in it, and it needs no other frame, so a pane that has the focus never has the frame of its state;
-     * - while no window of the IDE has the system focus, what the user types goes to another application, so the blue frame is left out; the
-     *   pane keeps the focus of its window for the return of the user, and it still has no frame of its state;
-     * - another pane is yellow when its agent asks, red when its agent stopped with an error, and has no frame in any other state, also
-     *   when it is the only pane shown and the focus is in the editor or nowhere.
+     *   the user is in it, and it needs no other frame, so it does not have the frame of its state;
+     * - while no window of the IDE has the system focus, what the user types goes to another application, so there is no blue frame, and the
+     *   pane that keeps the focus of its window for the return of the user is like any other pane, also when it is the only one;
+     * - another pane is yellow when its agent asks, red when its agent stopped with an error, grey when its agent finished, and has no frame
+     *   in any other state, also when it is the only pane shown and the focus is in the editor or nowhere.
      */
     fun frames(
         shown: List<ShownTerminal>,
@@ -132,24 +125,21 @@ internal object TerminalPanes {
         val terminals = shown.distinctBy { it.view }
         val views = terminals.map { it.view }
         val panes = panes(views, toolWindow)
-        val focused = if (focusOwner == null) -1 else panes.indexOfFirst { SwingUtilities.isDescendingFrom(focusOwner, it) }
+        // The pane that the user is in: none while the user is in another application.
+        val inUse = focusOwner?.takeIf { windowFocused }
+        val focused = if (inUse == null) -1 else panes.indexOfFirst { SwingUtilities.isDescendingFrom(inUse, it) }
         return terminals.mapIndexedNotNull { index, terminal ->
             val kind =
                 when {
-                    index == focused -> if (panes.size >= 2 && windowFocused) FrameKind.FOCUS else null
+                    index == focused -> if (panes.size >= 2) FrameKind.FOCUS else null
                     else -> kindOf(terminal.agentState)
                 }
             kind?.let { PaneFrame(panes[index], it) }
         }
     }
 
-    // A finished agent has no frame: its terminal has nothing to say, and Finished is not urgent.
-    private fun kindOf(state: AgentState): FrameKind? =
-        when (state) {
-            AgentState.YOUR_TURN -> FrameKind.YOUR_TURN
-            AgentState.FAILED -> FrameKind.FAILED
-            else -> null
-        }
+    // The frame of a state that waits for the user, or null for any other state: a test compares the kinds with waitsForUser.
+    private fun kindOf(state: AgentState): FrameKind? = FrameKind.entries.firstOrNull { it.state == state }
 
     /**
      * The terminals of [project] that have a frame of their state, as their ids and the kinds: what decides the frames of the state, so
@@ -178,10 +168,12 @@ internal interface FrameSurface {
  * Frames the terminals of the Terminal tool window that are shown:
  * - the one that has the keyboard focus, in blue, while the tool window shows two or more terminals side by side (the splits of IDE 2026.1
  *   and later): with one terminal the frame says nothing, and with the focus in the editor or in another tool window no terminal has it.
- *   While no window of the IDE has the system focus (the user is in another application) the frame is away, and it returns with the focus;
- * - a terminal whose agent asks the user, in yellow, and one whose agent stopped with an error, in red, the colours of their marks in the
- *   panel. This one shows also with one terminal, while the user works in the editor, and while the IDE is not the active application. It
- *   never shows around the terminal that has the focus, also while the blue frame is away: the user is in it, and its agent has the attention.
+ *   While no window of the IDE has the system focus (the user is in another application) the frame is away, and it returns with the focus.
+ *   A switch between two windows of the IDE keeps it, see [WINDOW_SWITCH_MILLIS];
+ * - a terminal whose agent asks the user, in yellow, one whose agent stopped with an error, in red, and one whose agent finished, in grey, the
+ *   colours of their marks in the panel. This one shows also with one terminal, while the user works in the editor, and while the IDE is not
+ *   the active application. It does not show around the terminal that has the focus, because the user is in it; while no window of the IDE has
+ *   the system focus the user is not, and that terminal has the frame of its state too.
  * The panes to frame are [TerminalPanes.frames] of the terminals of the tool window that are shown.
  *
  * The frames are drawn by the [surface], over the window, so the layout of the terminals never changes. They are updated when the focus owner
@@ -209,11 +201,14 @@ internal interface FrameSurface {
  * closed; the tests drive it by hand. It runs only while a request waits or a flash plays
  * @param windowFocused whether a window of the IDE has the system focus, which it also has while a menu or a popup with a window of its own is
  * open; the tests replace it, because they have no window
+ * @param afterWindowLoss runs the task once on the event dispatch thread, [WINDOW_SWITCH_MILLIS] after the focused window went, unless the
+ * result is closed before; the tests drive it by hand
  */
 internal class TerminalFocusFrame(
     private val source: TerminalSource,
     private val surface: FrameSurface,
     parent: Disposable,
+    private val afterWindowLoss: (task: () -> Unit) -> AutoCloseable,
     private val focusOwner: () -> Component? = { KeyboardFocusManager.getCurrentKeyboardFocusManager().permanentFocusOwner },
     private val isShown: (Component) -> Boolean = { it.isShowing },
     private val later: (Runnable) -> Unit = { ApplicationManager.getApplication().invokeLater(it, ModalityState.any()) },
@@ -238,8 +233,12 @@ internal class TerminalFocusFrame(
     private val focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
     private val focusListener = PropertyChangeListener { refresh() }
 
-    // Not at once: a switch between two windows of the IDE can pass through no focused window, and the blue frame would blink.
-    private val windowListener = PropertyChangeListener { refreshLater() }
+    private val windowListener = PropertyChangeListener { followWindow() }
+
+    // Whether the user is in a window of the IDE. It stays true for a short time after the focused window went, see [followWindow]. Both are
+    // used on the event dispatch thread only.
+    private var inIde = false
+    private var leaving: AutoCloseable? = null
 
     init {
         Disposer.register(parent, this)
@@ -258,9 +257,29 @@ internal class TerminalFocusFrame(
         source.terminals().forEach(::watch)
         focusManager.addPropertyChangeListener(PERMANENT_FOCUS_OWNER, focusListener)
         focusManager.addPropertyChangeListener(FOCUSED_WINDOW, windowListener)
+        inIde = windowFocused()
         flashes?.onChanged(this) { refreshLater() }
         LOG.info("Started, terminals=${source.terminals().size}")
         refresh()
+    }
+
+    // A switch between two windows of the IDE passes through no focused window, and AWT can tell the loss and the gain in separate events with
+    // other work between them. So the loss counts only when no window of the IDE has the focus after a short time; the blue frame would blink otherwise.
+    private fun followWindow() {
+        if (synchronized(lock) { disposed }) return
+        if (windowFocused()) {
+            leaving?.close()
+            leaving = null
+            inIde = true
+            refreshLater()
+        } else if (inIde && leaving == null) {
+            leaving =
+                afterWindowLoss {
+                    leaving = null
+                    inIde = windowFocused()
+                    refresh()
+                }
+        }
     }
 
     /** Looks at the terminals and at the focus again and moves the frames. Call it on the event dispatch thread. */
@@ -271,11 +290,11 @@ internal class TerminalFocusFrame(
         val withView = inToolWindow.mapNotNull { terminal -> terminal.viewComponent?.let { terminal to it } }
         val shown = withView.filter { isShown(it.second) }
         val focus = focusOwner()
-        val inFocusedWindow = windowFocused()
+        val inFocusedWindow = inIde || windowFocused()
         val frames =
             if (enabled()) {
                 val shownTerminals = shown.map { (terminal, view) -> ShownTerminal(view, stateOf(terminal)) }
-                withFlash(TerminalPanes.frames(shownTerminals, focus, toolWindow(), inFocusedWindow), shown)
+                withFlash(TerminalPanes.frames(shownTerminals, focus, toolWindow(), inFocusedWindow), shown, inFocusedWindow)
             } else {
                 flashes?.clear(projectId)
                 emptyList()
@@ -286,11 +305,14 @@ internal class TerminalFocusFrame(
     }
 
     // Gives the frames that flash their strength, see [FrameFlashes]: the blue frame of a terminal that a click on a notification opens, and the
-    // yellow or red frame of a terminal whose agent called the user, in the colour of its state. A flash starts only on a frame that shows, so
-    // the frames of the terminals that have no request and no call are returned as they are.
+    // frame of the state of a terminal whose agent called the user, in the colour of its state. A flash starts only on a frame that shows, so
+    // the frames of the terminals that have no request and no call are returned as they are. When the user returns to the IDE, the application is active
+    // a moment before a window of it has the focus, and the pane that is about to be blue still has the frame of its state. So a call finds the frames of
+    // the states only while the user is in a window ([inFocusedWindow]); the arrival of the focused window looks again, see [followWindow].
     private fun withFlash(
         frames: List<PaneFrame>,
         shown: List<Pair<TerminalHandle, Component>>,
+        inFocusedWindow: Boolean,
     ): List<PaneFrame> {
         val flashes = flashes ?: return frames
         val ofFrames =
@@ -301,7 +323,12 @@ internal class TerminalFocusFrame(
                     terminal?.let(targetOf)?.let { target -> frame to target }
                 }
         val blue = ofFrames.filter { it.first.kind == FrameKind.FOCUS }.map { it.second }
-        val states = ofFrames.mapNotNull { (frame, target) -> frame.kind.state()?.let { target to it } }.toMap()
+        val states =
+            if (inFocusedWindow) {
+                ofFrames.mapNotNull { (frame, target) -> frame.kind.state?.let { target to it } }.toMap()
+            } else {
+                emptyMap()
+            }
         flashes.update(projectId, blue, states)
         val levels = flashes.levels()
         val calls = flashes.callLevels()
@@ -311,7 +338,7 @@ internal class TerminalFocusFrame(
                 when {
                     target == null -> null
                     frame.kind == FrameKind.FOCUS -> levels[target]
-                    else -> calls[target]?.takeIf { it.state == frame.kind.state() }?.strength
+                    else -> calls[target]?.takeIf { it.state == frame.kind.state }?.strength
                 }
             if (strength != null) frame.copy(glow = strength) else frame
         }
@@ -388,6 +415,8 @@ internal class TerminalFocusFrame(
                 appearance.also { appearance = null }.let { listOfNotNull(it) + watched.values }.also { watched.clear() }
             }
         LOG.info("Disposed")
+        leaving?.close()
+        leaving = null
         looking?.close()
         looking = null
         isLooking = false
@@ -398,9 +427,12 @@ internal class TerminalFocusFrame(
         surface.show(emptyList())
     }
 
-    private companion object {
-        val LOG = logger<TerminalFocusFrame>()
-        const val PERMANENT_FOCUS_OWNER = "permanentFocusOwner"
-        const val FOCUSED_WINDOW = "focusedWindow"
+    companion object {
+        /** How long no window of the IDE has the system focus before the blue frame goes: longer than a switch between two windows takes. */
+        const val WINDOW_SWITCH_MILLIS = 100L
+
+        private val LOG = logger<TerminalFocusFrame>()
+        private const val PERMANENT_FOCUS_OWNER = "permanentFocusOwner"
+        private const val FOCUSED_WINDOW = "focusedWindow"
     }
 }

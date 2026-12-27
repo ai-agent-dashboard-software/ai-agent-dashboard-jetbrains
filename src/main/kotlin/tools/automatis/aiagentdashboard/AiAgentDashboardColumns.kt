@@ -1274,8 +1274,11 @@ internal class AiAgentDashboardColumns(
                         if (changed) {
                             fill(row)
                         } else {
-                            // A change of the state alone is not a change of the content: it paints the icon, and it lays nothing out.
-                            (rowSpec.item as? TerminalEntry)?.let { row.agentIcon.state = it.agentState }
+                            // A change of the state alone is not a change of the content: it paints the icon, and it lays nothing out. The tooltip has the state.
+                            (rowSpec.item as? TerminalEntry)?.let {
+                                row.agentIcon.state = it.agentState
+                                if (it != old) row.toolTip = RowPresentation.terminalToolTip(it)
+                            }
                             // The start of a wait is no content either: the row is painted with it and not laid out.
                             row.refreshWait()
                         }
@@ -1734,7 +1737,7 @@ internal class ColumnRow(
 
     /**
      * The tooltip as the pointer asks for it now: [toolTip], and for a terminal whose agent has waited for a second or more also the
-     * wait, as in `Claude Code · Waiting 5s` or `Claude Code · Waiting 12m`. It is computed from the clock when asked, so it is current also when the row
+     * wait, as in `Claude Code · Asked 5s ago` or `Claude Code · Finished 12m ago`. It is computed from the clock when asked, so it is current also when the row
      * is not filled again, and it is the same when the row has no room for the time.
      */
     internal fun currentToolTip(now: Long = clock()): String? =

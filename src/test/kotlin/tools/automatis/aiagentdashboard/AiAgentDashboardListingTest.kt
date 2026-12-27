@@ -6,6 +6,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import org.xml.sax.SAXException
+import java.io.File
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -35,6 +36,13 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
         assertEquals("C-1, O-2", emptyList<String>(), description.problems)
         assertEquals("B-3", emptyList<String>(), openingProblems(description))
         assertEquals("F-1", emptyList<String>(), itemCountProblems(description, 5..7))
+    }
+
+    fun testTheItemOfTheNotificationNamesEveryStateThatNotifies() {
+        val item = "A notification when an agent asks, finishes or fails"
+
+        assertEquals(listOf(item), description.items.map { it.text }.filter { it.contains("notification") })
+        assertTrue("the README says the same", File("README.md").readLines().contains("- $item"))
     }
 
     fun testTheFirstSentenceIsShortAndStandsAlone() {
@@ -832,7 +840,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "The blue frame in split terminals now hides while you are in another application"
+        const val NOTES_ITEM = "The blue frame in split terminals no longer blinks when you switch between IDE windows"
         const val NOTES_OPENING = "New in this version."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")
