@@ -2,8 +2,10 @@ package tools.automatis.aiagentdashboard.terminal
 
 import tools.automatis.aiagentdashboard.harness.ShellKind
 import tools.automatis.aiagentdashboard.model.TerminalState
+import java.awt.Color
 import java.awt.Component
 import java.nio.file.Path
+import javax.swing.Icon
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -142,6 +144,39 @@ interface ToolWindowPanes {
 }
 
 /**
+ * How a tab looks before its name: its [icon], whether the tab shows it ([shown]) and whether a tab that is not selected shows it faded
+ * ([faded]). Null for one of the two says that nobody decided it, and the IDE then shows no icon, and fades the one that it shows.
+ */
+data class TabLook(
+    val icon: Icon?,
+    val shown: Boolean?,
+    val faded: Boolean?,
+)
+
+/**
+ * A tab of the Terminal tool window, as far as the plugin changes its look. Every call is made on the event dispatch thread. What the plugin
+ * sets stays in the tab when the plugin is unloaded, so whoever sets it puts back what was there.
+ */
+interface TerminalTab {
+    /** Whether it is the tab that its pane shows. */
+    val isSelected: Boolean
+
+    /** Whether the IDE let go of the tab, or lets go of it with its project: nothing is set in it any more. */
+    val isGone: Boolean
+
+    var look: TabLook
+
+    /** The colour over the background of the tab, or null for none. */
+    var colour: Color?
+
+    /**
+     * Calls [listener] at once after the icon of the tab changed, whoever set it, so also for a change that the caller made. One setting of
+     * [look] can call it more than once. The tab holds the listener until the result is closed, also when the tab is gone.
+     */
+    fun onIconChanged(listener: () -> Unit): AutoCloseable
+}
+
+/**
  * One terminal. The source returns the same handle object for the same terminal for its whole life. A restored
  * tab keeps its handle when it starts its shell, and a tab that moves to the editor area and back keeps it too.
  */
@@ -172,6 +207,13 @@ interface TerminalHandle {
      * place is seen at the next such event, as the IDE stores it then. A change is reported to [onChanged].
      */
     val tabPosition: Int
+
+    /**
+     * The tab of the terminal in the Terminal tool window, or null for a terminal that has none: one in the editor area and a closed one. It is
+     * null too where the IDE can copy the look of a tab to a place in which the plugin cannot put back what was there. It is
+     * the same tab, by equality, as long as the terminal keeps it, also in another pane. Must be called on the event dispatch thread.
+     */
+    val tab: TerminalTab? get() = null
 
     val state: TerminalState
 

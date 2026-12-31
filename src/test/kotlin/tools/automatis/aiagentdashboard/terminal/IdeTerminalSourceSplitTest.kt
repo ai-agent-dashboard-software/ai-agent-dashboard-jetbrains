@@ -1,26 +1,17 @@
 package tools.automatis.aiagentdashboard.terminal
 
 import com.intellij.openapi.util.Disposer
-import com.intellij.terminal.TerminalTitle
 import com.intellij.terminal.frontend.toolwindow.TerminalTabsManagerListener
-import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
-import com.intellij.terminal.frontend.view.TerminalView
-import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.content.impl.ContentManagerImpl
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import tools.automatis.aiagentdashboard.waitFor
-import java.lang.reflect.Proxy
-import javax.swing.JLabel
-import javax.swing.JPanel
 
 /**
  * The tabs of a split pane. In IDE 2026.1 they are in no list of contents of the tool window (the content manager does not list them and
@@ -34,43 +25,7 @@ class IdeTerminalSourceSplitTest : BasePlatformTestCase() {
         return IdeTerminalSource(project, scope, testRootDisposable) { true }
     }
 
-    // A tab with a running terminal, registered in the tab manager and in no content manager.
-    private fun tab(name: String): Content {
-        val scope = CoroutineScope(SupervisorJob())
-        Disposer.register(testRootDisposable) { scope.cancel() }
-        val title = TerminalTitle().also { it.change { defaultTitle = name } }
-        val view =
-            Proxy.newProxyInstance(TerminalView::class.java.classLoader, arrayOf(TerminalView::class.java)) { proxy, method, args ->
-                when (method.name) {
-                    "getTitle" -> title
-                    "getSessionState" -> MutableStateFlow(TerminalViewSessionState.Running)
-                    "getStartupOptionsDeferred", "getShellIntegrationDeferred" -> CompletableDeferred<Nothing>()
-                    "getCoroutineScope" -> scope
-                    "getPreferredFocusableComponent", "getComponent" -> JPanel()
-                    "hashCode" -> System.identityHashCode(proxy)
-                    "equals" -> proxy === args[0]
-                    else -> throw UnsupportedOperationException(method.name)
-                }
-            } as TerminalView
-        val content = ContentFactory.getInstance().createContent(JLabel(), name, false)
-        val terminalTab =
-            Proxy.newProxyInstance(
-                TerminalToolWindowTab::class.java.classLoader,
-                arrayOf(TerminalToolWindowTab::class.java),
-            ) { proxy, method, args ->
-                when (method.name) {
-                    "getView" -> view
-                    "getContent" -> content
-                    "hashCode" -> System.identityHashCode(proxy)
-                    "equals" -> proxy === args[0]
-                    else -> throw UnsupportedOperationException(method.name)
-                }
-            } as TerminalToolWindowTab
-        FakeTerminalTabs.register(project, testRootDisposable, terminalTab)
-        content.putUserData(TEST_TAB, terminalTab)
-        content.putUserData(TEST_VIEW, view)
-        return content
-    }
+    private fun tab(name: String): Content = FakeTerminalTabs.running(project, testRootDisposable, name)
 
     fun testTheTabsOfASplitPaneThatTheContentManagerDoesNotListAreTabsOfTheToolWindowInTheOrderOfTheTabManager() {
         if (!tabsOnlyInTabManager) return

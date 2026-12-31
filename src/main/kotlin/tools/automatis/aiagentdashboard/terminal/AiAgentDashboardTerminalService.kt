@@ -51,12 +51,14 @@ import tools.automatis.aiagentdashboard.model.AiAgentDashboardExpansionState
 import tools.automatis.aiagentdashboard.model.AiAgentDashboardModel
 import tools.automatis.aiagentdashboard.model.RestoreResult
 import tools.automatis.aiagentdashboard.model.RestoreStep
+import tools.automatis.aiagentdashboard.model.TerminalEntry
 import tools.automatis.aiagentdashboard.model.guessedContinues
 import tools.automatis.aiagentdashboard.notification.FrameFlashStyle
 import tools.automatis.aiagentdashboard.notification.SessionNotes
 import tools.automatis.aiagentdashboard.settings.AiAgentDashboardSettings
 import java.awt.Component
 import java.nio.file.Path
+import javax.swing.SwingUtilities
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -152,6 +154,8 @@ class AiAgentDashboardTerminalService(
     private var tabsListening: AutoCloseable? = null
     private var focusFrame: TerminalFocusFrame? = null
     private var frameFollowing: Job? = null
+    private var tabMarks: TabMarks? = null
+    private var marksFollowing: Job? = null
     private val sessionReader =
         BoundedSessionReader(ClaudeSessionFile(Path.of(System.getProperty("user.home"), ".claude", "sessions"))::read)
     private val turnReader = BoundedTurnReader(TerminalServiceParts.turnFailures())
@@ -242,6 +246,7 @@ class AiAgentDashboardTerminalService(
     fun start() {
         tracker.start()
         startFocusFrame()
+        startTabMarks()
         layout.start()
         // The tabs that the IDE restores come when the tool window is first shown: from then on the model knows which records have no tab. The
         // records are bound to the tabs first, in the order in which the IDE restored them, and then the layout of the panes is restored, which may
@@ -272,20 +277,11 @@ class AiAgentDashboardTerminalService(
                 this,
                 afterWindowLoss = ::afterWindowLoss,
                 stateOf = ::agentStateOf,
-                // Not `ToolWindow.component`: it creates the content manager, the decorator and the header of a tool window that is not initialised yet, with the plugin on the stack, and the
-                // toolbar of that header keeps the stack for good, which keeps the class loader of the plugin in memory (the plugin cannot be unloaded). Before the tool window has content there is no
-                // terminal in it and no frame to draw; the frame looks again when the tool window is shown.
-                toolWindow = {
-                    ToolWindowManager
-                        .getInstance(project)
-                        .getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)
-                        ?.contentManagerIfCreated
-                        ?.component
-                },
+                toolWindow = ::toolWindowContent,
                 flashes = service<AiAgentDashboardModel>().frameFlashes,
                 projectId = projectId,
-                targetOf = { handle -> tracker.idOf(handle)?.let { TerminalTarget(projectId, it) } },
-                repeatWhile = ::repeatOnEdt,
+                targetOf = ::targetOf,
+                repeatWhile = { task -> repeatOnEdt(FrameFlashStyle.FRAME_MILLIS, task) },
             )
         focusFrame = frame
         frame.start()
@@ -301,6 +297,56 @@ class AiAgentDashboardTerminalService(
             }
         // Turning the frame off or on on the settings page shows at once.
         service<AiAgentDashboardSettings>().onChanged(frame) { frame.refreshLater() }
+        onToolWindowChanged(frame::refreshLater)
+    }
+
+    // The icons and the flashes of the tabs of the Terminal tool window, see [TabMarks]. They follow what the model publishes for the terminals of
+    // this project: only a change of an agent or of the place of its tab looks at the tabs again. The tool window that is shown brings its tabs.
+    // The registry key of the editor tabs decides whether the tabs can be marked at all, see [ContentTab.iconCanBeCopied].
+    private fun startTabMarks() {
+        if (tabMarks != null || project.isDisposed || synchronized(this) { disposed }) return
+        val marks =
+            TabMarks(
+                source,
+                this,
+                agentOf = ::agentOf,
+                flashes = service<AiAgentDashboardModel>().flashes,
+                projectId = projectId,
+                targetOf = ::targetOf,
+                tabRow = ::toolWindowContent,
+                repeatWhile = { task -> repeatOnEdt(TabMarks.FLASH_FRAME_MILLIS, task) },
+            )
+        tabMarks = marks
+        marks.start()
+        marksFollowing =
+            scope.launch {
+                service<AiAgentDashboardModel>()
+                    .projects
+                    .map { projects -> projects.firstOrNull { it.id == projectId }?.let(TabMarks::marksOf) }
+                    .distinctUntilChanged()
+                    .collect { marks.refreshLater() }
+            }
+        onToolWindowChanged(marks::refreshLater)
+        // At once and not a turn later: when the key is on, the user can open an editor tab, and it must find no icon of the plugin.
+        ContentTab.onIconCanBeCopiedChanged(marks) {
+            if (SwingUtilities.isEventDispatchThread()) marks.refresh() else marks.refreshLater()
+        }
+    }
+
+    // The component of the content of the Terminal tool window, or null while it has none.
+    // Not `ToolWindow.component`: it creates the content manager, the decorator and the header of a tool window that is not initialised yet, with the plugin on the stack, and the
+    // toolbar of that header keeps the stack for good, which keeps the class loader of the plugin in memory (the plugin cannot be unloaded). Before the tool window has content there is no
+    // terminal in it, no frame to draw and no tab to mark; the frame and the marks look again when the tool window is shown.
+    private fun toolWindowContent(): Component? =
+        ToolWindowManager
+            .getInstance(project)
+            .getToolWindow(TerminalToolWindowFactory.TOOL_WINDOW_ID)
+            ?.contentManagerIfCreated
+            ?.component
+
+    private fun targetOf(handle: TerminalHandle): TerminalTarget? = tracker.idOf(handle)?.let { TerminalTarget(projectId, it) }
+
+    private fun onToolWindowChanged(listener: () -> Unit) =
         project.messageBus.connect(this).subscribe(
             ToolWindowManagerListener.TOPIC,
             object : ToolWindowManagerListener {
@@ -308,19 +354,21 @@ class AiAgentDashboardTerminalService(
                 override fun stateChanged(
                     toolWindowManager: ToolWindowManager,
                     changeType: ToolWindowManagerListener.ToolWindowManagerEventType,
-                ) = frame.refreshLater()
+                ) = listener()
 
-                override fun toolWindowShown(toolWindow: ToolWindow) = frame.refreshLater()
+                override fun toolWindowShown(toolWindow: ToolWindow) = listener()
             },
         )
-    }
 
-    // Runs the task every picture of a flash on the event dispatch thread until it says to stop: one job of the scope, which ends with the service.
-    private fun repeatOnEdt(task: () -> Boolean): AutoCloseable {
+    // Runs the task every [millis] on the event dispatch thread until it says to stop: one job of the scope, which ends with the service.
+    private fun repeatOnEdt(
+        millis: Long,
+        task: () -> Boolean,
+    ): AutoCloseable {
         val job =
             scope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 while (isActive) {
-                    delay(FrameFlashStyle.FRAME_MILLIS)
+                    delay(millis)
                     if (!task()) break
                 }
             }
@@ -339,11 +387,16 @@ class AiAgentDashboardTerminalService(
 
     // What the agent of a terminal does as the model publishes it, which is what the panel shows. A project that the user hid is silent,
     // as for the notifications, so its terminals have no frame of a state.
-    internal fun agentStateOf(handle: TerminalHandle): AgentState {
-        val id = tracker.idOf(handle) ?: return AgentState.NONE
-        val project = service<AiAgentDashboardModel>().projects.value.firstOrNull { it.id == projectId } ?: return AgentState.NONE
-        if (project.hidden) return AgentState.NONE
-        return project.terminals.firstOrNull { it.id == id }?.agentState ?: AgentState.NONE
+    internal fun agentStateOf(handle: TerminalHandle): AgentState = shownEntryOf(handle)?.agentState ?: AgentState.NONE
+
+    // The agent of a terminal as the model publishes it, with the same silence of a hidden project, or null for a terminal without one.
+    internal fun agentOf(handle: TerminalHandle): TabAgent? =
+        shownEntryOf(handle)?.let { entry -> entry.harness?.let { TabAgent(it, entry.agentState) } }
+
+    private fun shownEntryOf(handle: TerminalHandle): TerminalEntry? {
+        val id = tracker.idOf(handle) ?: return null
+        val project = service<AiAgentDashboardModel>().projects.value.firstOrNull { it.id == projectId } ?: return null
+        return if (project.hidden) null else project.terminals.firstOrNull { it.id == id }
     }
 
     /** The live terminal of the project with that id, or null when there is none, for example after it closed. */
@@ -608,6 +661,7 @@ class AiAgentDashboardTerminalService(
         layout.close()
         tabsListening?.close()
         frameFollowing?.cancel()
+        marksFollowing?.cancel()
         tracker.dispose()
         sessionReader.close()
         turnReader.close()

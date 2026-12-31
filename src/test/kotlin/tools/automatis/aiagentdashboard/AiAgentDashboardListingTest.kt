@@ -840,7 +840,7 @@ class AiAgentDashboardListingTest : BasePlatformTestCase() {
     private companion object {
         const val PLUGIN_ID = "ai-agent-dashboard"
         const val EMOJI_START = 0x1F000
-        const val NOTES_ITEM = "The blue frame in split terminals no longer blinks when you switch between IDE windows"
+        const val NOTES_ITEM = "Terminal tabs show which agent runs and whether it works or needs you"
         const val NOTES_OPENING = "New in this version."
         val AGENTS = listOf("Claude Code", "Codex", "Gemini CLI", "Grok", "Kimi Code", "Antigravity")
         val STATE_AGENTS = listOf("Claude Code", "Codex", "Grok")

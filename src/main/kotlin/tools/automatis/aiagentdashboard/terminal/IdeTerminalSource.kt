@@ -540,6 +540,11 @@ internal class IdeTerminalSource(
         fun tabContent(): Content? =
             pendingContent ?: view?.let { tabView -> toolWindowTabs().firstOrNull { it.terminalTab(project)?.view === tabView } }
 
+        // A restored tab keeps its content while it is in the editor area, so the place decides whether the terminal has a tab here.
+        // The plugin changes no tab whose icon the IDE can copy, see [ContentTab.iconCanBeCopied].
+        override val tab: TerminalTab?
+            get() = if (isClosed || !inToolWindow || ContentTab.iconCanBeCopied()) null else tabContent()?.let { ContentTab(project, it) }
+
         // Whether [content] is the content of the tab of this terminal.
         fun isTabOf(content: Content): Boolean {
             val tabView = content.terminalTab(project)?.view

@@ -124,6 +124,13 @@ appears with the same soft flash in its own colour, together with the flash of t
 failed or finished: once for each call, and not again when the frame is only drawn again or comes back after you left the terminal, changed the tab or the
 layout; a frame that cannot be seen yet (another tab, the IDE in the background) flashes when it shows, as the row does, except that a click of the plugin on a terminal drops the waiting frame flashes of the other terminals of its window. The checkbox "Highlight terminals that need you" in Settings | Tools | AI Agent Dashboard (and in the quick settings of the panel) turns all these flashes and all the frames off at once; the marks stay.
 
+The tabs of the Terminal tool window show the same states, also for the terminals that are not in view. The tab of a terminal that runs an agent has
+one icon before its name: the state icon of its row in the panel, or, where the row shows the robot (Idle), the mark of the agent (`CC`, `CX`, `GK` and
+so on). The icon has one width, so a change of the state moves no tab. When the plugin notifies you that an agent asks, failed or finished, a tab that is
+not the selected one of its pane flashes once in the colour of the state, together with the row. The checkbox "Highlight terminals that need you" turns this
+flash off too; the icons stay. A hidden project has neither. An icon or a colour that the tab had before, such as the logo of an agent that the IDE
+itself started, comes back when the agent ends, when the terminal moves to the editor area and when the plugin is unloaded.
+
 ## The Queue
 
 The Queue lists the terminals whose agent waits for you, so that the answer to an agent is one click inside the panel and not a search among the

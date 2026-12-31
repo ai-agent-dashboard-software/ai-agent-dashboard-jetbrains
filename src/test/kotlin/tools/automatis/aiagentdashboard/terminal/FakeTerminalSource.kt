@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import tools.automatis.aiagentdashboard.agent.AgentTitle
 import tools.automatis.aiagentdashboard.harness.ShellKind
 import tools.automatis.aiagentdashboard.model.TerminalState
+import java.awt.Color
 import java.awt.Component
 import java.nio.file.Path
 import javax.swing.JComponent
@@ -86,7 +87,8 @@ class FakeTerminal(
     private val registrations = RegistrationCounter()
     private var closed = false
 
-    val openRegistrations: Int get() = registrations.open
+    /** The registrations on the terminal and on its tab that nobody has closed yet. */
+    val openRegistrations: Int get() = registrations.open + (ownTab?.openRegistrations ?: 0)
 
     /** How many times the tracker asked the terminal to take the focus. */
     var focusCount = 0
@@ -281,6 +283,11 @@ class FakeTerminal(
 
     override val viewComponent: Component? get() = view
 
+    /** The tab of the terminal, which the source gives while the terminal is in the tool window; null for one that has no tab yet. */
+    var ownTab: FakeTab? = null
+
+    override val tab: TerminalTab? get() = ownTab?.takeIf { inToolWindow }
+
     override fun holds(component: Component): Boolean = view?.let { SwingUtilities.isDescendingFrom(component, it) } == true
 
     /** A pending tab gets its terminal view: the same handle now runs a shell. */
@@ -304,6 +311,40 @@ class FakeTerminal(
     private fun changed() {
         changedListeners.toList().forEach { it() }
     }
+}
+
+/** A tab that remembers what was set in it: every setting lays the tab row of the IDE out again, so a test counts them. */
+class FakeTab(
+    look: TabLook = TabLook(null, null, null),
+) : TerminalTab {
+    override var isSelected = false
+    override var isGone = false
+
+    private val iconListeners = mutableListOf<() -> Unit>()
+    private val registrations = RegistrationCounter()
+
+    /** The number of listeners of the icon that nobody has closed yet. */
+    val openRegistrations: Int get() = registrations.open
+
+    var looksSet = 0
+        private set
+    val coloursSet = mutableListOf<Color?>()
+
+    override var look: TabLook = look
+        set(value) {
+            val before = field
+            field = value
+            looksSet++
+            if (value.icon != before.icon) iconListeners.toList().forEach { it() }
+        }
+
+    override var colour: Color? = null
+        set(value) {
+            field = value
+            coloursSet += value
+        }
+
+    override fun onIconChanged(listener: () -> Unit): AutoCloseable = registrations.add(iconListeners, listener)
 }
 
 private class RegistrationCounter {

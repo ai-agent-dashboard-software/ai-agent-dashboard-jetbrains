@@ -16,9 +16,7 @@
     <change-notes><![CDATA[
     <p>New in this version.</p>
     <ul>
-    <li>The blue frame in split terminals no longer blinks when you switch between IDE windows</li>
-    <li>When you switch to another app, visible terminals that need you have a frame, also the one you were in</li>
-    <li>A click on a project opens the agent that asks first, then one that failed or finished</li>
+    <li>Terminal tabs show which agent runs and whether it works or needs you</li>
     </ul>
     ]]></change-notes>
 
